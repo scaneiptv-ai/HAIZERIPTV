@@ -95,6 +95,16 @@ final class LibraryStore: ObservableObject {
         data.progress[id] ?? 0
     }
 
+    /// Repartir du début : efface le point de reprise enregistré.
+    func clearProgress(for id: String) {
+        data.progress.removeValue(forKey: id)
+        if let index = data.recents.firstIndex(where: { $0.id == id }) {
+            var recents = data.recents
+            recents[index].progress = 0
+            data.recents = recents
+        }
+    }
+
     func saveProgress(_ seconds: Double, for id: String, duration: Double) {
         guard seconds.isFinite, seconds > 5 else { return }
         var value = seconds
