@@ -1,4 +1,5 @@
 import AVFoundation
+import Combine
 import SwiftUI
 
 // MARK: - Surface vidéo
@@ -15,7 +16,9 @@ struct PlayerSurface: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: PlayerUIView, context: Context) {
-        uiView.playerLayer.player = player
+        if uiView.playerLayer.player !== player {
+            uiView.playerLayer.player = player
+        }
         uiView.apply(aspect)
     }
 }
@@ -27,6 +30,7 @@ final class PlayerUIView: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .black
+        playerLayer.videoGravity = .resizeAspect
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -34,8 +38,7 @@ final class PlayerUIView: UIView {
     func apply(_ aspect: VideoAspectMode) {
         switch aspect {
         case .fit: playerLayer.videoGravity = .resizeAspect
-        case .fill: playerLayer.videoGravity = .resizeAspectFill
-        case .zoom: playerLayer.videoGravity = .resizeAspectFill
+        case .fill, .zoom: playerLayer.videoGravity = .resizeAspectFill
         }
     }
 }
@@ -60,6 +63,13 @@ struct PlayerScreen: View {
     @State private var panel: Panel? = nil
     @State private var showKeypad = false
     @State private var sleepTask: Task<Void, Never>? = nil
+    @State private var epgTask: Task<Void, Never>? = nil
+    @State private var epgCurrent = ""
+    @State private var epgNext = ""
+    @State private var epgStart: Date? = nil
+    @State private var epgEnd: Date? = nil
+    @State private var now = Date()
+    @State private var favoritePulse = false
 
     enum Panel: String, Identifiable {
         case controls, audio, subtitles
@@ -69,11 +79,18 @@ struct PlayerScreen: View {
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            PlayerSurface(player: model.player, aspect: model.aspect)
+            // Le lecteur affiché change d'un bloc au moment du zapping :
+            // l'ancienne chaîne reste visible jusqu'à ce que la nouvelle soit prête.
+            PlayerSurface(player: model.activePlayer, aspect: model.aspect)
                 .ignoresSafeArea()
 
-            if model.showOSD, panel == nil {
+            if model.showOSD, panel == nil, !showKeypad {
                 osd
+                    .transition(.opacity)
+            }
+
+            if let hint = model.seekHint {
+                seekBadge(hint)
                     .transition(.opacity)
             }
 
@@ -98,18 +115,25 @@ struct PlayerScreen: View {
             }
         }
         .animation(.easeInOut(duration: 0.18), value: model.showOSD)
+        .animation(.easeInOut(duration: 0.15), value: model.seekHint)
         .animation(.easeInOut(duration: 0.18), value: panel)
         .focusable(true)
         .onAppear {
             model.osdDuration = settings.settings.osdDuration
+            startEPG()
             startPlayback()
             startSleepTimerIfNeeded()
         }
         .onChange(of: item.id) { _, _ in
+            startEPG()
             startPlayback()
+        }
+        .onReceive(Timer.publish(every: 15, on: .main, in: .common).autoconnect()) { value in
+            now = value
         }
         .onDisappear {
             sleepTask?.cancel()
+            epgTask?.cancel()
             saveProgress()
             model.stop()
             NotificationCenter.default.post(name: .haizerPlayerClosed, object: nil)
@@ -122,16 +146,30 @@ struct PlayerScreen: View {
             model.bumpOSD()
         }
         .onMoveCommand { direction in
-            guard panel == nil else { return }
-            var button: RemoteButton? = nil
-            switch direction {
-            case .up: button = .up
-            case .down: button = .down
-            case .left: button = .left
-            case .right: button = .right
-            default: button = nil
+            handleMove(direction)
+        }
+        .onLongPressGesture(minimumDuration: 0.7) {
+            model.showOSD = false
+            panel = .controls
+        }
+    }
+
+    // MARK: Télécommande
+
+    private func handleMove(_ direction: MoveCommandDirection) {
+        guard panel == nil, !showKeypad else { return }
+
+        switch direction {
+        case .left, .right:
+            // Film / série : toujours ± 30 s. En direct : rappel du bandeau.
+            if model.isLive {
+                model.bumpOSD()
+            } else {
+                model.seek(by: direction == .left ? -30 : 30)
             }
-            guard let button else { return }
+
+        case .up, .down:
+            let button: RemoteButton = direction == .up ? .up : .down
             switch settings.action(for: button) {
             case .channelUp: onNextChannel()
             case .channelDown: onPrevChannel()
@@ -139,119 +177,107 @@ struct PlayerScreen: View {
             case .openKeypad: showKeypad = true
             case .seekForward: model.seek(by: 30)
             case .seekBackward: model.seek(by: -30)
+            case .togglePlayPause: model.togglePlayPause()
+            case .reload: model.reload()
+            case .showInfo, .toggleOSD: model.bumpOSD()
             default: model.bumpOSD()
             }
-        }
-        .onLongPressGesture(minimumDuration: 0.7) {
-            panel = .controls
+
+        @unknown default:
+            model.bumpOSD()
         }
     }
 
     // MARK: OSD
 
     private var osd: some View {
-        VStack {
+        VStack(spacing: 0) {
             if !model.isLive {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(model.title)
-                        .font(.system(size: 38, weight: .bold))
-                        .foregroundStyle(.white)
-                    if !model.subtitle.isEmpty {
-                        Text(model.subtitle)
-                            .font(.system(size: 24))
-                            .foregroundStyle(.white.opacity(0.7))
-                    }
-                    HStack(spacing: 12) {
-                        if model.isLive {
-                            Text("DIRECT")
-                                .font(.system(size: 18, weight: .heavy))
-                                .padding(.horizontal, 10).padding(.vertical, 4)
-                                .background(Color.red.opacity(0.85), in: Capsule())
-                        }
-                        if model.candidateCount > 1 {
-                            Label("\(model.activeIndex + 1)/\(model.candidateCount) flux", systemImage: "antenna.radiowaves.left.and.right")
-                                .font(.system(size: 18, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.75))
-                        }
-                        if model.isBuffering {
-                            Label("Mise en tampon", systemImage: "clock.arrow.circlepath")
-                                .font(.system(size: 18, weight: .medium))
-                                .foregroundStyle(.orange)
-                        }
-                        if model.bufferAhead > 0 {
-                            Text("Tampon \(Int(model.bufferAhead)) s")
-                                .font(.system(size: 18, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.6))
-                        }
-                    }
-                }
-                Spacer()
-                if library.isFavorite(item.id) {
-                    Image(systemName: "star.fill").font(.system(size: 30)).foregroundStyle(.yellow)
-                }
-            }
-            .padding(.horizontal, 70)
-            .padding(.top, 50)
+                topBar
             }
 
-            Spacer()
+            Spacer(minLength: 0)
+
+            if let notice = model.notice {
+                Text(notice)
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 24).padding(.vertical, 12)
+                    .background(.black.opacity(0.65), in: Capsule())
+                    .padding(.bottom, 18)
+            }
 
             if model.isLive {
                 liveInfoBar
-                    .padding(.horizontal, 64)
-                    .padding(.bottom, 44)
+                    .padding(.horizontal, 56)
+                    .padding(.bottom, 40)
             } else {
-            VStack(spacing: 10) {
-                if !model.isLive, model.duration > 0 {
-                    VStack(spacing: 6) {
-                        GeometryReader { geo in
-                            ZStack(alignment: .leading) {
-                                Capsule().fill(.white.opacity(0.25)).frame(height: 8)
-                                Capsule().fill(.white)
-                                    .frame(width: max(0, min(geo.size.width, geo.size.width * model.position / max(model.duration, 1))), height: 8)
-                            }
-                        }
-                        .frame(height: 8)
-                        HStack {
-                            Text(timeString(model.position))
-                            Spacer()
-                            Text("-" + timeString(max(0, model.duration - model.position)))
-                        }
-                        .font(.system(size: 20, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.8))
-                    }
-                    .padding(.bottom, 6)
-                }
-                HStack(spacing: 28) {
-                    hint("▲▼", "Zapper")
-                    hint("◀ ▶", model.isLive ? "Info" : "± 30 s")
-                    hint("OK", model.isPlaying ? "Pause" : "Lecture")
-                    hint("Maintenir OK", "Options")
-                    hint("Menu", "Retour")
-                }
-            }
-            .padding(.horizontal, 70)
-            .padding(.bottom, 46)
+                playbackBar
+                    .padding(.horizontal, 64)
+                    .padding(.bottom, 42)
             }
         }
         .background(
-            LinearGradient(colors: [.black.opacity(0.65), .clear, .clear, .black.opacity(0.7)],
+            LinearGradient(colors: [.black.opacity(0.72), .clear, .clear, .black.opacity(0.82)],
                            startPoint: .top, endPoint: .bottom)
         )
     }
 
-    /// Bordure basse du plein écran : toutes les infos de la chaîne et l'EPG.
-    /// Elle suit la temporisation de l'OSD et disparaît donc toute seule.
-    private var liveInfoBar: some View {
-        HStack(alignment: .center, spacing: 24) {
-            MediaLogo(url: item.logo, name: item.name, size: CGSize(width: 104, height: 70))
-
+    private var topBar: some View {
+        HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 6) {
+                Text(model.title)
+                    .font(.system(size: 38, weight: .bold))
+                    .foregroundStyle(.white)
+                if !model.subtitle.isEmpty {
+                    Text(model.subtitle)
+                        .font(.system(size: 22))
+                        .foregroundStyle(.white.opacity(0.7))
+                        .lineLimit(1)
+                }
+                HStack(spacing: 12) {
+                    if model.candidateCount > 1 {
+                        Label("\(model.activeIndex + 1)/\(model.candidateCount) flux",
+                              systemImage: "antenna.radiowaves.left.and.right")
+                            .font(.system(size: 17, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.7))
+                    }
+                    if model.isBuffering {
+                        Label("Mise en tampon", systemImage: "clock.arrow.circlepath")
+                            .font(.system(size: 17, weight: .medium))
+                            .foregroundStyle(.orange)
+                    }
+                    if model.resumePoint > 5, model.position < model.resumePoint + 5 {
+                        Label("Reprise à \(timeString(model.resumePoint))", systemImage: "arrow.uturn.right.circle")
+                            .font(.system(size: 17, weight: .medium))
+                            .foregroundStyle(Palette.focusCyan)
+                    }
+                }
+            }
+            Spacer()
+            if library.isFavorite(item.id) {
+                Image(systemName: "star.fill")
+                    .font(.system(size: 30))
+                    .foregroundStyle(.yellow)
+                    .scaleEffect(favoritePulse ? 1.18 : 1)
+            }
+        }
+        .padding(.horizontal, 66)
+        .padding(.top, 44)
+    }
+
+    /// Bandeau d'informations du direct : numéro, nom, catégorie, EPG en cours,
+    /// programme suivant, horaires, état du flux. Il suit la temporisation de
+    /// l'OSD et disparaît donc tout seul après quelques secondes.
+    private var liveInfoBar: some View {
+        HStack(alignment: .center, spacing: 26) {
+            MediaLogo(url: item.logo, name: item.name, size: CGSize(width: 110, height: 74))
+
+            VStack(alignment: .leading, spacing: 7) {
                 HStack(spacing: 12) {
                     if !item.displayNumber.isEmpty {
                         Text(item.displayNumber)
-                            .font(.system(size: 28, weight: .heavy))
+                            .font(.system(size: 27, weight: .heavy))
                             .foregroundStyle(Palette.focusCyan)
                     }
                     Text(item.name)
@@ -259,66 +285,156 @@ struct PlayerScreen: View {
                         .foregroundStyle(.white)
                         .lineLimit(1)
                     Text("DIRECT")
-                        .font(.system(size: 17, weight: .heavy))
+                        .font(.system(size: 16, weight: .heavy))
                         .padding(.horizontal, 10).padding(.vertical, 4)
-                        .background(Color.red.opacity(0.9), in: Capsule())
+                        .background(Color.red.opacity(0.92), in: Capsule())
+                    if library.isFavorite(item.id) {
+                        Image(systemName: "star.fill")
+                            .font(.system(size: 20))
+                            .foregroundStyle(.yellow)
+                    }
                 }
+
                 HStack(spacing: 12) {
                     if !item.category.isEmpty {
                         Text(item.category)
                             .font(.system(size: 21))
-                            .foregroundStyle(.white.opacity(0.75))
+                            .foregroundStyle(.white.opacity(0.78))
                             .lineLimit(1)
                     }
                     if model.candidateCount > 1 {
                         Text("flux \(model.activeIndex + 1)/\(model.candidateCount)")
-                            .font(.system(size: 19))
+                            .font(.system(size: 18))
                             .foregroundStyle(.white.opacity(0.6))
+                    }
+                    if let ahead = bufferLabel {
+                        Text(ahead)
+                            .font(.system(size: 18))
+                            .foregroundStyle(.white.opacity(0.5))
                     }
                     if model.isBuffering {
                         Text("mise en tampon")
-                            .font(.system(size: 19))
+                            .font(.system(size: 18))
                             .foregroundStyle(.orange)
                     }
                 }
             }
 
-            Spacer(minLength: 20)
+            Spacer(minLength: 18)
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("MAINTENANT")
-                    .font(.system(size: 15, weight: .heavy))
+                    .font(.system(size: 14, weight: .heavy))
                     .foregroundStyle(.white.opacity(0.55))
-                Text(item.currentProgram.isEmpty ? "Programme non communiqué" : item.currentProgram)
+                Text(nowTitle)
                     .font(.system(size: 25, weight: .semibold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
-                if let start = item.epgStart, let end = item.epgEnd, end > start {
-                    TVProgressBar(value: min(1, max(0, Date().timeIntervalSince(start) / end.timeIntervalSince(start))),
+                if let start = epgStart, let end = epgEnd, end > start {
+                    TVProgressBar(value: min(1, max(0, now.timeIntervalSince(start) / end.timeIntervalSince(start))),
                                   height: 7)
                     Text("\(clockText(start)) – \(clockText(end))")
-                        .font(.system(size: 18))
-                        .foregroundStyle(.white.opacity(0.7))
-                }
-                if !item.nextProgram.isEmpty {
-                    Text("À suivre : \(item.nextProgram)")
-                        .font(.system(size: 19))
+                        .font(.system(size: 17))
                         .foregroundStyle(.white.opacity(0.72))
-                        .lineLimit(1)
+                } else {
+                    Text("Programme non communiqué")
+                        .font(.system(size: 16))
+                        .foregroundStyle(.white.opacity(0.5))
                 }
+                Text(nextTitle)
+                    .font(.system(size: 18))
+                    .foregroundStyle(.white.opacity(0.72))
+                    .lineLimit(1)
             }
-            .frame(width: 560, alignment: .leading)
+            .frame(width: 520, alignment: .leading)
+
+            VStack(alignment: .trailing, spacing: 6) {
+                Text(clockText(now))
+                    .font(.system(size: 40, weight: .light))
+                    .foregroundStyle(.white)
+                    .monospacedDigit()
+                Text(dayText(now))
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.6))
+            }
+            .frame(width: 150, alignment: .trailing)
         }
-        .padding(.horizontal, 28)
-        .padding(.vertical, 20)
-        .background(Color.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 22))
+        .padding(.horizontal, 30)
+        .padding(.vertical, 22)
+        .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 22))
         .overlay(RoundedRectangle(cornerRadius: 22).stroke(.white.opacity(0.14), lineWidth: 1))
+    }
+
+    /// Bandeau des films et séries : position, durée, reprise, raccourcis.
+    private var playbackBar: some View {
+        VStack(spacing: 12) {
+            if model.duration > 0 {
+                VStack(spacing: 8) {
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(.white.opacity(0.22)).frame(height: 8)
+                            Capsule().fill(.white)
+                                .frame(width: max(0, min(geo.size.width, geo.size.width * model.position / max(model.duration, 1))),
+                                       height: 8)
+                        }
+                    }
+                    .frame(height: 8)
+                    HStack {
+                        Text(timeString(model.position))
+                        Spacer()
+                        Text("-" + timeString(max(0, model.duration - model.position)))
+                    }
+                    .font(.system(size: 20, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.82))
+                    .monospacedDigit()
+                }
+                .padding(.bottom, 4)
+            }
+            HStack(spacing: 26) {
+                hint("◀ ▶", "± 30 s")
+                hint("OK", model.isPlaying ? "Pause" : "Lecture")
+                hint("Maintenir OK", "Options · ★ favori")
+                hint("Menu", "Retour")
+            }
+        }
+    }
+
+    private func seekBadge(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 44, weight: .heavy))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 34).padding(.vertical, 20)
+            .background(.black.opacity(0.55), in: Capsule())
+            .overlay(Capsule().stroke(.white.opacity(0.2), lineWidth: 1))
+    }
+
+    private var nowTitle: String {
+        if !epgCurrent.isEmpty { return epgCurrent }
+        if !item.currentProgram.isEmpty { return item.currentProgram }
+        return ""
+    }
+
+    private var nextTitle: String {
+        if !epgNext.isEmpty { return "À suivre : \(epgNext)" }
+        if !item.nextProgram.isEmpty { return "À suivre : \(item.nextProgram)" }
+        return ""
+    }
+
+    private var bufferLabel: String? {
+        model.bufferAhead > 1 ? "tampon \(Int(model.bufferAhead)) s" : nil
     }
 
     private func clockText(_ date: Date) -> String {
         let formatter = DateFormatter()
         formatter.dateFormat = "HH:mm"
         return formatter.string(from: date)
+    }
+
+    private func dayText(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "fr_FR")
+        formatter.dateFormat = "EEEE d MMMM"
+        return formatter.string(from: date).capitalized
     }
 
     private func hint(_ keys: String, _ label: String) -> some View {
@@ -329,7 +445,7 @@ struct PlayerScreen: View {
                 .background(.white.opacity(0.18), in: RoundedRectangle(cornerRadius: 8))
             Text(label)
                 .font(.system(size: 18, weight: .medium))
-                .foregroundStyle(.white.opacity(0.75))
+                .foregroundStyle(.white.opacity(0.78))
         }
     }
 
@@ -339,21 +455,31 @@ struct PlayerScreen: View {
     private func panelOverlay(_ panel: Panel) -> some View {
         ZStack {
             Color.black.opacity(0.72).ignoresSafeArea()
-            VStack(alignment: .leading, spacing: 24) {
+            VStack(alignment: .leading, spacing: 22) {
                 Text(title(for: panel))
                     .font(.system(size: 34, weight: .bold))
+                    .foregroundStyle(.white)
 
                 switch panel {
                 case .controls:
-                    VStack(spacing: 14) {
+                    VStack(spacing: 12) {
+                        // Favori en premier : accessible en un clic depuis n'importe
+                        // quelle chaîne, film ou série.
+                        panelButton(library.isFavorite(item.id) ? "Retirer des favoris" : "Ajouter aux favoris",
+                                    library.isFavorite(item.id) ? "star.fill" : "star") {
+                            toggleFavorite()
+                        }
+                        if !model.isLive {
+                            HStack(spacing: 12) {
+                                panelButton("− 30 s", "gobackward.30") { model.seek(by: -30) }
+                                panelButton("+ 30 s", "goforward.30") { model.seek(by: 30) }
+                            }
+                        }
                         panelButton("Format : \(model.aspect.title)", "rectangle.on.rectangle") {
                             model.cycleAspect()
                         }
                         panelButton("Piste audio", "speaker.wave.2") { self.panel = .audio }
                         panelButton("Sous-titres", "captions.bubble") { self.panel = .subtitles }
-                        panelButton(library.isFavorite(item.id) ? "Retirer des favoris" : "Ajouter aux favoris", "star") {
-                            library.toggleFavorite(item)
-                        }
                         if model.candidateCount > 1 {
                             panelButton("Flux de secours", "antenna.radiowaves.left.and.right") {
                                 model.switchToNextCandidate()
@@ -386,9 +512,19 @@ struct PlayerScreen: View {
                     }
                 }
             }
-            .padding(50)
+            .padding(46)
             .frame(width: 760, alignment: .leading)
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 26))
+        }
+    }
+
+    private func toggleFavorite() {
+        library.toggleFavorite(item)
+        favoritePulse = true
+        model.bumpOSD()
+        Task {
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            favoritePulse = false
         }
     }
 
@@ -405,7 +541,8 @@ struct PlayerScreen: View {
             HStack(spacing: 14) {
                 Image(systemName: symbol).font(.system(size: 22))
                 Text(label).font(.system(size: 24, weight: .medium))
-                Spacer()
+                    .lineLimit(1)
+                Spacer(minLength: 0)
             }
             .padding(.vertical, 12).padding(.horizontal, 18)
         }
@@ -425,12 +562,14 @@ struct PlayerScreen: View {
             HStack(spacing: 20) {
                 Button("Réessayer") { model.reload() }.buttonStyle(.card)
                 if model.candidateCount > 1 {
-                    Button("Flux de secours") { model.switchToNextCandidate() }.buttonStyle(.card)
+                    Button("Autre flux (\(model.activeIndex + 1)/\(model.candidateCount))") {
+                        model.switchToNextCandidate()
+                    }.buttonStyle(.card)
                 }
                 Button("Retour") { onClose() }.buttonStyle(.card)
             }
         }
-        .padding(50)
+        .padding(46)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 26))
     }
 
@@ -453,6 +592,33 @@ struct PlayerScreen: View {
             autoFailover: settings.settings.autoFailover,
             aspect: model.aspect
         )
+    }
+
+    /// EPG du direct : chargé à l'ouverture puis rafraîchi toutes les 90 s.
+    private func startEPG() {
+        epgTask?.cancel()
+        epgCurrent = item.currentProgram
+        epgNext = item.nextProgram
+        epgStart = item.epgStart
+        epgEnd = item.epgEnd
+        guard item.kind == .live, item.xtreamID > 0 else { return }
+        let sourceID = item.sourceID
+        let streamID = item.xtreamID
+        epgTask = Task { @MainActor in
+            guard let source = SettingsStoreRef.source(for: sourceID), source.kind == .xtream else { return }
+            let service = XtreamService(source: source)
+            while !Task.isCancelled {
+                let info = await service.epg(streamID: streamID)
+                if Task.isCancelled { return }
+                if !info.current.isEmpty {
+                    epgCurrent = info.current
+                    epgNext = info.next
+                    epgStart = info.start
+                    epgEnd = info.end
+                }
+                try? await Task.sleep(nanoseconds: 90_000_000_000)
+            }
+        }
     }
 
     private func saveProgress() {
