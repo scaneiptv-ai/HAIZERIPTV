@@ -93,7 +93,8 @@ struct RootView: View {
         .task {
             SettingsStoreRef.current = settings
             model.log = log
-            log.info("APP", "Démarrage HAIZER IPTV 2.12b (build 33) - tvOS")
+            player.log = log
+            log.info("APP", "Démarrage HAIZER IPTV 2.13 (build 34) - tvOS")
             await model.load(source: settings.activeSource, settings: settings.settings)
             guard !didLaunch else { return }
             didLaunch = true
@@ -164,32 +165,32 @@ struct RootView: View {
         Task {
             resolving = true
             defer { resolving = false }
-            do {
-                let urls = try await model.playableURLs(for: item)
-                guard !urls.isEmpty else {
-                    toast = "Aucun flux disponible pour \(item.name)"
-                    clearToastLater()
-                    return
-                }
-                let resume = settings.settings.resumePlayback ? library.progress(for: item.id) : 0
-                if let current = request?.item, current.kind == .live, current.id != item.id {
-                    lastItem = current
-                }
-                if request == nil {
-                    request = PlaybackRequest(item: item, urls: urls, isLive: item.kind == .live, resumeAt: resume)
-                } else {
-                    request?.item = item
-                    request?.urls = urls
-                    request?.isLive = item.kind == .live
-                    request?.resumeAt = resume
-                }
-                library.markOpened(item)
-                if let source = settings.source(withID: item.sourceID) {
-                    settings.remember(source: source, itemID: item.id)
-                }
-            } catch {
-                toast = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            // L'adresse est vérifiée avant d'ouvrir le lecteur : on ne montre
+            // plus « Lecture impossible » pour un simple mauvais conteneur.
+            let resolved = await model.resolveStream(for: item, library: library)
+            guard !resolved.urls.isEmpty else {
+                toast = resolved.detail.isEmpty ? "Aucun flux disponible pour \(item.name)" : resolved.detail
                 clearToastLater()
+                return
+            }
+            if !resolved.detail.isEmpty {
+                log.info("LECTURE", "\(item.name) · \(resolved.detail)")
+            }
+            let resume = settings.settings.resumePlayback ? library.progress(for: item.id) : 0
+            if let current = request?.item, current.kind == .live, current.id != item.id {
+                lastItem = current
+            }
+            if request == nil {
+                request = PlaybackRequest(item: item, urls: resolved.urls, isLive: item.kind == .live, resumeAt: resume)
+            } else {
+                request?.item = item
+                request?.urls = resolved.urls
+                request?.isLive = item.kind == .live
+                request?.resumeAt = resume
+            }
+            library.markOpened(item)
+            if let source = settings.source(withID: item.sourceID) {
+                settings.remember(source: source, itemID: item.id)
             }
         }
     }
