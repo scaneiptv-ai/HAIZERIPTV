@@ -1,0 +1,246 @@
+import AVFoundation
+import Combine
+import SwiftUI
+import UIKit
+
+#if canImport(TVVLCKit)
+import TVVLCKit
+#endif
+
+/// Moteur de lecture de secours : libVLC (framework TVVLCKit).
+///
+/// AVFoundation, le lecteur d'Apple, ne décode **que** MP4/MOV, HLS et
+/// MPEG-TS. Il ignore complètement Matroska (.mkv), AVI, DIVX, WMV, FLV — ce
+/// n'est pas une limite du matériel mais du lecteur : ses décodeurs sont
+/// figés, et aucune version de tvOS ne les élargit.
+///
+/// libVLC, lui, embarque ses propres décodeurs et ses propres démultiplexeurs
+/// dans l'application. C'est exactement ce que font les autres lecteurs tvOS
+/// qui ouvrent les mêmes films du même abonnement. On s'en sert donc pour
+/// tout ce qu'AVPlayer refuse : le fichier est lu par l'application
+/// elle-même, sans rien reconvertir et sans serveur intermédiaire.
+///
+/// Le framework est ajouté par CocoaPods (pod TVVLCKit). Si un jour il manque,
+/// le code ci-dessous reste compilable : l'application fonctionne alors en
+/// AVPlayer seul et l'écran de lecture affiche une raison claire au lieu de
+/// rester noir.
+#if canImport(TVVLCKit)
+final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
+
+    static let shared = VLCEngine()
+
+    let player = VLCMediaPlayer()
+
+    @Published var isPlaying = false
+    @Published var isBuffering = false
+    @Published var position: Double = 0
+    @Published var duration: Double = 0
+    /// Première image réellement affichée : distingue « ça charge » de « ça joue ».
+    @Published var started = false
+    @Published var failure: String? = nil
+
+    private var ticker: Timer?
+    private var startAt: Double = 0
+    private var currentAddress = ""
+    private var currentHeaders: [String: String] = [:]
+
+    override init() {
+        super.init()
+        player.delegate = self
+    }
+
+    // MARK: Ouverture
+
+    func open(url: String, headers: [String: String], startAt: Double) {
+        guard let address = URL(string: url) else {
+            failure = "Adresse de flux invalide."
+            return
+        }
+        currentAddress = url
+        currentHeaders = headers
+        self.startAt = max(0, startAt)
+        started = false
+        failure = nil
+        duration = 0
+        position = self.startAt
+        isBuffering = true
+
+        let media = VLCMedia(url: address)
+        // Même identité que la sonde et qu'AVPlayer : beaucoup de panneaux
+        // refusent un client qui ne s'annonce pas comme VLC.
+        let agent = headers["User-Agent"] ?? "VLC/3.0.20 LibVLC/3.0.20"
+        media.addOption(":http-user-agent=\(agent)")
+        if let referer = headers["Referer"] {
+            media.addOption(":http-referrer=\(referer)")
+        }
+        // Un film se met en tampon une fois : inutile de le retenir longtemps
+        // pour un direct, indispensable pour un MKV de plusieurs gigaoctets.
+        media.addOption(":network-caching=1500")
+        media.addOption(":file-caching=1500")
+        media.addOption(":no-sub-autodetect-file")
+
+        player.stop()
+        player.media = media
+        player.play()
+        startTicker()
+    }
+
+    func replay() {
+        guard !currentAddress.isEmpty else { return }
+        open(url: currentAddress, headers: currentHeaders, startAt: position)
+    }
+
+    // MARK: Commandes
+
+    func playNow() {
+        player.play()
+    }
+
+    func pauseNow() {
+        player.pause()
+    }
+
+    func toggle() {
+        if player.isPlaying {
+            player.pause()
+            isPlaying = false
+        } else {
+            player.play()
+            isPlaying = true
+        }
+    }
+
+    func seek(to seconds: Double) {
+        let target = max(0, seconds)
+        player.time = VLCTime(int: Int32(min(target, 86_400) * 1000))
+        position = target
+    }
+
+    func seek(by seconds: Double) {
+        let current = Double(player.time?.intValue ?? 0) / 1000
+        seek(to: current + seconds)
+    }
+
+    func stop() {
+        ticker?.invalidate()
+        ticker = nil
+        player.stop()
+        started = false
+        isPlaying = false
+        isBuffering = false
+        position = 0
+        duration = 0
+        failure = nil
+    }
+
+    /// Libère la surface vidéo quand l'écran de lecture se ferme : sans cela
+    /// le dernier plan reste affiché sous l'interface suivante.
+    func detachDrawable() {
+        player.drawable = nil
+    }
+
+    // MARK: Suivi de la position
+
+    private func startTicker() {
+        ticker?.invalidate()
+        ticker = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            let ms = Double(self.player.time?.intValue ?? 0)
+            let total = Double(self.player.length?.intValue ?? 0)
+            if ms.isFinite, ms >= 0 { self.position = ms / 1000 }
+            if total.isFinite, total > 1000 { self.duration = total / 1000 }
+            self.isPlaying = self.player.isPlaying
+            if self.started, self.isBuffering, self.player.isPlaying {
+                self.isBuffering = false
+            }
+        }
+    }
+
+    // MARK: VLCMediaPlayerDelegate
+
+    func mediaPlayerStateChanged(_ aNotification: Notification) {
+        Task { @MainActor in
+            switch self.player.state {
+            case .playing:
+                self.isBuffering = false
+                self.isPlaying = true
+                if !self.started {
+                    self.started = true
+                    // Reprise de lecture : on se replace une fois la première
+                    // image arrivée, sinon VLC ignore la position demandée.
+                    if self.startAt > 3 {
+                        self.player.time = VLCTime(int: Int32(self.startAt * 1000))
+                    }
+                }
+            case .paused:
+                self.isPlaying = false
+            case .opening, .buffering:
+                self.isBuffering = true
+            case .ended:
+                self.isPlaying = false
+                self.isBuffering = false
+            case .error:
+                self.isPlaying = false
+                self.isBuffering = false
+                self.failure = "libVLC n'a pas pu ouvrir ce fichier."
+            case .stopped:
+                self.isPlaying = false
+                self.isBuffering = false
+            default:
+                break
+            }
+        }
+    }
+}
+#else
+/// Remplaçant minimal quand le framework libVLC n'est pas dans la compilation :
+/// aucune erreur de compilation, et un message explicite à l'écran.
+final class VLCEngine: NSObject, ObservableObject {
+
+    static let shared = VLCEngine()
+
+    @Published var isPlaying = false
+    @Published var isBuffering = false
+    @Published var position: Double = 0
+    @Published var duration: Double = 0
+    @Published var started = false
+    @Published var failure: String? = nil
+
+    func open(url: String, headers: [String: String], startAt: Double) {
+        isBuffering = false
+        isPlaying = false
+        started = false
+        failure = "Ce film est en MKV, un format que l'Apple TV ne décode pas et que libVLC n'a pas pu être embarqué dans cette compilation. Signale-le pour qu'une version avec libVLC soit installée."
+    }
+
+    func replay() {}
+    func playNow() {}
+    func pauseNow() {}
+    func toggle() {}
+    func seek(to seconds: Double) {}
+    func seek(by seconds: Double) {}
+    func stop() {}
+    func detachDrawable() {}
+}
+#endif
+
+/// Surface vidéo de libVLC : le moteur dessine directement dans cette vue.
+struct VLCSurface: UIViewRepresentable {
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.backgroundColor = .black
+        #if canImport(TVVLCKit)
+        VLCEngine.shared.player.drawable = view
+        #endif
+        return view
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {
+        #if canImport(TVVLCKit)
+        if (VLCEngine.shared.player.drawable as? UIView) !== uiView {
+            VLCEngine.shared.player.drawable = uiView
+        }
+        #endif
+    }
+}
