@@ -173,9 +173,23 @@ struct CatalogScreen: View {
         }
         .buttonStyle(.plain)
 
-        return row.onLongPressGesture(minimumDuration: 0.6) {
-            guard !name.isEmpty else { return }
-            withAnimation(.easeOut(duration: 0.12)) { menu = .category(name) }
+        // Appui long = menu contextuel natif tvOS (fiable avec le bouton OK).
+        return row.contextMenu {
+            if !name.isEmpty {
+                menuButtons(categoryActions(name))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func menuButtons(_ actions: [TVMenuAction]) -> some View {
+        ForEach(actions) { action in
+            Button(role: action.isDestructive ? .destructive : nil) {
+                menu = nil
+                action.action()
+            } label: {
+                Label(action.title, systemImage: action.symbol)
+            }
         }
     }
 
@@ -230,7 +244,9 @@ struct CatalogScreen: View {
 
     private var content: some View {
         Group {
-            if model.isLoading {
+            // Le catalogue déjà en mémoire reste affiché pendant un rafraîchissement :
+            // changer de playlist doit être instantané, pas repasser par un écran d'attente.
+            if model.isLoading && items.isEmpty {
                 LoadingState(text: kind == .vod ? "Chargement du catalogue…" : "Chargement des séries…")
             } else if items.isEmpty {
                 MessageState(symbol: kind == .vod ? "film" : "play.rectangle.on.rectangle",
@@ -256,9 +272,7 @@ struct CatalogScreen: View {
                             .onFocusChange { focused in
                                 if focused { focusedID = item.id }
                             }
-                            .onLongPressGesture(minimumDuration: 0.6) {
-                                withAnimation(.easeOut(duration: 0.12)) { menu = .item(item) }
-                            }
+                            .contextMenu { menuButtons(itemActions(item)) }
                         }
                     }
                     .padding(.vertical, 4)
