@@ -8,6 +8,7 @@ struct LiveTVView: View {
     @ObservedObject var library: LibraryStore
 
     var onPlay: (MediaItem) -> Void
+    var initialCategory: String = ""
 
     @State private var category: String = ""
     @State private var showKeypad = false
@@ -71,6 +72,9 @@ struct LiveTVView: View {
             }
         }
         .navigationTitle("")
+        .onAppear {
+            if !initialCategory.isEmpty, category.isEmpty { category = initialCategory }
+        }
     }
 
     private var topBar: some View {

@@ -1,7 +1,9 @@
 import SwiftUI
+import Combine
 
-/// Accueil — disposition de la maquette Android TV :
-/// barre haute, trois cartes (reprendre / en direct / source) puis 6 tuiles.
+/// Accueil — reproduction de la maquette « iptv » :
+/// logo + date/heure, colonne de catégories, carte météo, trois grandes vignettes.
+/// Tous les textes sont volontairement surdimensionnés (lisible de loin).
 struct HomeHubView: View {
 
     @ObservedObject var model: AppModel
@@ -11,354 +13,406 @@ struct HomeHubView: View {
     var onNavigate: (Route) -> Void
     var onPlay: (MediaItem) -> Void
 
-    @FocusState private var focusedTile: String?
-    @State private var showStreamInfo = false
+    @State private var weather: WeatherNow? = nil
+    @State private var page = 0
+    @State private var now = Date()
+    @State private var selectedCategory = ""
+    @State private var scrollTick = 0
+    @FocusState private var focusedAction: String?
 
-    private var live: [MediaItem] {
-        model.filtered(kind: .live, sort: settings.settings.sortMode, radio: settings.settings.tvRadio)
-    }
-    private var films: [MediaItem] { model.filtered(kind: .vod) }
-    private var series: [MediaItem] { model.filtered(kind: .series) }
+    private let clock = Timer.publish(every: 20, on: .main, in: .common).autoconnect()
 
-    private var resumeItem: MediaItem? {
-        if let id = settings.settings.lastChannelID, let item = model.item(id: id) { return item }
-        if let first = library.data.recents.first, let item = model.item(id: first.id) { return item }
-        return live.first
+    private var categories: [Category] {
+        library.ordered(model.categories(kind: .live,
+                                        hidden: library.data.hiddenCategories,
+                                        sort: settings.settings.sortMode,
+                                        radio: settings.settings.tvRadio))
     }
+
+    private var liveCount: Int {
+        model.filtered(kind: .live, sort: settings.settings.sortMode, radio: settings.settings.tvRadio).count
+    }
+    private var filmCount: Int { model.filtered(kind: .vod).count }
+    private var seriesCount: Int { model.filtered(kind: .series).count }
 
     var body: some View {
         ZStack {
-            Palette.background.ignoresSafeArea()
-
-            GeometryReader { geo in
-                let h = geo.size.height
-                VStack(alignment: .leading, spacing: 0) {
-                    topBar
-                    Spacer(minLength: 8)
-
-                    HStack(spacing: 18) {
-                        resumeCard
-                        nowPlayingCard
-                        sourceCard
-                    }
-                    .frame(height: max(250, h * 0.40))
-
-                    Spacer(minLength: 12)
-
-                    HStack(spacing: 16) {
-                        tile("live", "LIVE TV", "tv.fill", Palette.focusCyan) { onNavigate(.live) }
-                        tile("vod", "VOD", "play.fill", Palette.textPrimary) { onNavigate(.vod) }
-                        tile("series", "SÉRIES", "film.fill", Palette.textPrimary) { onNavigate(.series) }
-                        tile("fav", "FAVORIS &\nRÉCENTS", "star.fill", Palette.textPrimary) { onNavigate(.favorites) }
-                        tile("sources", "SOURCES", "chevron.left.forwardslash.chevron.right", Palette.textPrimary) { onNavigate(.sources) }
-                        tile("settings", "RÉGLAGES", "gearshape.fill", Palette.textPrimary) { onNavigate(.settings) }
-                    }
-                    .frame(height: max(160, h * 0.235))
-
-                    Spacer(minLength: 6)
-                    footer
+            background
+            VStack(spacing: 0) {
+                header
+                Divider().overlay(Color.white.opacity(0.22))
+                HStack(alignment: .top, spacing: 40) {
+                    categoryPanel
+                    Spacer(minLength: 20)
+                    weatherCard
                 }
-                .padding(.horizontal, 54)
-                .padding(.top, 32)
-                .padding(.bottom, 18)
+                .padding(.top, 30)
+                Spacer(minLength: 20)
+                cardsRow
+                Spacer(minLength: 10)
+                footer
             }
-
-            if showStreamInfo { streamInfoOverlay }
+            .padding(.horizontal, 56)
+            .padding(.top, 34)
+            .padding(.bottom, 24)
         }
         .navigationTitle("")
+        .task { weather = await WeatherService.load() }
+        .onReceive(clock) { value in
+            now = value
+            if Int(value.timeIntervalSince1970) % 900 < 21 {
+                Task { weather = await WeatherService.load() }
+            }
+        }
     }
+
+    // MARK: Fond
+
+    private var background: some View {
+        ZStack {
+            LinearGradient(
+                stops: [
+                    .init(color: Color(hex: 0x2A78E8), location: 0.0),
+                    .init(color: Color(hex: 0x1150B4), location: 0.42),
+                    .init(color: Color(hex: 0x0A2F76), location: 1.0)
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            RadialGradient(colors: [Color(hex: 0x7FB6FF).opacity(0.55), .clear],
+                           center: .init(x: 0.12, y: 0.05), startRadius: 10, endRadius: 950)
+            RadialGradient(colors: [Color(hex: 0x0A2560).opacity(0.65), .clear],
+                           center: .init(x: 0.92, y: 1.0), startRadius: 20, endRadius: 900)
+        }
+        .ignoresSafeArea()
+    }
+
+    // MARK: Barre haute
+
+    private var header: some View {
+        HStack(spacing: 16) {
+            HStack(spacing: 6) {
+                Text("HAIZER")
+                    .font(.system(size: 46, weight: .black))
+                    .italic()
+                    .foregroundStyle(.white)
+                    .shadow(color: .black.opacity(0.35), radius: 3, y: 2)
+                Image(systemName: "chevron.right.2")
+                    .font(.system(size: 40, weight: .black))
+                    .foregroundStyle(Palette.amberBright)
+                    .shadow(color: .black.opacity(0.3), radius: 3, y: 2)
+            }
+
+            Spacer()
+
+            HStack(spacing: 22) {
+                Text(dateText)
+                    .font(.system(size: 34, weight: .semibold))
+                    .foregroundStyle(.white)
+                Rectangle().fill(Color.white.opacity(0.55)).frame(width: 2, height: 38)
+                Text(timeText)
+                    .font(.system(size: 38, weight: .bold))
+                    .foregroundStyle(.white)
+            }
+        }
+        .padding(.bottom, 16)
+    }
+
+    // MARK: Catégories
+
+    private var categoryPanel: some View {
+        VStack(spacing: 10) {
+            Button { scrollTick -= 1; cycleCategory(-1) } label: {
+                Image(systemName: "chevron.up")
+                    .font(.system(size: 30, weight: .heavy))
+                    .foregroundStyle(.white)
+                    .frame(width: 120, height: 34)
+            }
+            .buttonStyle(.plain)
+
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(spacing: 8) {
+                        categoryRow("TOUTES", count: liveCount, value: "")
+                            .id("row|top")
+                        categoryRow("FAVORIS", count: library.data.favorites.count, value: "__FAV__")
+                        ForEach(categories) { cat in
+                            categoryRow(library.title(for: cat.name).uppercased(),
+                                        count: cat.count, value: cat.name)
+                        }
+                        Color.clear.frame(height: 2).id("row|bottom")
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                }
+                .frame(height: 400)
+                .onChange(of: scrollTick) { _, tick in
+                    withAnimation(.easeOut(duration: 0.25)) {
+                        proxy.scrollTo(tick > 0 ? "row|bottom" : "row|top", anchor: .top)
+                    }
+                }
+            }
+
+            Button { scrollTick += 1; cycleCategory(1) } label: {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 30, weight: .heavy))
+                    .foregroundStyle(.white)
+                    .frame(width: 120, height: 34)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.vertical, 14)
+        .frame(width: 470)
+        .background(
+            RoundedRectangle(cornerRadius: 20).fill(Color(hex: 0x0B3E92).opacity(0.55))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 20).stroke(Color.white.opacity(0.32), lineWidth: 2)
+        )
+    }
+
+    private func categoryRow(_ label: String, count: Int, value: String) -> some View {
+        let isSelected = selectedCategory == value
+        let isFocused = focusedAction == "cat|" + value
+        return Button {
+            selectedCategory = value
+            onNavigate(.liveAt(value))
+        } label: {
+            HStack(spacing: 12) {
+                Text(label)
+                    .font(.system(size: 34, weight: isFocused ? .heavy : .semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                Spacer(minLength: 6)
+                if count > 0 {
+                    Text("\(count)")
+                        .font(.system(size: 22, weight: .semibold))
+                        .opacity(0.75)
+                }
+            }
+            .foregroundStyle(isFocused || isSelected ? Color(hex: 0x0A2044) : .white)
+            .padding(.horizontal, 16)
+            .frame(height: 62)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(isFocused || isSelected
+                          ? AnyShapeStyle(LinearGradient(colors: [Color(hex: 0xF7FAFF), Color(hex: 0xC9D9F0)],
+                                                         startPoint: .top, endPoint: .bottom))
+                          : AnyShapeStyle(Color(hex: 0x11479B).opacity(0.55)))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10)
+                    .stroke(Color.white.opacity(isFocused || isSelected ? 0.85 : 0.22),
+                            lineWidth: isFocused ? 3 : (isSelected ? 2 : 1))
+            )
+        }
+        .buttonStyle(.plain)
+        .focused($focusedAction, equals: "cat|" + value)
+    }
+
+    /// Les chevrons de la maquette font défiler la liste de catégories.
+    private func cycleCategory(_ direction: Int) {
+        guard !categories.isEmpty else { return }
+        let values = [""] + ["__FAV__"] + categories.map { $0.name }
+        guard let index = values.firstIndex(of: selectedCategory) else {
+            selectedCategory = values.first ?? ""
+            return
+        }
+        let next = min(max(index + direction, 0), values.count - 1)
+        selectedCategory = values[next]
+    }
+
+    // MARK: Météo
+
+    private var weatherCard: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 16) {
+                Image(systemName: weather?.symbol ?? "moon.stars.fill")
+                    .font(.system(size: 62, weight: .regular))
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(Color(hex: 0xEAF3FF), Palette.amberBright)
+                    .frame(width: 96, height: 82)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(weather?.city ?? "Paris")
+                        .font(.system(size: 34, weight: .semibold))
+                        .foregroundStyle(.white)
+                    Text("\(weather?.temperature ?? 12)°C")
+                        .font(.system(size: 54, weight: .bold))
+                        .foregroundStyle(.white)
+                }
+                Spacer(minLength: 0)
+            }
+
+            Text(weather?.label ?? "Ciel partiellement nuageux")
+                .font(.system(size: 24, weight: .medium))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            Text("Vent : \(weather?.wind ?? 10) km/h")
+                .font(.system(size: 23))
+                .foregroundStyle(.white.opacity(0.95))
+            Text("Humidité : \(weather?.humidity ?? 78)%")
+                .font(.system(size: 23))
+                .foregroundStyle(.white.opacity(0.95))
+        }
+        .padding(22)
+        .frame(width: 470, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 20).fill(Color(hex: 0x0B3E92).opacity(0.55)))
+        .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.white.opacity(0.32), lineWidth: 2))
+    }
+
+    // MARK: Vignettes
+
+    private struct CardSpec: Identifiable {
+        let id: String
+        let title: String
+        let icon: String
+        let route: Route
+    }
+
+    private var pages: [[CardSpec]] {
+        [
+            [CardSpec(id: "live", title: "LIVE TV", icon: "tv.fill", route: .liveAt("")),
+             CardSpec(id: "vod", title: "VOD", icon: "play.rectangle.fill", route: .vod),
+             CardSpec(id: "series", title: "SÉRIES", icon: "rectangle.stack.fill", route: .series)],
+            [CardSpec(id: "fav", title: "FAVORIS", icon: "star.fill", route: .favorites),
+             CardSpec(id: "sources", title: "SOURCES", icon: "chevron.left.forwardslash.chevron.right", route: .sources),
+             CardSpec(id: "settings", title: "RÉGLAGES", icon: "gearshape.fill", route: .settings),
+             CardSpec(id: "search", title: "RECHERCHE", icon: "magnifyingglass", route: .search)]
+        ]
+    }
+
+    private var cardsRow: some View {
+        HStack(spacing: 26) {
+            carouselArrow("chevron.left") { page = max(0, page - 1) }
+
+            HStack(spacing: 26) {
+                ForEach(pages[page]) { entry in
+                    card(title: entry.title, icon: entry.icon, key: entry.id, route: entry.route)
+                }
+            }
+
+            carouselArrow("chevron.right") { page = min(pages.count - 1, page + 1) }
+        }
+        .frame(height: 330)
+    }
+
+    private func carouselArrow(_ symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 52, weight: .heavy))
+                .foregroundStyle(.white)
+                .frame(width: 54, height: 300)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .opacity(0.9)
+    }
+
+    private func card(title: String, icon: String, key: String, route: Route) -> some View {
+        let isFocused = focusedAction == "card|" + key
+        return Button { onNavigate(route) } label: {
+            ZStack(alignment: .bottom) {
+                artwork(for: key)
+                    .overlay(
+                        LinearGradient(colors: [.clear, Color(hex: 0x04122E).opacity(0.92)],
+                                       startPoint: .center, endPoint: .bottom)
+                    )
+
+                HStack(spacing: 14) {
+                    Image(systemName: icon)
+                        .font(.system(size: 30, weight: .semibold))
+                        .foregroundStyle(Palette.focusCyan)
+                    Text(title)
+                        .font(.system(size: 40, weight: .heavy))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                }
+                .padding(.bottom, 22)
+                .shadow(color: .black.opacity(0.6), radius: 6, y: 2)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipShape(RoundedRectangle(cornerRadius: 14))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14)
+                    .stroke(isFocused ? Palette.focusCyan : Color.white.opacity(0.55),
+                            lineWidth: isFocused ? 5 : 2)
+            )
+            .shadow(color: .black.opacity(0.45), radius: 10, y: 6)
+            .scaleEffect(isFocused ? 1.035 : 1)
+            .animation(.easeOut(duration: 0.12), value: isFocused)
+        }
+        .buttonStyle(.plain)
+        .focused($focusedAction, equals: "card|" + key)
+    }
+
+    @ViewBuilder
+    private func artwork(for key: String) -> some View {
+        let url: String = {
+            switch key {
+            case "vod": return model.filtered(kind: .vod).first?.logo ?? ""
+            case "series": return model.filtered(kind: .series).first?.logo ?? ""
+            default: return model.filtered(kind: .live,
+                                           sort: settings.settings.sortMode,
+                                           radio: settings.settings.tvRadio).first?.logo ?? ""
+            }
+        }()
+
+        ZStack {
+            LinearGradient(colors: [Color(hex: 0x1E6BF1), Color(hex: 0x071F4F)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+            if !url.isEmpty {
+                RemoteImage(url: url, contentMode: .fill)
+                    .opacity(0.9)
+            } else {
+                Image(systemName: "tv.fill")
+                    .font(.system(size: 70))
+                    .foregroundStyle(Color.white.opacity(0.22))
+            }
+        }
+    }
+
+    // MARK: Pied
 
     private var footer: some View {
         HStack {
             if settings.activeSource == nil {
                 Text("Ajoute une source : OK sur SOURCES")
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.system(size: 22, weight: .semibold))
                     .foregroundStyle(Palette.amberBright)
             } else if model.isLoading {
-                HStack(spacing: 8) {
-                    ProgressView().scaleEffect(0.6)
-                    Text("Synchronisation…").font(.system(size: 13)).foregroundStyle(Palette.textMuted)
+                HStack(spacing: 10) {
+                    ProgressView().scaleEffect(0.9)
+                    Text("Synchronisation…")
+                        .font(.system(size: 22)).foregroundStyle(.white.opacity(0.9))
                 }
             } else if let error = model.errorMessage {
-                Text(error).font(.system(size: 13)).foregroundStyle(Palette.rose).lineLimit(1)
+                Text(error)
+                    .font(.system(size: 22)).foregroundStyle(Palette.rose).lineLimit(1)
             }
             Spacer()
-            Text("\(live.count) chaînes · \(films.count) films · \(series.count) séries")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(Palette.textMuted)
+            Text("\(liveCount) chaînes · \(filmCount) films · \(seriesCount) séries")
+                .font(.system(size: 24, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.95))
         }
     }
 
-    // MARK: Barre haute
+    // MARK: Textes
 
-    private var topBar: some View {
-        HStack(spacing: 14) {
-            HStack(spacing: 3) {
-                Text("HAIZER").font(.system(size: 27, weight: .black)).foregroundStyle(Palette.textPrimary)
-                Text("IPTV").font(.system(size: 27, weight: .black)).foregroundStyle(Palette.focusCyan)
-            }
-
-            Text("GOOGLE TV")
-                .font(.system(size: 12, weight: .heavy))
-                .foregroundStyle(Palette.focusPillText)
-                .padding(.horizontal, 12).padding(.vertical, 5)
-                .background(Palette.focusCyan, in: Capsule())
-
-            antiCoupurePill
-
-            Spacer()
-
-            TVPillButton(icon: "magnifyingglass", title: "Recherche") { onNavigate(.search) }
-            TVPillButton(icon: "gearshape", title: "Réglages") { onNavigate(.settings) }
-            TVPillButton(icon: "info.circle", title: "Flux") { showStreamInfo = true }
-            TVClock()
-        }
+    private var dateText: String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "fr_FR")
+        formatter.dateFormat = "EEEE d MMMM yyyy"
+        let raw = formatter.string(from: now)
+        return raw.prefix(1).uppercased() + raw.dropFirst()
     }
 
-    private var antiCoupurePill: some View {
-        Button {
-            settings.settings.autoFailover.toggle()
-        } label: {
-            HStack(spacing: 8) {
-                Circle()
-                    .fill(settings.settings.autoFailover ? Palette.emerald : Palette.rose)
-                    .frame(width: 9, height: 9)
-                Text("Anti-Coupure").font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(Palette.textPrimary)
-                Text(settings.settings.autoFailover ? "ON" : "OFF")
-                    .font(.system(size: 12, weight: .heavy))
-                    .foregroundStyle(Palette.focusPillText)
-                    .padding(.horizontal, 9).padding(.vertical, 3)
-                    .background(Palette.focusCyan, in: Capsule())
-            }
-            .padding(.horizontal, 14).padding(.vertical, 8)
-            .background(Color(hex: 0x0E1B2E).opacity(0.9), in: Capsule())
-            .overlay(Capsule().stroke(Color(hex: 0x2A3F5C), lineWidth: 1))
-        }
-        .buttonStyle(.card)
-    }
-
-    // MARK: Cartes du haut
-
-    private var resumeCard: some View {
-        Button {
-            if let item = resumeItem { onPlay(item) }
-        } label: {
-            VStack(spacing: 10) {
-                Spacer(minLength: 0)
-                Image(systemName: "play.fill")
-                    .font(.system(size: 26, weight: .bold))
-                    .foregroundStyle(Palette.textPrimary)
-                    .frame(width: 76, height: 76)
-                    .background(Circle().fill(Color(hex: 0x14263F).opacity(0.95)))
-                    .overlay(Circle().stroke(Palette.textMuted.opacity(0.35), lineWidth: 1.5))
-
-                Text("REPRENDRE DIRECT")
-                    .font(.system(size: 19, weight: .heavy))
-                    .foregroundStyle(Palette.textPrimary)
-                Text(resumeItem.map { "Continuez à regarder \($0.name)" } ?? "Aucune lecture en cours")
-                    .font(.system(size: 14))
-                    .foregroundStyle(Palette.textSecondary)
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-                if let item = resumeItem {
-                    HStack {
-                        Text(resumeTime(item))
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(Palette.textMuted)
-                        Spacer()
-                        Text(item.category)
-                            .font(.system(size: 12))
-                            .foregroundStyle(Palette.textMuted)
-                            .lineLimit(1)
-                    }
-                    TVProgressBar(value: progressOf(item))
-                }
-            }
-            .padding(18)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(cardBackground)
-        }
-        .buttonStyle(.card)
-    }
-
-    private var nowPlayingCard: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if live.isEmpty {
-                Spacer()
-                Text("Aucune chaîne chargée")
-                    .font(.system(size: 14)).foregroundStyle(Palette.textMuted)
-                    .frame(maxWidth: .infinity)
-                Spacer()
-            } else {
-                ForEach(Array(live.prefix(4))) { item in
-                    Button { onPlay(item) } label: {
-                        HStack(spacing: 12) {
-                            MediaLogo(url: item.logo, name: item.name, size: CGSize(width: 64, height: 44))
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(item.name)
-                                    .font(.system(size: 16, weight: .bold))
-                                    .foregroundStyle(Palette.textPrimary)
-                                    .lineLimit(1)
-                                Text(item.currentProgram.isEmpty ? "now: en direct" : "now: \(item.currentProgram)")
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(Palette.textMuted)
-                                    .lineLimit(1)
-                                TVProgressBar(value: 0.35, height: 3)
-                            }
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.vertical, 3)
-                    }
-                    .buttonStyle(.card)
-                }
-                Spacer(minLength: 0)
-            }
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(cardBackground)
-    }
-
-    private var sourceCard: some View {
-        VStack(spacing: 9) {
-            Spacer(minLength: 0)
-            Text("X")
-                .font(.system(size: 30, weight: .black))
-                .foregroundStyle(Palette.textPrimary)
-                .frame(width: 62, height: 62)
-                .background(RoundedRectangle(cornerRadius: 15).fill(Color(hex: 0x14263F)))
-            Text("XTREAM READY")
-                .font(.system(size: 19, weight: .heavy))
-                .foregroundStyle(Palette.textPrimary)
-            HStack(spacing: 7) {
-                Image(systemName: settings.activeSource == nil ? "xmark.circle.fill" : "checkmark.circle.fill")
-                    .font(.system(size: 14, weight: .bold))
-                Text(settings.activeSource == nil ? "Non connecté" : "Connecté")
-                    .font(.system(size: 14, weight: .semibold))
-            }
-            .foregroundStyle(settings.activeSource == nil ? Palette.rose : Palette.emerald)
-
-            Text("Source: \(settings.activeSource?.kind.title ?? "—")")
-                .font(.system(size: 13)).foregroundStyle(Palette.textSecondary).lineLimit(1)
-            Text("Playlist: \(live.count + films.count + series.count) ch")
-                .font(.system(size: 13)).foregroundStyle(Palette.textMuted)
-            Spacer(minLength: 0)
-        }
-        .padding(18)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(cardBackground)
-    }
-
-    private var cardBackground: some View {
-        RoundedRectangle(cornerRadius: 20)
-            .fill(Color(hex: 0x0A1626).opacity(0.96))
-            .overlay(
-                RoundedRectangle(cornerRadius: 20)
-                    .fill(
-                        RadialGradient(
-                            colors: [Color(hex: 0xC2761B).opacity(0.22), .clear],
-                            center: .init(x: 0.5, y: 0.0),
-                            startRadius: 4,
-                            endRadius: 220
-                        )
-                    )
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 20)
-                    .stroke(Color(hex: 0x27405F).opacity(0.85), lineWidth: 1)
-            )
-    }
-
-    // MARK: Tuiles
-
-    private func tile(_ id: String, _ label: String, _ icon: String, _ iconColor: Color,
-                      action: @escaping () -> Void) -> some View {
-        let isFocused = focusedTile == id
-        return Button(action: action) {
-            VStack(spacing: 10) {
-                Spacer(minLength: 0)
-                Image(systemName: icon)
-                    .font(.system(size: 30, weight: .semibold))
-                    .foregroundStyle(isFocused ? Palette.focusCyan : iconColor)
-                Text(label)
-                    .font(.system(size: 16, weight: .heavy))
-                    .foregroundStyle(Palette.textPrimary)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(2)
-                Spacer(minLength: 0)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(
-                RoundedRectangle(cornerRadius: 18)
-                    .fill(Color(hex: 0x0A1626).opacity(0.96))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 18)
-                            .fill(
-                                RadialGradient(
-                                    colors: [Color(hex: 0xC2761B).opacity(0.20), .clear],
-                                    center: .init(x: 0.5, y: 0.0),
-                                    startRadius: 2,
-                                    endRadius: 150
-                                )
-                            )
-                    )
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 18)
-                    .stroke(isFocused ? Palette.focusCyan : Color(hex: 0x27405F).opacity(0.8),
-                            lineWidth: isFocused ? 2 : 1)
-            )
-            .shadow(color: isFocused ? Palette.focusCyan.opacity(0.35) : .clear, radius: 12)
-            .scaleEffect(isFocused ? 1.03 : 1)
-            .animation(.easeOut(duration: 0.14), value: isFocused)
-        }
-        .buttonStyle(.plain)
-        .focused($focusedTile, equals: id)
-    }
-
-    // MARK: Superposition infos flux
-
-    private var streamInfoOverlay: some View {
-        ZStack {
-            Color.black.opacity(0.65).ignoresSafeArea()
-            VStack(alignment: .leading, spacing: 12) {
-                Text("FLUX EN COURS")
-                    .font(.system(size: 17, weight: .heavy)).foregroundStyle(Palette.focusCyan)
-                Text(resumeItem?.name ?? "—")
-                    .font(.system(size: 22, weight: .bold)).foregroundStyle(Palette.textPrimary)
-                Text(resumeItem?.url ?? "Aucune URL")
-                    .font(.system(size: 14, design: .monospaced))
-                    .foregroundStyle(Palette.textSecondary)
-                    .lineLimit(4)
-                if let backups = resumeItem?.backups, !backups.isEmpty {
-                    Text("\(backups.count) flux de secours disponibles")
-                        .font(.system(size: 13)).foregroundStyle(Palette.textMuted)
-                }
-                Button("Fermer") { showStreamInfo = false }
-                    .buttonStyle(.card)
-                    .padding(.top, 4)
-            }
-            .padding(26)
-            .frame(width: 760, alignment: .leading)
-            .glassPanel(radius: 22, strong: true)
-        }
-    }
-
-    // MARK: Aides
-
-    private func progressOf(_ item: MediaItem) -> Double {
-        if let ref = library.data.recents.first(where: { $0.id == item.id }), ref.progress > 0 {
-            return ref.progress
-        }
-        let seconds = library.progress(for: item.id)
-        return seconds > 0 ? min(1, seconds / 5400) : 0
-    }
-
-    private func resumeTime(_ item: MediaItem) -> String {
-        let seconds = library.progress(for: item.id)
-        guard seconds > 2 else { return "—" }
-        let total = Int(seconds)
-        return String(format: "%02d:%02d", total / 60, total % 60)
+    private var timeText: String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "fr_FR")
+        formatter.dateFormat = "HH:mm"
+        return formatter.string(from: now)
     }
 }

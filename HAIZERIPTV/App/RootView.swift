@@ -4,6 +4,7 @@ import SwiftUI
 
 enum Route: Hashable {
     case live
+    case liveAt(String)
     case vod
     case series
     case search
@@ -92,7 +93,7 @@ struct RootView: View {
         .task {
             SettingsStoreRef.current = settings
             model.log = log
-            log.info("APP", "Démarrage HAIZER IPTV 2.4 (build 24) - tvOS")
+            log.info("APP", "Démarrage HAIZER IPTV 2.5 (build 25) - tvOS")
             await model.load(source: settings.activeSource, settings: settings.settings)
             guard !didLaunch else { return }
             didLaunch = true
@@ -112,6 +113,9 @@ struct RootView: View {
         switch route {
         case .live:
             LiveTVView(model: model, settings: settings, library: library, onPlay: { play($0) })
+        case .liveAt(let category):
+            LiveTVView(model: model, settings: settings, library: library,
+                       onPlay: { play($0) }, initialCategory: category)
         case .vod:
             VodView(model: model, settings: settings, library: library,
                     onPlay: { play($0) },
