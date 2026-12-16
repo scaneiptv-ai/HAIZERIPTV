@@ -24,6 +24,8 @@ struct PlaybackRequest: Identifiable {
     var urls: [String]
     var isLive: Bool
     var resumeAt: Double
+    /// En-têtes exigés par le portail (Stalker : MAC + jeton). Vide ailleurs.
+    var headers: [String: String] = [:]
 }
 
 // MARK: - Racine
@@ -82,6 +84,7 @@ struct RootView: View {
                 item: req.item,
                 urls: req.urls,
                 resumeAt: req.resumeAt,
+                headers: req.headers,
                 onClose: { request = nil },
                 onPrevChannel: { zap(reverse: true) },
                 onNextChannel: { zap(reverse: false) },
@@ -95,7 +98,7 @@ struct RootView: View {
             SettingsStoreRef.current = settings
             model.log = log
             player.log = log
-            log.info("APP", "Démarrage HAIZER IPTV 2.14 (build 35) - tvOS")
+            log.info("APP", "Démarrage HAIZER IPTV 2.15 (build 36) - tvOS")
             await model.load(source: settings.activeSource, settings: settings.settings)
             guard !didLaunch else { return }
             didLaunch = true
@@ -181,13 +184,23 @@ struct RootView: View {
             if let current = request?.item, current.kind == .live, current.id != item.id {
                 lastItem = current
             }
+            // Portail Stalker : le flux exige la MAC et le jeton de session,
+            // même une fois l'adresse obtenue. Sans eux le portail renvoie une
+            // page d'erreur et le lecteur affiche « Cannot Open ».
+            var headers: [String: String] = [:]
+            if let source = settings.source(withID: item.sourceID), source.kind == .stalker {
+                headers = StalkerService.playbackHeaders(
+                    for: source,
+                    token: StalkerService.cachedToken(for: source.id))
+            }
             if request == nil {
-                request = PlaybackRequest(item: item, urls: resolved.urls, isLive: item.kind == .live, resumeAt: resume)
+                request = PlaybackRequest(item: item, urls: resolved.urls, isLive: item.kind == .live, resumeAt: resume, headers: headers)
             } else {
                 request?.item = item
                 request?.urls = resolved.urls
                 request?.isLive = item.kind == .live
                 request?.resumeAt = resume
+                request?.headers = headers
             }
             library.markOpened(item)
             if let source = settings.source(withID: item.sourceID) {
