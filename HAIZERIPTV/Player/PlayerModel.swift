@@ -82,6 +82,15 @@ final class PlayerModel: ObservableObject {
     /// « VLC » : la sonde passait, puis le lecteur échouait avec « Cannot Open ».
     static let streamHeaders: [String: String] = StreamProbe.headers
 
+    /// En-têtes propres au contenu en cours (portail Stalker : MAC + jeton).
+    /// Nil = on garde l'identité « VLC » par défaut.
+    var requestHeaders: [String: String]? = nil
+
+    /// En-têtes réellement envoyés au serveur.
+    private var effectiveHeaders: [String: String] {
+        PlayerModel.streamHeaders.merging(requestHeaders ?? [:]) { _, new in new }
+    }
+
     init() {
         for player in [primary, secondary] {
             player.actionAtItemEnd = .pause
@@ -147,7 +156,7 @@ final class PlayerModel: ObservableObject {
         // L'agent « VLC » est envoyé ici aussi : un serveur qui refuse le
         // lecteur d'Apple renvoie sinon « Cannot Open » sur les films.
         let asset = AVURLAsset(url: url, options: [
-            "AVURLAssetHTTPHeaderFieldsKey": PlayerModel.streamHeaders,
+            "AVURLAssetHTTPHeaderFieldsKey": effectiveHeaders,
             AVURLAssetPreferPreciseDurationAndTimingKey: true
         ])
         let item = AVPlayerItem(asset: asset)
