@@ -261,7 +261,15 @@ final class AppModel: ObservableObject {
         }
         if item.needsResolve, source.kind == .stalker, let cmd = item.resolveCmd {
             let resolved = try await StalkerService(source: source).resolve(cmd: cmd)
-            return [resolved]
+            // Beaucoup de portails MAG renvoient une adresse sans extension :
+            // l'Apple TV refuse alors de démarrer. On propose les formes usuelles.
+            if splitExtension(resolved) != nil {
+                return streamVariants(for: item, base: resolved)
+            }
+            var list = [resolved]
+            if !resolved.lowercased().hasSuffix(".m3u8") { list.append(resolved + ".m3u8") }
+            if !resolved.lowercased().hasSuffix(".ts") { list.append(resolved + ".ts") }
+            return list
         }
 
         let base = item.candidates().first ?? item.url
@@ -298,6 +306,10 @@ final class AppModel: ObservableObject {
             let candidate = "\(parts.stem).\(ext)"
             if !result.contains(candidate) { result.append(candidate) }
         }
+        // Dernier recours : certains panneaux servent le fichier sans extension
+        // et décident du format par l'en-tête Content-Type.
+        let bare = parts.stem
+        if !bare.isEmpty, !result.contains(bare) { result.append(bare) }
         return result.isEmpty ? [base] : result
     }
 
@@ -347,7 +359,35 @@ final class AppModel: ObservableObject {
         }
 
         let live = item.kind == .live
-        let verdicts = await StreamProbe.scan(urls)
+        // Un film ne se sonde pas comme une chaîne : interroger six variantes en
+        // parallèle ouvre six connexions sur le MÊME titre, et beaucoup de
+        // fournisseurs coupent alors la session (d'où « flux interrompu »).
+        // On ne teste donc que la meilleure adresse ; les autres restent en
+        // secours pour le lecteur, qui les essaie une par une.
+        let probeTargets = live ? urls : Array(urls.prefix(1))
+        var verdicts = await StreamProbe.scan(probeTargets)
+        if !live, !verdicts.contains(where: { $0.usable }) {
+            // L'adresse annoncée par le fournisseur est peut-être un MKV : une
+            // seule requête de plus suffit à le savoir, et à le dire clairement
+            // au lieu de laisser le lecteur afficher « Cannot Open ».
+            let announced = item.candidates().first ?? ""
+            if !announced.isEmpty, !probeTargets.contains(announced) {
+                verdicts += await StreamProbe.scan([announced])
+            }
+        }
+        // Trace lisible dans le journal : sans elle, impossible de savoir si le
+        // serveur refuse, renvoie du HTML ou sert un format non décodable.
+        for verdict in verdicts {
+            let state: String
+            if verdict.outcome.isPlayable {
+                state = "OK \(verdict.format.label)"
+            } else if let code = verdict.outcome.code {
+                state = "refus \(code)"
+            } else {
+                state = "sans réponse"
+            }
+            log?.info("SONDE", "\(item.name) · \(tailAddress(verdict.address)) · \(state)")
+        }
         // On garde celles qui répondent ET que l'Apple TV sait décoder.
         let usable = verdicts.filter { $0.usable }
             .sorted { formatRank($0.format, live: live) < formatRank($1.format, live: live) }
@@ -369,11 +409,20 @@ final class AppModel: ObservableObject {
             )
         }
 
+        // Rien n'est confirmé : on laisse quand même le lecteur essayer toutes
+        // les adresses. Bloquer ici privait l'utilisateur de toute lecture
+        // simplement parce que la sonde n'avait pas eu de réponse claire.
         if let code = verdicts.compactMap({ $0.outcome.code }).first {
-            return ResolvedStream(urls: [], detail: refusalReason(code))
+            return ResolvedStream(urls: urls, detail: refusalReason(code))
         }
-
         return ResolvedStream(urls: urls, detail: "Adresse non confirmée par le serveur")
+    }
+
+    /// Fin d'adresse lisible dans le journal : « …/movie/user/pass/1234.mp4 ».
+    private func tailAddress(_ raw: String) -> String {
+        guard let url = URL(string: raw) else { return "" }
+        let parts = url.pathComponents.filter { $0 != "/" }
+        return parts.suffix(1).joined()
     }
 
     /// Priorité de format : on veut ce que le lecteur affiche le mieux.
