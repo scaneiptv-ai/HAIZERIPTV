@@ -272,6 +272,11 @@ struct LiveTVView: View {
                     }
                 }
                 Spacer(minLength: 0)
+                if library.isFavorite(item.id) {
+                    Image(systemName: "star.fill")
+                        .font(.system(size: 19))
+                        .foregroundStyle(isSelected ? Palette.focusPillText : .yellow)
+                }
                 if isSelected {
                     Image(systemName: "play.circle.fill")
                         .font(.system(size: 26))
@@ -365,17 +370,30 @@ struct LiveTVView: View {
             Spacer(minLength: 0)
 
             if let item = current {
-                Button { openFullScreen(item) } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: "play.fill").font(.system(size: 18, weight: .bold))
-                        Text("PLEIN ÉCRAN").font(.system(size: 22, weight: .heavy))
+                HStack(spacing: 12) {
+                    Button { openFullScreen(item) } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "play.fill").font(.system(size: 18, weight: .bold))
+                            Text("PLEIN ÉCRAN").font(.system(size: 22, weight: .heavy))
+                        }
+                        .foregroundStyle(Palette.focusPillText)
+                        .padding(.horizontal, 22).padding(.vertical, 12)
+                        .frame(maxWidth: .infinity)
+                        .background(Palette.focusPill, in: Capsule())
                     }
-                    .foregroundStyle(Palette.focusPillText)
-                    .padding(.horizontal, 22).padding(.vertical, 12)
-                    .frame(maxWidth: .infinity)
-                    .background(Palette.focusPill, in: Capsule())
+                    .buttonStyle(.card)
+
+                    // Ajout aux favoris directement depuis la liste des chaînes.
+                    Button { library.toggleFavorite(item) } label: {
+                        Image(systemName: library.isFavorite(item.id) ? "star.fill" : "star")
+                            .font(.system(size: 24, weight: .bold))
+                            .foregroundStyle(library.isFavorite(item.id) ? Palette.amberBright : Palette.textSecondary)
+                            .padding(.horizontal, 18).padding(.vertical, 12)
+                            .background(Color(hex: 0x0E1B2E), in: Capsule())
+                            .overlay(Capsule().stroke(Color(hex: 0x2A3F5C), lineWidth: 1))
+                    }
+                    .buttonStyle(.card)
                 }
-                .buttonStyle(.card)
             }
         }
         .padding(16)
