@@ -108,7 +108,7 @@ enum ContentKind: String, Codable, CaseIterable, Identifiable {
     }
 }
 
-struct MediaItem: Identifiable, Hashable {
+struct MediaItem: Identifiable, Hashable, Codable {
     var id: String
     var sourceID: UUID
     var kind: ContentKind
