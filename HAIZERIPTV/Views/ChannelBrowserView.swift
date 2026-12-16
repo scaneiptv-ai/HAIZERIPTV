@@ -232,7 +232,7 @@ struct LiveTVView: View {
                             .font(.system(size: 13))
                             .foregroundStyle(Palette.textMuted)
                             .lineLimit(1)
-                        TVProgressBar(value: 0.15, height: 5, tint: Palette.textMuted.opacity(0.6))
+                        TVProgressBar(value: 0.15, tint: Palette.textMuted.opacity(0.6), height: 5)
                     }
                 }
 
