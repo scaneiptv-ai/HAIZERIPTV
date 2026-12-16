@@ -90,6 +90,9 @@ final class SettingsStore: ObservableObject {
 
     func deleteSource(_ id: UUID) {
         settings.sources.removeAll { $0.id == id }
+        // Le catalogue écrit sur le disque suit la playlist : sans cela un
+        // fichier orphelin resterait pour toujours dans l'application.
+        CatalogCache.remove(for: id)
         if settings.lastSourceID == id { settings.lastSourceID = settings.sources.first?.id }
     }
 
