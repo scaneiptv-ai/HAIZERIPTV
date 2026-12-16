@@ -1,8 +1,9 @@
 import SwiftUI
 
-/// Gestionnaire de sources — reprise de `SourcesManagerScreen.kt` (Android).
-/// L'édition se fait sur un écran dédié (plus de feuille modale : évite tout
-/// plantage de présentation et reproduit le « Clavier TV » d'Android).
+/// Gestionnaire de sources.
+/// L'ajout tient en un seul champ : on colle le lien M3U / Xtream, l'app détecte
+/// le type, convertit automatiquement en Xtream Codes quand c'est possible et
+/// lance la synchronisation immédiatement.
 struct SourcesView: View {
 
     @ObservedObject var settings: SettingsStore
@@ -60,10 +61,7 @@ struct SourcesView: View {
             }
             Spacer()
             Button {
-                var fresh = SourceConfig()
-                fresh.name = ""
-                fresh.kind = .m3u
-                onEdit(fresh, true)
+                onEdit(SourceConfig(), true)
             } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "plus").font(.system(size: 15, weight: .heavy))
@@ -75,8 +73,6 @@ struct SourcesView: View {
             }
             .buttonStyle(.card)
         }
-        // Regroupe la barre haute : le focus peut ainsi remonter du bouton
-        // « Ajouter » vers le titre puis vers les cartes de sources.
         .focusSection()
     }
 
@@ -85,7 +81,7 @@ struct SourcesView: View {
             Text("AUCUNE SOURCE")
                 .font(.system(size: 18, weight: .heavy))
                 .foregroundStyle(Palette.amberBright)
-            Text("Xtream Codes (serveur + identifiant), une playlist M3U ou un portail Stalker.")
+            Text("Colle un lien M3U ou Xtream Codes : la source est créée et synchronisée aussitôt.")
                 .font(.system(size: 17))
                 .foregroundStyle(Palette.textSecondary)
             addRow
@@ -98,10 +94,7 @@ struct SourcesView: View {
     /// Bouton d'ajout de source, présent dans la liste (et dans l'état vide).
     private var addRow: some View {
         Button {
-            var fresh = SourceConfig()
-            fresh.name = ""
-            fresh.kind = .m3u
-            onEdit(fresh, true)
+            onEdit(SourceConfig(), true)
         } label: {
             HStack(spacing: 10) {
                 Image(systemName: "plus.circle.fill").font(.system(size: 20, weight: .heavy))
@@ -200,7 +193,7 @@ struct SourcesView: View {
     }
 }
 
-// MARK: - Éditeur pleine page
+// MARK: - Éditeur / import instantané
 
 struct SourceEditorScreen: View {
 
@@ -211,104 +204,293 @@ struct SourceEditorScreen: View {
 
     @FocusState private var focusedField: String?
 
+    /// Lien collé : un seul champ pour tout (M3U, get.php, player_api.php).
+    @State private var link: String = ""
+    @State private var busy = false
+    @State private var progress: String = ""
+    @State private var outcome: ImportOutcome? = nil
+    @State private var failure: String? = nil
+    @State private var manual = false
+
     var body: some View {
         ZStack {
             Palette.background.ignoresSafeArea()
 
             VStack(alignment: .leading, spacing: 20) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(isNew ? "AJOUTER UNE SOURCE" : "MODIFIER LA SOURCE")
-                            .font(.system(size: 30, weight: .black))
-                            .foregroundStyle(Palette.textPrimary)
-                        Text("Renseigne les champs puis valide avec Enregistrer.")
-                            .font(.system(size: 14))
-                            .foregroundStyle(Palette.textMuted)
-                    }
-                    Spacer()
+                title
+
+                if isNew && !manual {
+                    instantImport
+                } else {
+                    manualForm
                 }
 
+                Spacer(minLength: 0)
+
+                footer
+            }
+            .padding(.horizontal, 54)
+            .padding(.top, 34)
+            .padding(.bottom, 26)
+
+            if busy {
+                busyOverlay
+            }
+        }
+        .navigationTitle("")
+        .onAppear {
+            if !isNew { manual = true }
+        }
+    }
+
+    // MARK: Titre
+
+    private var title: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(isNew ? "AJOUTER UNE SOURCE" : "MODIFIER LA SOURCE")
+                .font(.system(size: 30, weight: .black))
+                .foregroundStyle(Palette.textPrimary)
+            Text(isNew
+                 ? "Colle ton lien M3U ou Xtream : détection, conversion en Xtream et synchronisation automatiques."
+                 : "Ajuste les champs puis enregistre.")
+                .font(.system(size: 15))
+                .foregroundStyle(Palette.textMuted)
+        }
+    }
+
+    // MARK: Import instantané
+
+    private var instantImport: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 12) {
+                Image(systemName: "link")
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundStyle(Palette.focusCyan)
+
+                TextField("http://serveur:8080/get.php?username=…&password=… ou http://…/playlist.m3u",
+                          text: $link)
+                    .font(.system(size: 20))
+                    .textFieldStyle(.plain)
+                    .foregroundStyle(Palette.textPrimary)
+                    .focused($focusedField, equals: "link")
+                    .onSubmit { importNow() }
+            }
+            .padding(.horizontal, 20).padding(.vertical, 18)
+            .background(Palette.glassElevated, in: RoundedRectangle(cornerRadius: 14))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14)
+                    .stroke(focusedField == "link" ? Palette.focusCyan : Palette.border,
+                            lineWidth: focusedField == "link" ? 2 : 1)
+            )
+
+            HStack(spacing: 16) {
+                Button {
+                    importNow()
+                } label: {
+                    HStack(spacing: 9) {
+                        Image(systemName: "bolt.fill").font(.system(size: 16, weight: .bold))
+                        Text("IMPORTER MAINTENANT").font(.system(size: 16, weight: .heavy))
+                    }
+                    .foregroundStyle(Palette.focusPillText)
+                    .padding(.horizontal, 24).padding(.vertical, 13)
+                    .background(Palette.focusPill, in: Capsule())
+                }
+                .buttonStyle(.card)
+                .disabled(link.trimmingCharacters(in: .whitespaces).isEmpty)
+
+                Button {
+                    manual = true
+                } label: {
+                    Text("SAISIE MANUELLE")
+                        .font(.system(size: 15, weight: .heavy))
+                        .foregroundStyle(Palette.textSecondary)
+                        .padding(.horizontal, 22).padding(.vertical, 13)
+                        .glassPanel(radius: 22)
+                }
+                .buttonStyle(.card)
+
+                Spacer(minLength: 0)
+            }
+
+            if let outcome {
+                detection(outcome)
+            } else if let failure {
+                Text(failure)
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(Palette.rose)
+                    .lineLimit(2)
+            } else {
+                Text("Astuce : un lien get.php (Xtream) est importé en quelques secondes, sans télécharger la playlist entière.")
+                    .font(.system(size: 14))
+                    .foregroundStyle(Palette.textMuted)
+            }
+        }
+        .padding(22)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassPanel(radius: 20)
+    }
+
+    private func detection(_ result: ImportOutcome) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 9) {
+                Image(systemName: result.convertedToXtream ? "bolt.circle.fill" : "list.bullet.rectangle")
+                    .font(.system(size: 16))
+                    .foregroundStyle(result.convertedToXtream ? Palette.emerald : Palette.amberBright)
+                Text(result.note)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Palette.textPrimary)
+            }
+            Text("Source enregistrée et synchronisation lancée.")
+                .font(.system(size: 14))
+                .foregroundStyle(Palette.textMuted)
+        }
+    }
+
+    private var busyOverlay: some View {
+        ZStack {
+            Color.black.opacity(0.55).ignoresSafeArea()
+            VStack(spacing: 16) {
+                ProgressView().scaleEffect(1.3)
+                Text(progress.isEmpty ? "Import en cours…" : progress)
+                    .font(.system(size: 19, weight: .semibold))
+                    .foregroundStyle(.white)
+            }
+            .padding(34)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22))
+        }
+    }
+
+    private func importNow() {
+        guard !busy else { return }
+        let raw = link.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else { return }
+        busy = true
+        failure = nil
+        outcome = nil
+        progress = "Analyse du lien…"
+
+        Task { @MainActor in
+            let result = await SourceImporter.build(from: raw)
+            progress = result.convertedToXtream ? "Conversion en Xtream…" : "Ajout de la playlist…"
+            var fresh = result.source
+            fresh.lastError = nil
+            settings.upsert(fresh)
+            settings.activate(fresh)
+            outcome = ImportOutcome(source: fresh,
+                                    convertedToXtream: result.convertedToXtream,
+                                    note: result.note)
+            busy = false
+            // La synchronisation démarre tout de suite derrière.
+            onClose()
+        }
+    }
+
+    // MARK: Formulaire manuel
+
+    private var manualForm: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            if isNew {
                 HStack(spacing: 12) {
                     ForEach(SourceKind.allCases) { kind in
                         Button {
                             source.kind = kind
                         } label: {
                             VStack(spacing: 6) {
-                                Image(systemName: kind.symbol).font(.system(size: 22))
-                                Text(kind.title).font(.system(size: 15, weight: .bold))
+                                Image(systemName: kind.symbol).font(.system(size: 20))
+                                Text(kind.title).font(.system(size: 14, weight: .bold))
                             }
                             .foregroundStyle(source.kind == kind ? Palette.focusPillText : Palette.textSecondary)
-                            .frame(width: 250, height: 84)
+                            .frame(width: 230, height: 76)
                             .background(source.kind == kind ? Palette.focusPill : Palette.glassElevated,
-                                        in: RoundedRectangle(cornerRadius: 16))
+                                        in: RoundedRectangle(cornerRadius: 14))
                         }
                         .buttonStyle(.card)
                     }
                 }
-
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
-                        field("Nom de la source", "name", placeholder: "Ma playlist")
-                        switch source.kind {
-                        case .xtream:
-                            field("Serveur (http://…)", "server", placeholder: "http://mon-serveur.tv:8080")
-                            field("Nom d'utilisateur", "user", placeholder: "identifiant")
-                            field("Mot de passe", "pass", placeholder: "mot de passe", secure: true)
-                        case .m3u:
-                            field("Lien M3U / M3U8", "m3u", placeholder: "http://…/playlist.m3u")
-                        case .stalker:
-                            field("Portail (URL portal.php)", "portal", placeholder: "http://mon-portail.tv/c")
-                            field("Adresse MAC", "mac", placeholder: "00:1A:79:XX:XX:XX")
-                            field("Serial Number (optionnel)", "serial", placeholder: "")
-                            field("Device ID (optionnel)", "device", placeholder: "")
-                        }
-                    }
-                    .padding(.vertical, 4)
-                }
-
-                HStack(spacing: 14) {
-                    Button {
-                        settings.upsert(source)
-                        if isNew || settings.activeSource == nil {
-                            settings.activate(source)
-                        }
-                        onClose()
-                    } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: "checkmark.circle.fill").font(.system(size: 16, weight: .bold))
-                            Text("ENREGISTRER & SYNCHRONISER").font(.system(size: 15, weight: .heavy))
-                        }
-                        .foregroundStyle(Palette.focusPillText)
-                        .padding(.horizontal, 22).padding(.vertical, 12)
-                        .background(Palette.focusPill, in: Capsule())
-                    }
-                    .buttonStyle(.card)
-                    .disabled(!source.isValid)
-                    .opacity(source.isValid ? 1 : 0.45)
-
-                    Button {
-                        onClose()
-                    } label: {
-                        Text("ANNULER")
-                            .font(.system(size: 15, weight: .heavy))
-                            .foregroundStyle(Palette.textSecondary)
-                            .padding(.horizontal, 22).padding(.vertical, 12)
-                            .glassPanel(radius: 22)
-                    }
-                    .buttonStyle(.card)
-
-                    if !source.isValid {
-                        Text("Champs obligatoires manquants")
-                            .font(.system(size: 14, weight: .medium))
-                            .foregroundStyle(Palette.amberBright)
-                    }
-                }
             }
-            .padding(.horizontal, 54)
-            .padding(.top, 34)
-            .padding(.bottom, 26)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    field("Nom de la source", "name", placeholder: "Ma playlist")
+                    switch source.kind {
+                    case .xtream:
+                        field("Serveur (http://…)", "server", placeholder: "http://mon-serveur.tv:8080")
+                        field("Nom d'utilisateur", "user", placeholder: "identifiant")
+                        field("Mot de passe", "pass", placeholder: "mot de passe", secure: true)
+                    case .m3u:
+                        field("Lien M3U / M3U8", "m3u", placeholder: "http://…/playlist.m3u")
+                    case .stalker:
+                        field("Portail (URL portal.php)", "portal", placeholder: "http://mon-portail.tv/c")
+                        field("Adresse MAC", "mac", placeholder: "00:1A:79:XX:XX:XX")
+                        field("Serial Number (optionnel)", "serial", placeholder: "")
+                        field("Device ID (optionnel)", "device", placeholder: "")
+                    }
+                }
+                .padding(.vertical, 4)
+            }
         }
-        .navigationTitle("")
+    }
+
+    private var footer: some View {
+        HStack(spacing: 14) {
+            if isNew && manual {
+                Button {
+                    settings.upsert(source)
+                    if isNew || settings.activeSource == nil {
+                        settings.activate(source)
+                    }
+                    onClose()
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "checkmark.circle.fill").font(.system(size: 16, weight: .bold))
+                        Text("ENREGISTRER & SYNCHRONISER").font(.system(size: 15, weight: .heavy))
+                    }
+                    .foregroundStyle(Palette.focusPillText)
+                    .padding(.horizontal, 22).padding(.vertical, 12)
+                    .background(Palette.focusPill, in: Capsule())
+                }
+                .buttonStyle(.card)
+                .disabled(!source.isValid)
+                .opacity(source.isValid ? 1 : 0.45)
+            }
+
+            if !isNew {
+                Button {
+                    settings.upsert(source)
+                    onClose()
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "checkmark.circle.fill").font(.system(size: 16, weight: .bold))
+                        Text("ENREGISTRER & SYNCHRONISER").font(.system(size: 15, weight: .heavy))
+                    }
+                    .foregroundStyle(Palette.focusPillText)
+                    .padding(.horizontal, 22).padding(.vertical, 12)
+                    .background(Palette.focusPill, in: Capsule())
+                }
+                .buttonStyle(.card)
+                .disabled(!source.isValid)
+                .opacity(source.isValid ? 1 : 0.45)
+            }
+
+            Button {
+                onClose()
+            } label: {
+                Text("ANNULER")
+                    .font(.system(size: 15, weight: .heavy))
+                    .foregroundStyle(Palette.textSecondary)
+                    .padding(.horizontal, 22).padding(.vertical, 12)
+                    .glassPanel(radius: 22)
+            }
+            .buttonStyle(.card)
+
+            if isNew && manual && !source.isValid {
+                Text("Champs obligatoires manquants")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(Palette.amberBright)
+            }
+
+            Spacer(minLength: 0)
+        }
     }
 
     private func field(_ label: String, _ key: String, placeholder: String, secure: Bool = false) -> some View {
