@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 /// Portail Stalker / Ministra (MAG).
 ///
@@ -34,13 +35,16 @@ struct StalkerService {
     /// Points d'entrée essayés dans l'ordre.
     private var endpoints: [String] {
         let base = self.base
-        var list = ["\(base)/portal.php", "\(base)/server/load.php"]
-        if base.lowercased().contains("/stalker_portal") {
-            list.append("\(base)/portal.php")
-        } else {
-            list.append("\(base)/stalker_portal/server/load.php")
-        }
-        list.append("\(base)/c/portal.php")
+        // Les cinq chemins connus, dans l'ordre où les box MAG les essaient.
+        // « /c/portal.php » est la route du portail de cet abonnement : elle
+        // passe en second, juste après la disposition Ministra classique.
+        var list = [
+            "\(base)/stalker_portal/server/load.php",
+            "\(base)/c/portal.php",
+            "\(base)/portal.php",
+            "\(base)/server/load.php",
+            "\(base)/magaccess/portal.php"
+        ]
         // Évite les doublons en gardant l'ordre.
         var unique: [String] = []
         for item in list where !unique.contains(item) { unique.append(item) }
@@ -61,8 +65,41 @@ struct StalkerService {
             "X-User-Agent": "Model: MAG250; Link: WiFi",
             "Referer": "\(base)/c/",
             "Accept": "*/*",
-            "Cookie": "mac=\(macAddress); stb_lang=fr; timezone=Europe/Paris"
+            "Cookie": "mac=\(macAddress); stb_lang=fr; timezone=Europe/Paris",
+            // Le portail est derrière un proxy qui met les réponses en cache
+            // (« Cache-Control: public, max-age=1200 » côté serveur). Une réponse
+            // vide mise en cache est ensuite resservie à tout le monde, ce qui
+            // faisait passer un lien existant pour un « lien vide ». On interdit
+            // donc le cache sur chaque appel.
+            "Cache-Control": "no-cache, no-store, max-age=0",
+            "Pragma": "no-cache"
         ]
+    }
+
+    /// Numéro de série dérivé de la MAC, comme le fait une vraie box MAG.
+    private var serialNumber: String {
+        let hex = macAddress.replacingOccurrences(of: ":", with: "").uppercased()
+        return hex.isEmpty ? "0123456789ABCDEF" : hex + "0A1B2C3D"
+    }
+
+    /// Empreinte demandée par les portails stricts (métrique « signature »).
+    /// Sans elle, certains refusent la connexion au profil.
+    private var signature: String {
+        let graine = serialNumber + macAddress
+        guard let data = graine.data(using: .utf8) else { return "" }
+        let digest = Insecure.SHA1.hash(data: data)
+        return digest.map { String(format: "%02X", $0) }.joined()
+    }
+
+    /// Horodatage en millisecondes : rend chaque adresse unique pour le proxy.
+    private var stamp: String {
+        String(Int(Date().timeIntervalSince1970 * 1000))
+    }
+
+    /// Ajoute un paramètre unique à l'adresse. Sans lui, le proxy peut resservir
+    /// une réponse vide déjà en cache au lieu d'interroger le portail.
+    private func fresh(_ url: String) -> String {
+        url + (url.contains("?") ? "&" : "?") + "_=" + stamp
     }
 
     // MARK: Chargement
@@ -104,7 +141,15 @@ struct StalkerService {
         if let cached = Self.tokenCache[source.id], !cached.isEmpty {
             url += "&token=\(enc(cached))"
         }
-        let body = try await Http.text(url, headers: baseHeaders)
+        // Certains portails n'acceptent le handshake qu'avec le paramètre
+        // « prehash ». On essaie sans, puis avec, plutôt que d'échouer.
+        var body = ""
+        for suffixe in ["", "&prehash=0"] {
+            if let reponse = try? await Http.text(fresh(url + suffixe), headers: baseHeaders) {
+                body = reponse
+                if reponse.contains("token") { break }
+            }
+        }
         guard let json = parse(body), let js = json["js"] as? [String: Any] else {
             // Certains portails renvoient le jeton à la racine.
             if let json = parse(body), let root = json["token"] as? String, !root.isEmpty {
@@ -121,7 +166,7 @@ struct StalkerService {
         Self.endpointCache[source.id] = target
         // Le profil active la session : sans lui, la liste peut rester vide.
         _ = try? await Http.text(
-            "\(target)?type=stb&action=get_profile&hd=1&ver=ImageDescription%3A%200.2.18-r23-250&num_banks=2&sn=0123456789ABCDEF&stb_type=MAG250&client_type=STB&image_version=218&video_out=hdmi&device_id=&device_id2=&signature=&auth_second_step=1&hw_version=1.7-BD-00&not_valid_before=2014-11-11%2000%3A00%3A00&not_valid_after=2029-12-31%2000%3A00%3A00&JsHttpRequest=1-xml",
+            fresh("\(target)?type=stb&action=get_profile&hd=1&ver=ImageDescription%3A%200.2.18-r23-250&num_banks=2&sn=\(serialNumber)&stb_type=MAG250&client_type=STB&image_version=218&video_out=hdmi&device_id=\(serialNumber)&device_id2=\(serialNumber)&signature=\(signature)&auth_second_step=1&hw_version=1.7-BD-00&not_valid_before=2014-11-11%2000%3A00%3A00&not_valid_after=2029-12-31%2000%3A00%3A00&metrics=%7B%22mac%22%3A%22\(macAddress)%22%2C%22sn%22%3A%22\(serialNumber)%22%2C%22model%22%3A%22MAG250%22%2C%22type%22%3A%22STB%22%2C%22uid%22%3A%22%22%2C%22random%22%3A%22%22%7D&prehash=0&JsHttpRequest=1-xml"),
             headers: authHeaders(token, endpoint: target))
         return token
     }
@@ -155,7 +200,7 @@ struct StalkerService {
 
     private func call(_ action: String, token: String, endpoint: String) async throws -> [String: Any] {
         let url = "\(endpoint)?type=itv&action=\(action)&JsHttpRequest=1-xml&token=\(enc(token))"
-        let body = try await Http.text(url, headers: authHeaders(token, endpoint: endpoint))
+        let body = try await Http.text(fresh(url), headers: authHeaders(token, endpoint: endpoint))
         guard let json = parse(body) else {
             throw LoadError("réponse illisible pour \(action)")
         }
@@ -219,7 +264,7 @@ struct StalkerService {
         var seen = Set<String>()
         for page in 1...40 {
             let url = "\(endpoint)?type=itv&action=get_ordered_list&genre=*&p=\(page)&JsHttpRequest=1-xml&token=\(enc(token))"
-            guard let body = try? await Http.text(url, headers: authHeaders(token, endpoint: endpoint)),
+            guard let body = try? await Http.text(fresh(url), headers: authHeaders(token, endpoint: endpoint)),
                   let json = parse(body),
                   let js = json["js"] as? [String: Any],
                   let data = js["data"] as? [[String: Any]],
@@ -244,7 +289,7 @@ struct StalkerService {
     /// seulement l'adresse, ou la session a expiré. On essaie donc les deux
     /// formes, deux actions (`create_link` puis `get_link`), et on refait un
     /// handshake avant le second passage.
-    func resolve(cmd: String) async throws -> String {
+    func resolve(cmd: String, type: String = "itv") async throws -> String {
         let clean = cmd.replacingOccurrences(of: "ffmpeg ", with: "")
             .trimmingCharacters(in: .whitespaces)
         var trace: [String] = []
@@ -263,7 +308,7 @@ struct StalkerService {
             }
             for form in [cmd, clean] where !form.isEmpty {
                 for action in ["create_link", "get_link"] {
-                    let reply = await ask(action: action, cmd: form, id: "", token: token, endpoint: endpoint)
+                    let reply = await ask(action: action, cmd: form, id: "", token: token, endpoint: endpoint, type: type)
                     if !reply.url.isEmpty { return reply.url }
                     // Le portail répond souvent par un identifiant au lieu du
                     // lien : la box MAG redemande alors le lien AVEC cet
@@ -271,7 +316,7 @@ struct StalkerService {
                     // vide alors que le flux existe.
                     if !reply.id.isEmpty {
                         let second = await ask(action: "get_link", cmd: "", id: reply.id,
-                                               token: token, endpoint: endpoint)
+                                               token: token, endpoint: endpoint, type: type)
                         if !second.url.isEmpty { return second.url }
                         if !second.error.isEmpty { trace.append("get_link(id) : " + second.error) }
                     }
@@ -298,19 +343,20 @@ struct StalkerService {
     ///
     /// Sans identifiant : `create_link` / `get_link` avec le `cmd` de la chaîne.
     /// Avec identifiant : `get_link` sur cet identifiant, comme le fait une box.
-    private func ask(action: String, cmd: String, id: String, token: String, endpoint: String) async -> LinkReply {
+    private func ask(action: String, cmd: String, id: String, token: String, endpoint: String,
+                     type: String = "itv") async -> LinkReply {
         var reply = LinkReply()
         var url: String
         if id.isEmpty {
-            url = "\(endpoint)?type=itv&action=\(action)&cmd=\(enc(cmd))"
+            url = "\(endpoint)?type=\(type)&action=\(action)&cmd=\(enc(cmd))"
                 + "&series=0&forced_storage=&disable_ad=0&download=0&force_ch_link_check=0"
         } else {
-            url = "\(endpoint)?type=itv&action=\(action)&id=\(enc(id))"
+            url = "\(endpoint)?type=\(type)&action=\(action)&id=\(enc(id))"
                 + "&cat_id=&series=&forced_storage=&disable_ad=0&download=0&force_ch_link_check=0"
         }
         url += "&JsHttpRequest=1-xml&token=\(enc(token))"
 
-        guard let body = try? await Http.text(url, headers: authHeaders(token, endpoint: endpoint)),
+        guard let body = try? await Http.text(fresh(url), headers: authHeaders(token, endpoint: endpoint)),
               let json = parse(body) else {
             reply.error = "réponse illisible"
             return reply
@@ -323,6 +369,17 @@ struct StalkerService {
                 .trimmingCharacters(in: .whitespaces)
             if value.lowercased().hasPrefix("http") {
                 reply.url = value
+                return reply
+            }
+            // Beaucoup de portails répondent par un chemin relatif
+            // (« /vod4/... », « media/12345.mpg ») : il faut le compléter avec
+            // la base du portail, sinon le lecteur n'a rien d'exploitable.
+            if value.hasPrefix("/") && value.count > 1 {
+                reply.url = base + value
+                return reply
+            }
+            if value.lowercased().hasPrefix("media/") || value.lowercased().hasPrefix("vod/") {
+                reply.url = base + "/" + value
                 return reply
             }
         }
@@ -360,5 +417,254 @@ struct StalkerService {
         if text.hasSuffix(")") { text.removeLast() }
         guard let data = text.data(using: .utf8) else { return nil }
         return (try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])) as? [String: Any]
+    }
+
+    // MARK: Catalogue : films et séries
+
+    /// Charge le direct, puis les films, puis les séries.
+    ///
+    /// C'est ce qui manquait : seule la liste des chaînes était lue, donc les
+    /// films et les séries du portail n'arrivaient jamais dans l'application,
+    /// alors que le portail les sert. Chaque famille est chargée séparément :
+    /// un portail qui refuse la VOD continue d'afficher le direct.
+    func loadAll() async throws -> [MediaItem] {
+        var failures: [String] = []
+        for endpoint in endpoints {
+            do {
+                let token = try await handshake(endpoint: endpoint)
+                let chaines = try await channels(token: token, endpoint: endpoint)
+                if !chaines.isEmpty {
+                    Self.endpointCache[source.id] = endpoint
+                    let films = await vodItems(token: token, endpoint: endpoint)
+                    let series = await seriesItems(token: token, endpoint: endpoint)
+                    return chaines + films + series
+                }
+                failures.append("\(endpoint) : aucune chaîne")
+            } catch {
+                let text = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                failures.append("\(shortName(endpoint)) : \(text)")
+            }
+        }
+        let head = failures.prefix(2).joined(separator: " · ")
+        throw LoadError("Portail Stalker injoignable. \(head)")
+    }
+
+    private func listOf(_ type: String, token: String, endpoint: String) async -> [[String: Any]] {
+        var rows: [[String: Any]] = []
+        var vus = Set<String>()
+        var pages = 40          // valeur de départ, corrigée par le portail
+        var page = 1
+        while page <= pages {
+            let reponse = await orderedPage(type: type, genre: "*", page: page,
+                                            token: token, endpoint: endpoint)
+            if reponse.rows.isEmpty { break }
+            var ajoutes = 0
+            for entry in reponse.rows {
+                let cle = entry.string("id")
+                if cle.isEmpty || vus.contains(cle) { continue }
+                vus.insert(cle)
+                rows.append(entry)
+                ajoutes += 1
+            }
+            if ajoutes == 0 { break }
+            // Le portail annonce lui-même le nombre de pages : on s'y tient
+            // au lieu de deviner, avec un plafond pour ne pas boucler.
+            if reponse.total > 0 && reponse.perPage > 0 {
+                let necessaires = Int((Double(reponse.total) / Double(reponse.perPage)).rounded(.up))
+                pages = min(max(necessaires, 1), 200)
+            }
+            page += 1
+        }
+        return rows
+    }
+
+    private func vodItems(token: String, endpoint: String) async -> [MediaItem] {
+        let genres = await categories(type: "vod", token: token, endpoint: endpoint)
+        let rows = await listOf("vod", token: token, endpoint: endpoint)
+        var result: [MediaItem] = []
+        for entry in rows {
+            // Un portail mélange souvent séries et films dans la liste VOD :
+            // la marque « is_series » permet de les renvoyer vers l'onglet
+            // Séries au lieu d'afficher une série comme un film.
+            if entry.int("is_series") == 1 { continue }
+            let name = cleanName(entry.string("name"))
+            guard !name.isEmpty else { continue }
+            let movieID = entry.string("id")
+            let cmd = entry.string("cmd")
+                .replacingOccurrences(of: "ffmpeg ", with: "")
+                .trimmingCharacters(in: .whitespaces)
+            var item = MediaItem(
+                id: "stk-vod-\(movieID.isEmpty ? name : movieID)",
+                sourceID: source.id,
+                kind: .vod,
+                name: name,
+                category: genres[entry.string("category_id")] ?? "FILMS",
+                logo: entry.string("screenshot"),
+                url: ""
+            )
+            // Un film MAG se demande par sa commande « /media/<id>.mpg ». Quand
+            // le portail n'en publie pas, on la reconstruit : create_link attend
+            // cette forme, et sans elle la réponse est vide.
+            item.resolveCmd = cmd.isEmpty ? "/media/\(movieID).mpg" : cmd
+            item.plot = entry.string("description")
+            item.year = entry.string("year")
+            item.durationLabel = entry.string("time")
+            item.extensionHint = entry.string("container_extension")
+            item.xtreamID = Int(movieID) ?? 0
+            result.append(item)
+        }
+        return result
+    }
+
+    private func seriesItems(token: String, endpoint: String) async -> [MediaItem] {
+        let genres = await categories(type: "series", token: token, endpoint: endpoint)
+        let rows = await listOf("series", token: token, endpoint: endpoint)
+        var result: [MediaItem] = []
+        for entry in rows {
+            let name = cleanName(entry.string("name"))
+            let movieID = entry.string("id")
+            guard !name.isEmpty, !movieID.isEmpty else { continue }
+            var item = MediaItem(
+                id: "stk-ser-\(movieID)",
+                sourceID: source.id,
+                kind: .series,
+                name: name,
+                category: genres[entry.string("category_id")] ?? "SÉRIES",
+                logo: entry.string("screenshot"),
+                url: ""
+            )
+            item.plot = entry.string("description")
+            item.year = entry.string("year")
+            item.seriesID = Int(movieID) ?? 0
+            item.xtreamID = Int(movieID) ?? 0
+            result.append(item)
+        }
+        return result
+    }
+
+    /// Saisons puis épisodes d'une série du portail.
+    ///
+    /// Le portail répond en deux temps : les saisons avec `movie_id=<id>` et
+    /// `season_id=0`, puis les épisodes d'une saison avec `season_id=<id>`.
+    /// Si aucune saison n'est renvoyée, le portail est « plat » : on garde la
+    /// réponse telle quelle comme liste d'épisodes.
+    func seasonsAndEpisodes(movieID: String) async -> MediaDetails {
+        var details = MediaDetails()
+        let endpoint = Self.endpointCache[source.id] ?? endpoints[0]
+        var token = Self.tokenCache[source.id] ?? ""
+        if token.isEmpty {
+            token = (try? await handshake(endpoint: endpoint)) ?? ""
+        }
+        guard !token.isEmpty, !movieID.isEmpty else { return details }
+
+        let saisons = await orderedList(type: "series", genre: "", page: 1, token: token, endpoint: endpoint,
+                                        extra: "&movie_id=\(enc(movieID))&season_id=0&episode_id=0")
+        var brut: [(entry: [String: Any], saison: Int)] = []
+
+        if saisons.isEmpty || saisons.count > 60 {
+            // Portail plat : la première réponse contient déjà les épisodes.
+            let plats = await orderedList(type: "series", genre: "", page: 1, token: token, endpoint: endpoint,
+                                          extra: "&movie_id=\(enc(movieID))&season_id=&episode_id=0")
+            for entry in plats { brut.append((entry: entry, saison: entry.int("season_number"))) }
+        } else {
+            for saison in saisons {
+                let sid = saison.string("id")
+                guard !sid.isEmpty else { continue }
+                let numero = saison.int("season_number") > 0 ? saison.int("season_number") : (Int(sid) ?? 1)
+                var episodes = await orderedList(type: "series", genre: "", page: 1, token: token, endpoint: endpoint,
+                                                 extra: "&movie_id=\(enc(movieID))&season_id=\(enc(sid))&episode_id=0")
+                if episodes.isEmpty {
+                    episodes = await orderedList(type: "series", genre: "", page: 1, token: token, endpoint: endpoint,
+                                                 extra: "&movie_id=\(enc(movieID))&season_id=\(enc(sid))")
+                }
+                for entry in episodes { brut.append((entry: entry, saison: numero)) }
+            }
+            // Portail qui renvoie directement des épisodes alors qu'on lui
+            // demandait des saisons : on les prend tels quels plutôt que
+            // d'afficher une série vide.
+            if brut.isEmpty {
+                for entry in saisons { brut.append((entry: entry, saison: entry.int("season_number"))) }
+            }
+        }
+
+        var episodes: [SeriesEpisode] = []
+        for (index, paire) in brut.enumerated() {
+            let entry = paire.entry
+            let rowID = entry.string("id")
+            let cmd = entry.string("cmd")
+                .replacingOccurrences(of: "ffmpeg ", with: "")
+                .trimmingCharacters(in: .whitespaces)
+            var numero = entry.int("series_number")
+            if numero == 0 { numero = entry.int("number") }
+            if numero == 0 { numero = index + 1 }
+            var titre = entry.string("name")
+            if titre.isEmpty { titre = "Épisode \(numero)" }
+            let saison = paire.saison > 0 ? paire.saison : 1
+            episodes.append(SeriesEpisode(
+                id: "stk-ep-\(rowID.isEmpty ? String(index) : rowID)",
+                title: cleanName(titre),
+                season: saison,
+                episode: numero,
+                url: "",
+                durationLabel: entry.string("time"),
+                plot: entry.string("description"),
+                cmd: cmd,
+                movieID: movieID,
+                seasonID: entry.string("season_id")
+            ))
+        }
+        details.episodes = episodes.sorted { ($0.season, $0.episode) < ($1.season, $1.episode) }
+        details.plot = saisons.first?.string("description") ?? ""
+        details.backdrop = saisons.first?.string("screenshot") ?? ""
+        return details
+    }
+
+    /// Catégories d'un type (« vod », « series »), sous forme id -> nom.
+    private func categories(type: String, token: String, endpoint: String) async -> [String: String] {
+        var result: [String: String] = [:]
+        let url = "\(endpoint)?type=\(type)&action=get_categories&JsHttpRequest=1-xml&token=\(enc(token))"
+        guard let body = try? await Http.text(fresh(url), headers: authHeaders(token, endpoint: endpoint)),
+              let json = parse(body) else { return result }
+        let conteneur = (json["js"] as? [String: Any]) ?? json
+        let liste = (conteneur["js"] as? [[String: Any]])
+            ?? (conteneur["data"] as? [[String: Any]])
+            ?? []
+        for entry in liste {
+            let id = entry.string("id")
+            let titre = entry.string("title")
+            if !id.isEmpty, !titre.isEmpty { result[id] = cleanName(titre).uppercased() }
+        }
+        return result
+    }
+
+    /// `get_ordered_list` d'un type donné, une page.
+    /// `get_ordered_list` d'un type donné, une page, avec les compteurs du
+    /// portail (`total_items` / `max_page_items`). Ils sont indispensables :
+    /// sans eux on s'arrête à la première page vide et on perd la moitié du
+    /// catalogue.
+    private func orderedPage(type: String, genre: String, page: Int, token: String, endpoint: String,
+                             extra: String = "") async -> (rows: [[String: Any]], total: Int, perPage: Int) {
+        var url = "\(endpoint)?type=\(type)&action=get_ordered_list&p=\(page)"
+        if !genre.isEmpty { url += "&genre=\(enc(genre))" }
+        url += extra
+        url += "&JsHttpRequest=1-xml&token=\(enc(token))"
+        guard let body = try? await Http.text(fresh(url), headers: authHeaders(token, endpoint: endpoint)),
+              let json = parse(body) else { return ([], 0, 0) }
+        let conteneur = (json["js"] as? [String: Any]) ?? json
+        var rows: [[String: Any]] = []
+        if let liste = json["js"] as? [[String: Any]] {
+            rows = liste
+        } else if let data = conteneur["data"] as? [[String: Any]] {
+            rows = data
+        } else if let data = conteneur["js"] as? [[String: Any]] {
+            rows = data
+        }
+        return (rows, conteneur.int("total_items"), conteneur.int("max_page_items"))
+    }
+
+    private func orderedList(type: String, genre: String, page: Int, token: String, endpoint: String,
+                             extra: String = "") async -> [[String: Any]] {
+        await orderedPage(type: type, genre: genre, page: page,
+                          token: token, endpoint: endpoint, extra: extra).rows
     }
 }
