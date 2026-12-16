@@ -69,12 +69,26 @@ final class AppModel: ObservableObject {
         log?.info("SOURCE", "Synchronisation de \(source.displayName) (\(source.kind.title))")
 
         do {
-            let loaded: [MediaItem]
+            var loaded: [MediaItem] = []
             switch source.kind {
             case .xtream:
                 var service = XtreamService(source: source)
                 service.useHLS = settings.useHLS
-                loaded = try await service.loadAll()
+                do {
+                    loaded = try await service.loadAll()
+                } catch {
+                    // Plan B : certains panneaux répondent mal à l'API JSON mais
+                    // servent très bien leur playlist get.php. On tente avant d'abandonner.
+                    var fallback = source
+                    fallback.kind = .m3u
+                    fallback.m3uURL = "\(trimServer(source.server))/get.php?username=\(enc(source.username))&password=\(enc(source.password))&type=m3u_plus&output=ts"
+                    if let alt = try? await M3UService(source: fallback).load(), !alt.isEmpty {
+                        loaded = alt
+                        log?.info("SOURCE", "API Xtream muette : playlist M3U de secours utilisée")
+                    } else {
+                        throw error
+                    }
+                }
             case .m3u:
                 loaded = try await M3UService(source: source).load()
             case .stalker:
