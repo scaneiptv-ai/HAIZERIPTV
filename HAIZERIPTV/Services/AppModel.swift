@@ -1,0 +1,181 @@
+import Foundation
+import SwiftUI
+
+/// État central : source active, contenus chargés, filtres.
+@MainActor
+final class AppModel: ObservableObject {
+
+    @Published private(set) var items: [MediaItem] = []
+    @Published private(set) var isLoading = false
+    @Published private(set) var status: String = ""
+    @Published var errorMessage: String? = nil
+
+    private var loadedSourceID: UUID?
+
+    // MARK: Chargement
+
+    func load(source: SourceConfig?, settings: AppSettings, force: Bool = false) async {
+        guard let source else {
+            items = []
+            errorMessage = "Aucune source configurée. Ajoute une playlist pour commencer."
+            return
+        }
+        if !force, loadedSourceID == source.id, !items.isEmpty { return }
+
+        isLoading = true
+        errorMessage = nil
+        status = "Connexion à \(source.displayName)…"
+
+        do {
+            let loaded: [MediaItem]
+            switch source.kind {
+            case .xtream:
+                var service = XtreamService(source: source)
+                service.useHLS = settings.useHLS
+                loaded = try await service.loadAll()
+            case .m3u:
+                loaded = try await M3UService(source: source).load()
+            case .stalker:
+                loaded = try await StalkerService(source: source).load()
+            }
+
+            let filter = SettingsStore.adultKeywords
+            let visible = settings.adultFilter
+                ? loaded.filter { !SettingsStore.matchesAdult($0, keywords: filter) }
+                : loaded
+
+            items = visible
+            loadedSourceID = source.id
+            let live = visible.filter { $0.kind == .live }.count
+            let vod = visible.filter { $0.kind == .vod }.count
+            let series = visible.filter { $0.kind == .series }.count
+            status = "\(live) chaînes · \(vod) films · \(series) séries"
+        } catch {
+            items = []
+            errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            status = "Échec du chargement"
+        }
+
+        isLoading = false
+    }
+
+    func reset() {
+        items = []
+        loadedSourceID = nil
+        status = ""
+    }
+
+    // MARK: Accès
+
+    func items(kind: ContentKind) -> [MediaItem] {
+        items.filter { $0.kind == kind }
+    }
+
+    func item(id: String) -> MediaItem? {
+        items.first { $0.id == id }
+    }
+
+    func categories(kind: ContentKind, hidden: [String], sort: ChannelSortMode, radio: TvRadioFilter) -> [Category] {
+        var counts: [String: Int] = [:]
+        for item in filtered(kind: kind, sort: sort, radio: radio) {
+            counts[item.category, default: 0] += 1
+        }
+        return counts
+            .filter { !hidden.contains($0.key) }
+            .map { Category(name: $0.key, count: $0.value) }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    func filtered(kind: ContentKind, sort: ChannelSortMode = .original, radio: TvRadioFilter = .all) -> [MediaItem] {
+        var list = items.filter { $0.kind == kind }
+        if kind == .live {
+            switch radio {
+            case .tvOnly: list = list.filter { !$0.isRadio }
+            case .radioOnly: list = list.filter { $0.isRadio }
+            case .all: break
+            }
+        }
+        switch sort {
+        case .original:
+            list.sort { ($0.number == 0 ? Int.max : $0.number) < ($1.number == 0 ? Int.max : $1.number) }
+        case .nameAsc:
+            list.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        case .nameDesc:
+            list.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedDescending }
+        case .favoritesFirst:
+            break
+        }
+        return list
+    }
+
+    func search(_ query: String, favoritesOnly: Bool, library: LibraryStore) -> [MediaItem] {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        var pool = items
+        if favoritesOnly { pool = pool.filter { library.isFavorite($0.id) } }
+        guard !needle.isEmpty else { return Array(pool.prefix(120)) }
+        return pool.filter {
+            $0.name.lowercased().contains(needle) || $0.category.lowercased().contains(needle)
+        }
+    }
+
+    func nextChannel(after item: MediaItem, sort: ChannelSortMode) -> MediaItem? {
+        let list = filtered(kind: .live, sort: sort)
+        guard let index = list.firstIndex(where: { $0.id == item.id }) else { return nil }
+        return list[(index + 1) % max(list.count, 1)]
+    }
+
+    func previousChannel(before item: MediaItem, sort: ChannelSortMode) -> MediaItem? {
+        let list = filtered(kind: .live, sort: sort)
+        guard let index = list.firstIndex(where: { $0.id == item.id }) else { return nil }
+        return list[(index - 1 + list.count) % max(list.count, 1)]
+    }
+
+    // MARK: Lecture
+
+    /// Renvoie toutes les URL candidates (secours compris) pour un contenu.
+    func playableURLs(for item: MediaItem) async throws -> [String] {
+        guard let source = SettingsStoreRef.source(for: item.sourceID) else {
+            return item.candidates()
+        }
+        if item.needsResolve, source.kind == .stalker, let cmd = item.resolveCmd {
+            let resolved = try await StalkerService(source: source).resolve(cmd: cmd)
+            return [resolved]
+        }
+        return item.candidates()
+    }
+
+    func details(for item: MediaItem) async -> MediaDetails {
+        let needsDetails = (item.kind == .series || item.kind == .vod)
+        guard needsDetails, item.xtreamID > 0, let source = SettingsStoreRef.source(for: item.sourceID) else {
+            return MediaDetails(plot: item.plot, year: item.year, rating: item.rating, cast: [], episodes: [])
+        }
+        let service = XtreamService(source: source)
+        if item.kind == .series {
+            return await service.seriesEpisodes(seriesID: item.xtreamID)
+        }
+        return await service.vodDetails(streamID: item.xtreamID)
+    }
+
+    func refreshEPG(for items: [MediaItem], source: SourceConfig?, limit: Int = 40) async {
+        guard let source, source.kind == .xtream else { return }
+        let service = XtreamService(source: source)
+        var updated = self.items
+        for item in items.prefix(limit) where item.kind == .live && item.xtreamID > 0 {
+            let info = await service.epg(streamID: item.xtreamID)
+            if let index = updated.firstIndex(where: { $0.id == item.id }) {
+                updated[index].currentProgram = info.current
+                updated[index].nextProgram = info.next
+            }
+            self.items = updated
+        }
+    }
+}
+
+// Petit accesseur global utilisé par le modèle (rempli par RootView).
+enum SettingsStoreRef {
+    static var current: SettingsStore?
+
+    static func source(for id: UUID) -> SourceConfig? {
+        current?.settings.sources.first { $0.id == id }
+    }
+}

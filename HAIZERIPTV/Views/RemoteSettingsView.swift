@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct RemoteSettingsView: View {
-    @EnvironmentObject private var settings: SettingsStore
+    @ObservedObject var settings: SettingsStore
     @State private var editing: RemoteButton?
 
     var body: some View {

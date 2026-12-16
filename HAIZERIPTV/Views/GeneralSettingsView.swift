@@ -1,110 +1,186 @@
 import SwiftUI
 
 struct GeneralSettingsView: View {
-    @EnvironmentObject private var settings: SettingsStore
-    @EnvironmentObject private var library: LibraryStore
+
+    @ObservedObject var settings: SettingsStore
+    @ObservedObject var library: LibraryStore
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 30) {
-                Text("Réglages")
-                    .font(.largeTitle.bold())
+        ZStack {
+            LinearGradient(colors: [Palette.deep, .black], startPoint: .top, endPoint: .bottom).ignoresSafeArea()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 30) {
+                    Text("Réglages").font(.system(size: 40, weight: .bold))
 
-                // Lecteur
-                card(title: "Lecteur") {
-                    VStack(alignment: .leading, spacing: 20) {
-                        Toggle("Format de flux HLS (.m3u8)", isOn: $settings.settings.useHLS)
-                            .frame(maxWidth: 900, alignment: .leading)
-                        Text("Désactive pour forcer le format TS (.ts), utile avec certains serveurs Xtream anciens.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                    section("LECTURE") {
+                        toggleRow("Débit HLS (.m3u8)", subtitle: "Sinon flux TS brut (.ts)", isOn: settings.settings.useHLS) {
+                            settings.settings.useHLS = !settings.settings.useHLS
+                        }
+                        toggleRow("Anti-coupure", subtitle: "Bascule automatique sur le flux de secours", isOn: settings.settings.autoFailover) {
+                            settings.settings.autoFailover = !settings.settings.autoFailover
+                        }
+                        toggleRow("Reprendre la lecture", subtitle: "Films et séries repartent où tu t'es arrêté", isOn: settings.settings.resumePlayback) {
+                            settings.settings.resumePlayback = !settings.settings.resumePlayback
+                        }
+                        toggleRow("Relancer la dernière chaîne", subtitle: "Au démarrage de l'app", isOn: settings.settings.startLastChannel) {
+                            settings.settings.startLastChannel = !settings.settings.startLastChannel
+                        }
+                        optionRow("Durée de l'OSD", value: "\(Int(settings.settings.osdDuration)) s") {
+                            let values: [Double] = [2, 3, 4, 6, 8, 12]
+                            if let index = values.firstIndex(of: settings.settings.osdDuration) {
+                                settings.settings.osdDuration = values[(index + 1) % values.count]
+                            } else {
+                                settings.settings.osdDuration = 4
+                            }
+                        }
+                    }
 
-                        Text("Durée d'affichage de l'OSD")
-                            .font(.callout)
-                        HStack(spacing: 14) {
-                            ForEach([2.0, 4.0, 6.0, 10.0], id: \.self) { value in
-                                Button {
-                                    settings.settings.osdDuration = value
-                                } label: {
-                                    Text("\(Int(value)) s")
-                                        .padding(.horizontal, 18)
-                                        .padding(.vertical, 8)
+                    section("AFFICHAGE") {
+                        toggleRow("Logos des chaînes", subtitle: "Charge les vignettes des programmes", isOn: settings.settings.showLogos) {
+                            settings.settings.showLogos = !settings.settings.showLogos
+                        }
+                        toggleRow("Programme en cours (EPG)", subtitle: "Affiche le titre du programme quand disponible", isOn: settings.settings.showEPG) {
+                            settings.settings.showEPG = !settings.settings.showEPG
+                        }
+                        optionRow("Tri des chaînes", value: settings.settings.sortMode.title) {
+                            let modes = ChannelSortMode.allCases
+                            if let index = modes.firstIndex(of: settings.settings.sortMode) {
+                                settings.settings.sortMode = modes[(index + 1) % modes.count]
+                            }
+                        }
+                    }
+
+                    section("FILTRES") {
+                        optionRow("TV / Radio", value: settings.settings.tvRadio.title) {
+                            switch settings.settings.tvRadio {
+                            case .all: settings.settings.tvRadio = .tvOnly
+                            case .tvOnly: settings.settings.tvRadio = .radioOnly
+                            case .radioOnly: settings.settings.tvRadio = .all
+                            }
+                        }
+                        toggleRow("Filtre Adulte (-18)", subtitle: "Masque les catégories et titres +18 à l'import", isOn: settings.settings.adultFilter) {
+                            settings.settings.adultFilter = !settings.settings.adultFilter
+                        }
+                        if !library.data.hiddenCategories.isEmpty {
+                            VStack(alignment: .leading, spacing: 10) {
+                                Text("Catégories masquées").font(.system(size: 17, weight: .semibold)).foregroundStyle(.white.opacity(0.6))
+                                ForEach(library.data.hiddenCategories, id: \.self) { category in
+                                    HStack {
+                                        Text(category).font(.system(size: 18))
+                                        Spacer()
+                                        Button("Réafficher") { library.toggleHidden(category) }
+                                            .buttonStyle(.card)
+                                    }
                                 }
-                                .buttonStyle(.card)
-                                .opacity(settings.settings.osdDuration == value ? 1 : 0.6)
                             }
                         }
-
-                        Toggle("Afficher les logos des chaînes", isOn: $settings.settings.showLogos)
-                            .frame(maxWidth: 900, alignment: .leading)
                     }
-                }
 
-                // Télécommande
-                card(title: "Télécommande") {
-                    VStack(alignment: .leading, spacing: 20) {
-                        Toggle("Inverser flèche haut et flèche bas (zapping)", isOn: $settings.settings.swapUpDown)
-                            .frame(maxWidth: 900, alignment: .leading)
-
-                        HStack(spacing: 16) {
-                            NavigationLink(value: AppRoute.remote) {
-                                Label("Affecter les touches", systemImage: "appletvremote.gen4")
-                                    .padding(.horizontal, 18)
-                                    .padding(.vertical, 8)
+                    section("CONFORT") {
+                        toggleRow("Mode Nuit", subtitle: "Baisse la luminosité de l'interface", isOn: settings.settings.nightMode) {
+                            settings.settings.nightMode = !settings.settings.nightMode
+                        }
+                        optionRow("Minuterie de veille", value: settings.settings.sleepTimer.title) {
+                            let values = SleepTimer.allCases
+                            if let index = values.firstIndex(of: settings.settings.sleepTimer) {
+                                settings.settings.sleepTimer = values[(index + 1) % values.count]
                             }
-                            .buttonStyle(.card)
-
-                            Button {
-                                settings.resetMapping()
-                            } label: {
-                                Label("Réinitialiser", systemImage: "arrow.counterclockwise")
-                                    .padding(.horizontal, 18)
-                                    .padding(.vertical, 8)
-                            }
-                            .buttonStyle(.card)
                         }
                     }
-                }
 
-                // Reprise
-                card(title: "Démarrage") {
-                    VStack(alignment: .leading, spacing: 18) {
-                        Toggle("Reprendre sur la dernière chaîne regardée", isOn: $settings.settings.startLastChannel)
-                            .frame(maxWidth: 900, alignment: .leading)
-                        if let id = settings.settings.lastChannelID,
-                           let channel = library.channel(of: id) {
-                            Text("Dernière chaîne : \(channel.name)")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                    section("TÉLÉCOMMANDE") {
+                        NavigationLink(value: Route.remote) {
+                            rowLabel("Touches de la télécommande", subtitle: "11 boutons × 20 actions", symbol: "appletvremote.gen4")
+                        }
+                        .buttonStyle(.card)
+                        toggleRow("Inverser haut / bas", subtitle: "Zapping inversé", isOn: settings.settings.swapUpDown) {
+                            settings.settings.swapUpDown = !settings.settings.swapUpDown
                         }
                     }
-                }
 
-                // À propos
-                card(title: "À propos") {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("HAIZER IPTV 1.5")
-                            .font(.callout)
-                        Text("Version non signée installée via Sideloadly. La signature gratuite Apple expire au bout de 7 jours : réinstalle ou utilise atvloadly pour la renouveler automatiquement.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: 1000, alignment: .leading)
+                    section("SOURCES") {
+                        NavigationLink(value: Route.sources) {
+                            rowLabel("Gérer les playlists", subtitle: "\(settings.sources.count) source(s) configurée(s)", symbol: "externaldrive.connected.to.line.below")
+                        }
+                        .buttonStyle(.card)
+                    }
+
+                    section("À PROPOS") {
+                        infoRow("Version", "HAIZER IPTV 2.0")
+                        infoRow("Signature", "Compte Apple gratuit · valable 7 jours")
+                        infoRow("Moteur", "AVPlayer · tvOS 17+")
                     }
                 }
+                .padding(.horizontal, 60)
+                .padding(.vertical, 40)
             }
-            .padding(60)
+        }
+        .navigationTitle("Réglages")
+    }
+
+    // MARK: Composants
+
+    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(title).font(.system(size: 17, weight: .bold)).foregroundStyle(Palette.green)
+            VStack(spacing: 10) { content() }
         }
     }
 
-    @ViewBuilder
-    private func card<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Text(title)
-                .font(.title3.bold())
-            content()
+    private func toggleRow(_ title: String, subtitle: String, isOn: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 16) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).font(.system(size: 21, weight: .medium))
+                    Text(subtitle).font(.system(size: 15)).foregroundStyle(.white.opacity(0.5))
+                }
+                Spacer()
+                Text(isOn ? "ACTIF" : "OFF")
+                    .font(.system(size: 15, weight: .heavy))
+                    .padding(.horizontal, 12).padding(.vertical, 5)
+                    .background(isOn ? Palette.green : Color.white.opacity(0.15), in: Capsule())
+                    .foregroundStyle(isOn ? .black : .white.opacity(0.7))
+            }
+            .padding(.horizontal, 22).padding(.vertical, 16)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(26)
+        .buttonStyle(.card)
+    }
+
+    private func optionRow(_ title: String, value: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                Text(title).font(.system(size: 21, weight: .medium))
+                Spacer()
+                Text(value).font(.system(size: 19, weight: .semibold)).foregroundStyle(Palette.green)
+                Image(systemName: "arrow.triangle.2.circlepath").font(.system(size: 15)).foregroundStyle(.white.opacity(0.4))
+            }
+            .padding(.horizontal, 22).padding(.vertical, 16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(.card)
+    }
+
+    private func rowLabel(_ title: String, subtitle: String, symbol: String) -> some View {
+        HStack(spacing: 16) {
+            Image(systemName: symbol).font(.system(size: 22)).foregroundStyle(Palette.green)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.system(size: 21, weight: .medium))
+                Text(subtitle).font(.system(size: 15)).foregroundStyle(.white.opacity(0.5))
+            }
+            Spacer()
+            Image(systemName: "chevron.right").font(.system(size: 15)).foregroundStyle(.white.opacity(0.4))
+        }
+        .padding(.horizontal, 22).padding(.vertical, 16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22))
+    }
+
+    private func infoRow(_ title: String, _ value: String) -> some View {
+        HStack {
+            Text(title).font(.system(size: 18)).foregroundStyle(.white.opacity(0.6))
+            Spacer()
+            Text(value).font(.system(size: 18, weight: .medium))
+        }
+        .padding(.horizontal, 22).padding(.vertical, 12)
     }
 }

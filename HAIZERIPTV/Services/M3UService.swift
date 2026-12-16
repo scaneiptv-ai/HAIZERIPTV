@@ -1,87 +1,113 @@
 import Foundation
 
-enum M3UService {
+/// Lecture des playlists M3U / M3U8.
+struct M3UService {
 
-    static func load(urlString: String) async throws -> [Channel] {
-        let clean = urlString.normalizedServer
-        guard let url = URL(string: clean) else { throw LoadError("Lien M3U invalide : \(urlString)") }
+    let source: SourceConfig
 
-        var request = URLRequest(url: url)
-        request.timeoutInterval = 30
-        request.setValue("VLC/3.0.20 LibVLC/3.0.20", forHTTPHeaderField: "User-Agent")
-
-        let (data, response) = try await URLSession.shared.data(for: request)
-        if let http = response as? HTTPURLResponse, http.statusCode >= 400 {
-            throw LoadError("La playlist répond HTTP \(http.statusCode).")
+    func load() async throws -> [MediaItem] {
+        let text = try await Http.text(trimmedURL)
+        let items = M3UParser.parse(text, source: source)
+        if items.isEmpty {
+            throw LoadError("Playlist vide ou illisible. Vérifie le lien M3U.")
         }
-
-        let text = String(data: data, encoding: .utf8)
-            ?? String(data: data, encoding: .isoLatin1)
-        guard let content = text, !content.isEmpty else {
-            throw LoadError("Playlist vide ou illisible.")
-        }
-        guard content.contains("#EXTM3U") || content.contains("#EXTINF") else {
-            throw LoadError("Ce lien ne renvoie pas une playlist M3U.")
-        }
-
-        let channels = parse(content)
-        if channels.isEmpty { throw LoadError("Playlist lue, mais aucune chaîne trouvée dedans.") }
-        return channels
+        return items
     }
 
-    static func parse(_ content: String) -> [Channel] {
-        var result: [Channel] = []
-        var pendingName = ""
-        var pendingLogo = ""
-        var pendingGroup = ""
-        var counter = 0
+    private var trimmedURL: String {
+        source.m3uURL.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
 
-        for rawLine in content.components(separatedBy: .newlines) {
-            let line = rawLine.trimmed
+enum M3UParser {
+
+    static func parse(_ text: String, source: SourceConfig) -> [MediaItem] {
+        var items: [MediaItem] = []
+        var pending: [String: String] = [:]
+        var pendingName = ""
+        var pendingGroup = ""
+        var groupDirective = ""
+
+        let lines = text.components(separatedBy: .newlines)
+
+        for rawLine in lines {
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
             if line.isEmpty { continue }
 
-            if line.hasPrefix("#EXTINF") {
-                let afterComma = line.components(separatedBy: ",").last ?? ""
-                pendingName = afterComma.trimmed
-                pendingLogo = attribute("tvg-logo", in: line) ?? ""
-                pendingGroup = attribute("group-title", in: line) ?? ""
+            if line.uppercased().hasPrefix("#EXTINF") {
+                pending = attributes(of: line)
+                pendingGroup = pending["group-title"] ?? groupDirective
+                if let range = line.range(of: ",", options: .backwards) {
+                    pendingName = String(line[range.upperBound...]).trimmingCharacters(in: .whitespaces)
+                }
+                if pendingName.isEmpty { pendingName = pending["tvg-name"] ?? "" }
                 continue
             }
 
-            if line.hasPrefix("#EXTGRP:") {
-                pendingGroup = String(line.dropFirst("#EXTGRP:".count)).trimmed
+            if line.uppercased().hasPrefix("#EXTGRP:") {
+                groupDirective = String(line.dropFirst("#EXTGRP:".count)).trimmingCharacters(in: .whitespaces)
                 continue
             }
 
             if line.hasPrefix("#") { continue }
 
-            let lower = line.lowercased()
-            guard lower.hasPrefix("http://") || lower.hasPrefix("https://") || lower.hasPrefix("rtmp") else {
-                continue
-            }
+            // ligne d'URL
+            guard line.lowercased().hasPrefix("http") else { continue }
+            let name = cleanName(pendingName.isEmpty ? URL(string: line)?.lastPathComponent ?? "Chaîne" : pendingName)
+            let category = pendingGroup.isEmpty ? "Toutes les chaînes" : cleanName(pendingGroup)
+            let kind = contentType(url: line, category: category, name: name)
+            let isRadio = looksLikeRadio(name: name, category: category)
 
-            counter += 1
-            let name = pendingName.isEmpty ? "Chaîne \(counter)" : pendingName
-            let group = pendingGroup.isEmpty ? "Toutes" : pendingGroup
-            result.append(Channel(
+            var item = MediaItem(
                 id: "m3u-\(stableHash(line))",
+                sourceID: source.id,
+                kind: kind,
                 name: name,
-                group: group,
-                logo: pendingLogo,
+                category: category,
+                logo: pending["tvg-logo"] ?? pending["logo"] ?? "",
                 url: line
-            ))
+            )
+            item.isRadio = isRadio
+            item.number = items.count + 1
+            if !(pending["tvg-id"] ?? "").isEmpty { item.extensionHint = "epg" }
+            items.append(item)
+
+            pending = [:]
             pendingName = ""
-            pendingLogo = ""
-            pendingGroup = ""
+            pendingGroup = groupDirective
+        }
+
+        return items
+    }
+
+    static func attributes(of line: String) -> [String: String] {
+        var result: [String: String] = [:]
+        guard let regex = try? NSRegularExpression(pattern: "([A-Za-z0-9_-]+)=\"([^\"]*)\"") else { return result }
+        let range = NSRange(line.startIndex..., in: line)
+        for match in regex.matches(in: line, options: [], range: range) {
+            guard match.numberOfRanges == 3,
+                  let keyRange = Range(match.range(at: 1), in: line),
+                  let valueRange = Range(match.range(at: 2), in: line) else { continue }
+            result[String(line[keyRange]).lowercased()] = String(line[valueRange])
         }
         return result
     }
 
-    private static func attribute(_ key: String, in line: String) -> String? {
-        guard let start = line.range(of: key + "=\"") else { return nil }
-        let rest = line[start.upperBound...]
-        guard let end = rest.firstIndex(of: "\"") else { return nil }
-        let value = String(rest[..<end]).trimmed
-        return value.isEmpty ? nil : value
+    static func contentType(url: String, category: String, name: String) -> ContentKind {
+        let lowerCategory = category.lowercased()
+        if lowerCategory.contains("serie") || lowerCategory.contains("série") || lowerCategory.contains("saison") {
+            return .series
+        }
+        let path = URL(string: url)?.path.lowercased() ?? url.lowercased()
+        let vodExtensions = [".mp4", ".mkv", ".avi", ".mov", ".m4v", ".webm", ".wmv", ".flv", ".ts"]
+        if vodExtensions.contains(where: { path.hasSuffix($0) }) {
+            return lowerCategory.contains("vod") || lowerCategory.contains("film") || lowerCategory.contains("cinema") || lowerCategory.contains("cinéma")
+                ? .vod
+                : .vod
+        }
+        if lowerCategory.contains("vod") || lowerCategory.contains("film") || lowerCategory.contains("cinema") || lowerCategory.contains("cinéma") {
+            return .vod
+        }
+        return .live
     }
 }

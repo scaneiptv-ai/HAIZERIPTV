@@ -1,6 +1,6 @@
 import Foundation
 
-// MARK: - Types de source
+// MARK: - Sources
 
 enum SourceKind: String, Codable, CaseIterable, Identifiable {
     case xtream
@@ -13,15 +13,23 @@ enum SourceKind: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .xtream: return "Xtream Codes"
         case .m3u: return "Playlist M3U"
-        case .stalker: return "Stalker Portal"
+        case .stalker: return "Stalker / Ministra"
         }
     }
 
     var subtitle: String {
         switch self {
         case .xtream: return "Serveur + identifiant + mot de passe"
-        case .m3u: return "Lien .m3u ou .m3u8"
+        case .m3u: return "Lien .m3u / .m3u8 ou Xtream get.php"
         case .stalker: return "Portail MAG et adresse MAC"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .xtream: return "server.rack"
+        case .m3u: return "list.bullet.rectangle"
+        case .stalker: return "antenna.radiowaves.left.and.right"
         }
     }
 }
@@ -36,14 +44,28 @@ struct SourceConfig: Codable, Identifiable, Hashable {
     var m3uURL: String = ""
     var portalURL: String = ""
     var mac: String = ""
+    var serial: String = ""
+    var deviceID: String = ""
+    var isActive: Bool = false
+    var lastCount: Int = 0
+    var lastSync: Date? = nil
+    var lastError: String? = nil
 
     var displayName: String {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty { return trimmed }
         switch kind {
         case .xtream: return server.isEmpty ? "Xtream" : server
-        case .m3u: return "Playlist M3U"
+        case .m3u: return m3uURL.isEmpty ? "Playlist M3U" : "Playlist M3U"
         case .stalker: return portalURL.isEmpty ? "Stalker" : portalURL
+        }
+    }
+
+    var detail: String {
+        switch kind {
+        case .xtream: return server.isEmpty ? "—" : server
+        case .m3u: return m3uURL.isEmpty ? "—" : m3uURL
+        case .stalker: return portalURL.isEmpty ? "—" : portalURL
         }
     }
 
@@ -60,24 +82,163 @@ struct SourceConfig: Codable, Identifiable, Hashable {
     }
 }
 
-// MARK: - Chaîne
+// MARK: - Contenus
 
-struct Channel: Identifiable, Hashable {
-    let id: String
-    let name: String
-    let group: String
-    let logo: String
-    var url: String
-    /// Commande Stalker à résoudre au moment de la lecture (`ffmpeg http://...`).
-    var resolveCmd: String? = nil
+enum ContentKind: String, Codable, CaseIterable, Identifiable {
+    case live
+    case vod
+    case series
 
-    var needsResolve: Bool { resolveCmd != nil && !(resolveCmd ?? "").isEmpty }
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .live: return "LIVE TV"
+        case .vod: return "FILMS"
+        case .series: return "SÉRIES"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .live: return "tv"
+        case .vod: return "film"
+        case .series: return "play.rectangle.on.rectangle"
+        }
+    }
 }
 
-struct ChannelGroup: Identifiable, Hashable {
+struct MediaItem: Identifiable, Hashable {
+    var id: String
+    var sourceID: UUID
+    var kind: ContentKind
+    var name: String
+    var category: String
+    var logo: String = ""
+    var url: String = ""
+    var backups: [String] = []
+    var resolveCmd: String? = nil
+    var xtreamID: Int = 0
+    var plot: String = ""
+    var year: String = ""
+    var rating: String = ""
+    var castNames: String = ""
+    var durationLabel: String = ""
+    var seriesID: Int = 0
+    var season: Int = 0
+    var episode: Int = 0
+    var isRadio: Bool = false
+    var number: Int = 0
+    var currentProgram: String = ""
+    var nextProgram: String = ""
+    var extensionHint: String = ""
+
+    var needsResolve: Bool { !(resolveCmd ?? "").isEmpty }
+
+    func candidates() -> [String] {
+        var list = [url]
+        list.append(contentsOf: backups)
+        if let cmd = resolveCmd, !cmd.isEmpty { list.insert("stalker://" + cmd, at: 0) }
+        return list.filter { !$0.isEmpty }
+    }
+
+    var displayNumber: String { number > 0 ? String(number) : "" }
+}
+
+struct SeriesEpisode: Identifiable, Hashable {
+    var id: String
+    var title: String
+    var season: Int
+    var episode: Int
+    var url: String
+    var durationLabel: String = ""
+    var plot: String = ""
+}
+
+struct MediaDetails: Hashable {
+    var plot: String = ""
+    var year: String = ""
+    var rating: String = ""
+    var director: String = ""
+    var genre: String = ""
+    var cast: [String] = []
+    var backdrop: String = ""
+    var durationLabel: String = ""
+    var episodes: [SeriesEpisode] = []
+}
+
+struct Category: Identifiable, Hashable {
     var id: String { name }
     let name: String
-    let channels: [Channel]
+    let count: Int
+}
+
+// MARK: - Réglages annexes
+
+enum ChannelSortMode: String, Codable, CaseIterable, Identifiable {
+    case original
+    case nameAsc
+    case nameDesc
+    case favoritesFirst
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .original: return "Défaut"
+        case .nameAsc: return "A → Z"
+        case .nameDesc: return "Z → A"
+        case .favoritesFirst: return "Favoris d'abord"
+        }
+    }
+}
+
+enum TvRadioFilter: String, Codable, CaseIterable, Identifiable {
+    case all
+    case tvOnly
+    case radioOnly
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .all: return "TV + Radio"
+        case .tvOnly: return "TV"
+        case .radioOnly: return "Radio"
+        }
+    }
+}
+
+enum VideoAspectMode: String, Codable, CaseIterable, Identifiable {
+    case fit
+    case fill
+    case zoom
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .fit: return "Adapter"
+        case .fill: return "Remplir"
+        case .zoom: return "Zoom 16:9"
+        }
+    }
+}
+
+enum SleepTimer: Int, Codable, CaseIterable, Identifiable {
+    case off = 0
+    case m30 = 30
+    case m60 = 60
+    case m90 = 90
+    case m120 = 120
+
+    var id: Int { rawValue }
+    var title: String {
+        switch self {
+        case .off: return "Désactivée"
+        case .m30: return "30 min"
+        case .m60: return "60 min"
+        case .m90: return "90 min"
+        case .m120: return "120 min"
+        }
+    }
 }
 
 // MARK: - Erreurs

@@ -1,62 +1,183 @@
 import SwiftUI
 
-enum AppRoute: Hashable {
-    case channels
+// MARK: - Navigation
+
+enum Route: Hashable {
+    case live
+    case vod
+    case series
+    case search
+    case favorites
     case sources
-    case remote
     case settings
+    case remote
+    case vodDetail(MediaItem)
+    case seriesDetail(MediaItem)
 }
+
+struct PlaybackRequest: Identifiable {
+    let id = UUID()
+    var item: MediaItem
+    var urls: [String]
+    var isLive: Bool
+    var resumeAt: Double
+}
+
+// MARK: - Racine
 
 struct RootView: View {
+
+    @StateObject private var settings = SettingsStore()
+    @StateObject private var library = LibraryStore()
+    @StateObject private var model = AppModel()
+    @StateObject private var player = PlayerModel()
+
+    @State private var path: [Route] = []
+    @State private var request: PlaybackRequest? = nil
+    @State private var resolving = false
+    @State private var toast: String? = nil
+    @State private var didLaunch = false
+
     var body: some View {
-        NavigationStack {
-            HomeView()
-                .navigationDestination(for: AppRoute.self) { route in
-                    switch route {
-                    case .channels:
-                        ChannelBrowserView()
-                    case .sources:
-                        SourcesView()
-                    case .remote:
-                        RemoteSettingsView()
-                    case .settings:
-                        GeneralSettingsView()
-                    }
+        NavigationStack(path: $path) {
+            HomeHubView(
+                model: model,
+                settings: settings,
+                library: library,
+                onNavigate: { path.append($0) },
+                onPlay: { play($0) }
+            )
+            .navigationDestination(for: Route.self) { route in
+                destination(for: route)
+            }
+        }
+        .preferredColorScheme(.dark)
+        .tint(Palette.green)
+        .overlay(alignment: .top) {
+            if resolving {
+                Text("Préparation du flux…")
+                    .font(.system(size: 18, weight: .medium))
+                    .padding(.horizontal, 22).padding(.vertical, 12)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .padding(.top, 30)
+            }
+            if let toast {
+                Text(toast)
+                    .font(.system(size: 18, weight: .medium))
+                    .padding(.horizontal, 22).padding(.vertical, 12)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .padding(.top, 30)
+            }
+        }
+        .fullScreenCover(item: $request) { req in
+            PlayerScreen(
+                model: player,
+                settings: settings,
+                library: library,
+                item: req.item,
+                urls: req.urls,
+                resumeAt: req.resumeAt,
+                onClose: { request = nil },
+                onPrevChannel: { zap(reverse: true) },
+                onNextChannel: { zap(reverse: false) }
+            )
+            .ignoresSafeArea()
+        }
+        .task {
+            SettingsStoreRef.current = settings
+            await model.load(source: settings.activeSource, settings: settings.settings)
+            guard !didLaunch else { return }
+            didLaunch = true
+            if settings.settings.startLastChannel,
+               let lastID = settings.settings.lastChannelID,
+               let last = model.item(id: lastID) {
+                play(last)
+            }
+        }
+        .onChange(of: settings.settings.lastSourceID) { _, _ in
+            Task { await model.load(source: settings.activeSource, settings: settings.settings, force: true) }
+        }
+    }
+
+    @ViewBuilder
+    private func destination(for route: Route) -> some View {
+        switch route {
+        case .live:
+            LiveTVView(model: model, settings: settings, library: library, onPlay: { play($0) })
+        case .vod:
+            VodView(model: model, settings: settings, library: library,
+                    onPlay: { play($0) },
+                    onOpen: { path.append(.vodDetail($0)) })
+        case .series:
+            SeriesView(model: model, settings: settings, library: library,
+                       onPlay: { play($0) },
+                       onOpen: { path.append(.seriesDetail($0)) })
+        case .vodDetail(let item):
+            VodDetailView(item: item, model: model, library: library) { play($0) }
+        case .seriesDetail(let item):
+            SeriesDetailView(item: item, model: model, library: library) { play($0) }
+        case .search:
+            SearchView(model: model, settings: settings, library: library, onPlay: { play($0) })
+        case .favorites:
+            FavoritesView(model: model, settings: settings, library: library, onPlay: { play($0) })
+        case .sources:
+            SourcesView(settings: settings, library: library) {
+                Task { await model.load(source: settings.activeSource, settings: settings.settings, force: true) }
+            }
+        case .settings:
+            GeneralSettingsView(settings: settings, library: library)
+        case .remote:
+            RemoteSettingsView(settings: settings)
+        }
+    }
+
+    // MARK: Lecture
+
+    private func play(_ item: MediaItem) {
+        Task {
+            resolving = true
+            defer { resolving = false }
+            do {
+                let urls = try await model.playableURLs(for: item)
+                guard !urls.isEmpty else {
+                    toast = "Aucun flux disponible pour \(item.name)"
+                    clearToastLater()
+                    return
                 }
+                let resume = settings.settings.resumePlayback ? library.progress(for: item.id) : 0
+                if request == nil {
+                    request = PlaybackRequest(item: item, urls: urls, isLive: item.kind == .live, resumeAt: resume)
+                } else {
+                    request?.item = item
+                    request?.urls = urls
+                    request?.isLive = item.kind == .live
+                    request?.resumeAt = resume
+                }
+                library.markOpened(item)
+                if let source = settings.source(withID: item.sourceID) {
+                    settings.remember(source: source, itemID: item.id)
+                }
+            } catch {
+                toast = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                clearToastLater()
+            }
         }
     }
-}
 
-// MARK: - Composants partagés
-
-struct TileLabel: View {
-    let icon: String
-    let title: String
-    let subtitle: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Image(systemName: icon)
-                .font(.system(size: 32))
-                .foregroundStyle(.green)
-            Spacer(minLength: 0)
-            Text(title)
-                .font(.headline)
-            Text(subtitle)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
-        }
-        .frame(width: 280, height: 170, alignment: .leading)
-        .padding(24)
+    private func zap(reverse: Bool) {
+        guard let current = request?.item, current.kind == .live else { return }
+        let target = reverse
+            ? model.previousChannel(before: current, sort: settings.settings.sortMode)
+            : model.nextChannel(after: current, sort: settings.settings.sortMode)
+        guard let target, target.id != current.id else { return }
+        play(target)
     }
-}
 
-struct SectionTitle: View {
-    let text: String
-    var body: some View {
-        Text(text)
-            .font(.title3.bold())
-            .foregroundStyle(.secondary)
+    private func clearToastLater() {
+        let message = toast
+        Task {
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            if toast == message { toast = nil }
+        }
     }
 }

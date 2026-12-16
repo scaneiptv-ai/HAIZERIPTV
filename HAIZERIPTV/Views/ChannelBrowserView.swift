@@ -1,168 +1,116 @@
 import SwiftUI
 
-struct ChannelBrowserView: View {
-    @EnvironmentObject private var settings: SettingsStore
-    @EnvironmentObject private var library: LibraryStore
+struct LiveTVView: View {
 
-    @State private var selectedGroup: String?
-    @State private var search: String = ""
-    @State private var startIndex = 0
-    @State private var showPlayer = false
+    @ObservedObject var model: AppModel
+    @ObservedObject var settings: SettingsStore
+    @ObservedObject var library: LibraryStore
 
-    private let columns = [GridItem(.adaptive(minimum: 320), spacing: 18)]
+    var onPlay: (MediaItem) -> Void
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 22) {
-            HStack(alignment: .center, spacing: 24) {
-                Text("Chaînes")
-                    .font(.largeTitle.bold())
+    @State private var category: String = ""
 
-                TextField("Rechercher une chaîne", text: $search)
-                    .frame(width: 480)
-
-                Spacer()
-
-                Button {
-                    reload()
-                } label: {
-                    Label("Recharger", systemImage: "arrow.clockwise")
-                }
-                .buttonStyle(.card)
-            }
-
-            groupChips
-
-            if library.isLoading {
-                HStack(spacing: 16) {
-                    ProgressView()
-                    Text(library.status)
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.vertical, 12)
-            }
-
-            if let error = library.errorMessage {
-                Text(error)
-                    .foregroundStyle(.orange)
-            }
-
-            if filtered.isEmpty {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("Aucune chaîne à afficher")
-                        .font(.title3)
-                    Text("Recharge la source ou choisis un autre groupe.")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.top, 30)
-            } else {
-                ScrollView {
-                    LazyVGrid(columns: columns, spacing: 18) {
-                        ForEach(filtered) { channel in
-                            Button {
-                                play(channel)
-                            } label: {
-                                HStack(spacing: 12) {
-                                    if settings.settings.showLogos && !channel.logo.isEmpty {
-                                        AsyncImage(url: URL(string: channel.logo)) { image in
-                                            image.resizable().scaledToFit()
-                                        } placeholder: {
-                                            Image(systemName: "tv")
-                                        }
-                                        .frame(width: 40, height: 40)
-                                    } else {
-                                        Image(systemName: "tv")
-                                    }
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text(channel.name)
-                                            .font(.callout)
-                                            .lineLimit(1)
-                                        Text(channel.group)
-                                            .font(.caption2)
-                                            .foregroundStyle(.secondary)
-                                            .lineLimit(1)
-                                    }
-                                    Spacer(minLength: 0)
-                                }
-                                .padding(14)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                            .buttonStyle(.card)
-                        }
-                    }
-                    .padding(.bottom, 40)
-                }
-            }
-        }
-        .padding(.horizontal, 60)
-        .padding(.top, 40)
-        .fullScreenCover(isPresented: $showPlayer) {
-            Group {
-                if let source = library.loadedSource {
-                    PlayerScreen(channels: filtered, startIndex: startIndex, source: source)
-                        .environmentObject(settings)
-                        .environmentObject(library)
-                } else {
-                    Text("Source perdue, recharge-la depuis l'accueil.")
-                }
-            }
-        }
+    private var categories: [Category] {
+        model.categories(kind: .live, hidden: library.data.hiddenCategories,
+                         sort: settings.settings.sortMode, radio: settings.settings.tvRadio)
     }
 
-    // MARK: Groupes
-
-    private var groupChips: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 14) {
-                chip(title: "Toutes", active: selectedGroup == nil) {
-                    selectedGroup = nil
-                }
-                ForEach(library.groups) { group in
-                    chip(title: group.name, active: selectedGroup == group.name) {
-                        selectedGroup = group.name
-                    }
-                }
+    private var channels: [MediaItem] {
+        var list = model.filtered(kind: .live, sort: settings.settings.sortMode, radio: settings.settings.tvRadio)
+        if !category.isEmpty {
+            list = list.filter { $0.category == category }
+        }
+        list = list.filter { !library.isHidden($0.category) }
+        if settings.settings.sortMode == .favoritesFirst {
+            list.sort { a, b in
+                let fa = library.isFavorite(a.id), fb = library.isFavorite(b.id)
+                if fa != fb { return fa }
+                return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
             }
-            .padding(.vertical, 4)
-        }
-    }
-
-    private func chip(title: String, active: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.callout)
-                .padding(.horizontal, 18)
-                .padding(.vertical, 10)
-        }
-        .buttonStyle(.card)
-        .opacity(active ? 1 : 0.7)
-    }
-
-    // MARK: Données
-
-    private var filtered: [Channel] {
-        var list = library.channels
-        if let group = selectedGroup {
-            list = list.filter { $0.group == group }
-        }
-        let query = search.trimmed.lowercased()
-        if !query.isEmpty {
-            list = list.filter { $0.name.lowercased().contains(query) }
         }
         return list
     }
 
-    private func play(_ channel: Channel) {
-        if let index = filtered.firstIndex(where: { $0.id == channel.id }) {
-            startIndex = index
-        } else {
-            startIndex = 0
+    var body: some View {
+        ZStack {
+            LinearGradient(colors: [Palette.deep, .black], startPoint: .top, endPoint: .bottom).ignoresSafeArea()
+
+            VStack(alignment: .leading, spacing: 20) {
+                header
+                ChipRow(categories: categories, selection: $category)
+                if model.isLoading {
+                    LoadingState(text: "Chargement des chaînes…")
+                } else if channels.isEmpty {
+                    MessageState(symbol: "tv.slash", title: "Aucune chaîne",
+                                 message: model.errorMessage ?? "Cette catégorie est vide.")
+                } else {
+                    grid
+                }
+            }
+            .padding(.horizontal, 60)
+            .padding(.vertical, 40)
         }
-        showPlayer = true
+        .navigationTitle("Direct TV")
     }
 
-    private func reload() {
-        guard let source = library.loadedSource ?? settings.sources.first else { return }
-        Task { await library.load(source: source, useHLS: settings.settings.useHLS) }
+    private var header: some View {
+        HStack(spacing: 18) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Direct TV").font(.system(size: 40, weight: .bold))
+                Text("\(channels.count) chaînes · \(model.status)")
+                    .font(.system(size: 18)).foregroundStyle(.white.opacity(0.55))
+            }
+            Spacer()
+            Button {
+                let modes = ChannelSortMode.allCases
+                if let index = modes.firstIndex(of: settings.settings.sortMode) {
+                    settings.settings.sortMode = modes[(index + 1) % modes.count]
+                }
+            } label: {
+                Label(settings.settings.sortMode.title, systemImage: "arrow.up.arrow.down")
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    .background(Palette.card, in: Capsule())
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                switch settings.settings.tvRadio {
+                case .all: settings.settings.tvRadio = .tvOnly
+                case .tvOnly: settings.settings.tvRadio = .radioOnly
+                case .radioOnly: settings.settings.tvRadio = .all
+                }
+            } label: {
+                Label(settings.settings.tvRadio.title, systemImage: "dot.radiowaves.left.and.right")
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    .background(Palette.card, in: Capsule())
+            }
+            .buttonStyle(.plain)
+
+            if !category.isEmpty {
+                Button {
+                    library.toggleHidden(category)
+                    category = ""
+                } label: {
+                    Label("Masquer cette catégorie", systemImage: "eye.slash")
+                        .padding(.horizontal, 16).padding(.vertical, 10)
+                        .background(Palette.card, in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private var grid: some View {
+        ScrollView {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 18), GridItem(.flexible(), spacing: 18)],
+                      spacing: 14) {
+                ForEach(channels) { item in
+                    ChannelCard(item: item, isFavorite: library.isFavorite(item.id), showLogo: settings.settings.showLogos) {
+                        onPlay(item)
+                    }
+                }
+            }
+            .padding(.vertical, 8)
+        }
     }
 }
