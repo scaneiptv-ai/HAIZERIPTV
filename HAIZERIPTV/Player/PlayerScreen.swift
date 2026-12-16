@@ -54,6 +54,8 @@ struct PlayerScreen: View {
     let item: MediaItem
     let urls: [String]
     let resumeAt: Double
+    /// En-têtes exigés par le portail (Stalker : MAC + jeton). Vide ailleurs.
+    var headers: [String: String] = [:]
     var onClose: () -> Void
     var onPrevChannel: () -> Void
     var onNextChannel: () -> Void
@@ -608,6 +610,9 @@ struct PlayerScreen: View {
     }
 
     private func startPlayback() {
+        // Les en-têtes du portail doivent être posés avant la création de
+        // l'élément à lire, sinon le lecteur part avec l'agent d'Apple.
+        model.requestHeaders = headers.isEmpty ? nil : headers
         model.load(
             title: item.name,
             subtitle: item.currentProgram.isEmpty ? item.category : item.currentProgram,
