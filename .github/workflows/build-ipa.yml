@@ -2,12 +2,17 @@ name: build-tvos-ipa
 
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: "Runner macOS"
+        required: false
+        default: "macos-latest"
   push:
     branches: [ main ]
 
 jobs:
   ipa:
-    runs-on: macos-latest
+    runs-on: ${{ inputs.runner || 'macos-latest' }}
     timeout-minutes: 40
     steps:
       - name: Checkout
