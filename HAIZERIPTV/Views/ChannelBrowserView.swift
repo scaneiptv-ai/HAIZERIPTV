@@ -14,6 +14,21 @@ struct LiveTVView: View {
     @State private var category: String = ""
     @State private var showKeypad = false
     @State private var showStreamInfo = false
+    /// Élément visé par le petit menu d'appui long.
+    @State private var menu: LiveMenuTarget? = nil
+
+    /// Menu appui long : une chaîne ou une catégorie.
+    private enum LiveMenuTarget: Identifiable {
+        case channel(MediaItem)
+        case category(String)
+
+        var id: String {
+            switch self {
+            case .channel(let item): return "ch:" + item.id
+            case .category(let name): return "cat:" + name
+            }
+        }
+    }
 
     @StateObject private var preview = PreviewPlayer()
     @State private var focusedItem: MediaItem? = nil
@@ -32,6 +47,7 @@ struct LiveTVView: View {
     private var cacheKey: String {
         "\(category)|\(settings.settings.sortMode.rawValue)|\(settings.settings.tvRadio.rawValue)"
             + "|\(library.data.hiddenCategories.count)|\(library.data.favorites.count)|\(model.dataVersion)"
+            + "|\(library.data.hiddenItems.count)|\(library.data.pinned.count)"
     }
 
     private var channels: [MediaItem] {
@@ -41,11 +57,26 @@ struct LiveTVView: View {
 
     private func computeChannels() -> [MediaItem] {
         var list = model.filtered(kind: .live, sort: settings.settings.sortMode, radio: settings.settings.tvRadio)
-        list = list.filter { !library.isHidden($0.category) }
+        // Catégories masquées et chaînes supprimées via le menu appui long.
+        list = list.filter { !library.isHidden($0.category) && !library.isItemHidden($0.id) }
         if category == "__FAV__" {
             list = list.filter { library.isFavorite($0.id) }
         } else if !category.isEmpty {
             list = list.filter { $0.category == category }
+        }
+        // Les chaînes « déplacées en haut » remontent dans l'ordre d'épinglage.
+        let pinned = library.data.pinned
+        if !pinned.isEmpty {
+            var rank: [String: Int] = [:]
+            for (position, identifier) in pinned.enumerated() where rank[identifier] == nil {
+                rank[identifier] = position
+            }
+            list.sort { a, b in
+                let ra = rank[a.id] ?? Int.max
+                let rb = rank[b.id] ?? Int.max
+                if ra != rb { return ra < rb }
+                return false
+            }
         }
         return list
     }
@@ -90,6 +121,8 @@ struct LiveTVView: View {
             }
 
             if showStreamInfo { streamInfoOverlay }
+
+            contextMenuOverlay
         }
         .navigationTitle("")
         .onAppear {
@@ -177,7 +210,8 @@ struct LiveTVView: View {
 
     private func categoryRow(_ value: String, _ label: String, _ count: Int?) -> some View {
         let isOn = category == value
-        return Button {
+        let menuEligible = !value.hasPrefix("__")
+        let row = Button {
             category = (value == "__ALL__" ? "" : value)
             focusedItem = computeChannels().first
         } label: {
@@ -200,6 +234,93 @@ struct LiveTVView: View {
             .background(RoundedRectangle(cornerRadius: 10).fill(isOn ? Palette.focusCyan : Color.clear))
         }
         .buttonStyle(.card)
+
+        return row.onLongPressGesture(minimumDuration: 0.6) {
+            guard menuEligible else { return }
+            withAnimation(.easeOut(duration: 0.12)) { menu = .category(value) }
+        }
+    }
+
+    // MARK: Menu appui long
+
+    @ViewBuilder
+    private var contextMenuOverlay: some View {
+        if let target = menu {
+            switch target {
+            case .channel(let item):
+                TVContextMenu(
+                    title: item.name,
+                    subtitle: channelSubtitle(item),
+                    actions: channelActions(item),
+                    onClose: { menu = nil }
+                )
+            case .category(let name):
+                TVContextMenu(
+                    title: library.title(for: name),
+                    subtitle: "Catégorie",
+                    actions: categoryActions(name),
+                    onClose: { menu = nil }
+                )
+            }
+        }
+    }
+
+    private func channelSubtitle(_ item: MediaItem) -> String {
+        let number = item.displayNumber.isEmpty ? "" : item.displayNumber + " · "
+        return number + item.category
+    }
+
+    /// Options d'une chaîne : favori, déplacement, lecture, suppression.
+    private func channelActions(_ item: MediaItem) -> [TVMenuAction] {
+        var list: [TVMenuAction] = []
+
+        let favorite = library.isFavorite(item.id)
+        list.append(TVMenuAction(title: favorite ? "Retirer des favoris" : "Ajouter aux favoris",
+                                 symbol: favorite ? "star.slash" : "star") {
+            library.toggleFavorite(item)
+            cache = computeChannels()
+        })
+
+        let pinned = library.isPinned(item.id)
+        list.append(TVMenuAction(title: pinned ? "Ne plus épingler en haut" : "Déplacer en haut",
+                                 symbol: pinned ? "arrow.down.to.line" : "arrow.up.to.line") {
+            library.togglePinned(item.id)
+            cache = computeChannels()
+        })
+
+        list.append(TVMenuAction(title: "Regarder en plein écran", symbol: "play.rectangle.fill") {
+            openFullScreen(item)
+        })
+
+        list.append(TVMenuAction(title: "Supprimer de la liste", symbol: "eye.slash", isDestructive: true) {
+            library.hideItem(item.id)
+            cache = computeChannels()
+            if focusedItem?.id == item.id { focusedItem = nil }
+            if current == nil { preview.stop() }
+        })
+
+        return list
+    }
+
+    /// Options d'une catégorie : déplacement, masquage.
+    private func categoryActions(_ name: String) -> [TVMenuAction] {
+        [
+            TVMenuAction(title: "Déplacer en haut", symbol: "arrow.up.to.line") {
+                library.moveCategoryToTop(name)
+                cache = computeChannels()
+            },
+            TVMenuAction(title: "Afficher seulement cette catégorie", symbol: "line.3.horizontal.decrease") {
+                category = name
+                cache = computeChannels()
+                focusedItem = cache?.first
+            },
+            TVMenuAction(title: "Masquer la catégorie", symbol: "eye.slash", isDestructive: true) {
+                library.toggleHidden(name)
+                if category == name { category = "" }
+                cache = computeChannels()
+                focusedItem = cache?.first
+            }
+        ]
     }
 
     // MARK: Chaînes
@@ -228,8 +349,8 @@ struct LiveTVView: View {
                     LazyVStack(spacing: 8) {
                         ForEach(channels) { item in
                             channelRow(item)
-                                .onLongPressGesture(minimumDuration: 0.7) {
-                                    library.toggleFavorite(item)
+                                .onLongPressGesture(minimumDuration: 0.6) {
+                                    withAnimation(.easeOut(duration: 0.12)) { menu = .channel(item) }
                                 }
                                 .onFocusChange { focused in
                                     if focused { startPreview(item) }
@@ -408,10 +529,15 @@ struct LiveTVView: View {
         focusedItem = item
         previewJob?.cancel()
         previewJob = Task {
-            try? await Task.sleep(nanoseconds: 250_000_000)
+            // 450 ms : en faisant défiler la liste, l'aperçu ne démarre plus sur
+            // chaque chaîne survolée, ce qui supprime les saccades du catalogue.
+            try? await Task.sleep(nanoseconds: 450_000_000)
             guard !Task.isCancelled else { return }
-            if let urls = try? await model.playableURLs(for: item), let first = urls.first {
-                preview.play(url: first)
+            if let urls = try? await model.playableURLs(for: item) {
+                // Adresse déjà validée pour cette chaîne : l'aperçu part tout de suite.
+                let known = library.knownStream(for: item.id)
+                let first = known.flatMap { urls.contains($0) ? $0 : nil } ?? urls.first
+                if let first { preview.play(url: first) }
             }
             if item.xtreamID > 0, item.currentProgram.isEmpty {
                 await model.refreshEPG(for: [item], source: settings.activeSource, limit: 1)
@@ -427,6 +553,16 @@ struct LiveTVView: View {
 
     // MARK: Superposition flux
 
+    /// Adresse affichée sans le mot de passe du compte.
+    private var maskedURL: String {
+        guard let raw = current?.url, !raw.isEmpty, let url = URL(string: raw) else { return "Aucune URL" }
+        let parts = url.pathComponents.filter { $0 != "/" }
+        guard parts.count >= 3 else { return raw }
+        var hidden = parts
+        hidden[hidden.count - 2] = "••••"
+        return (url.host ?? "") + "/" + hidden.joined(separator: "/")
+    }
+
     private var streamInfoOverlay: some View {
         ZStack {
             Color.black.opacity(0.65).ignoresSafeArea()
@@ -435,14 +571,10 @@ struct LiveTVView: View {
                     .font(.system(size: 18, weight: .heavy)).foregroundStyle(Palette.focusCyan)
                 Text(current?.name ?? "—")
                     .font(.system(size: 26, weight: .bold)).foregroundStyle(Palette.textPrimary)
-                Text(current?.url ?? "Aucune URL")
+                Text(maskedURL)
                     .font(.system(size: 16, design: .monospaced))
                     .foregroundStyle(Palette.textSecondary)
                     .lineLimit(4)
-                if let backups = current?.backups, !backups.isEmpty {
-                    Text("\(backups.count) flux de secours")
-                        .font(.system(size: 16)).foregroundStyle(Palette.textMuted)
-                }
                 Button("Fermer") { showStreamInfo = false }
                     .buttonStyle(.card)
                     .padding(.top, 4)
