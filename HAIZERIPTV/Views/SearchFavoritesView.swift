@@ -19,7 +19,7 @@ struct SearchView: View {
 
     var body: some View {
         ZStack {
-            LinearGradient(colors: [Palette.deep, .black], startPoint: .top, endPoint: .bottom).ignoresSafeArea()
+            Palette.background.ignoresSafeArea()
             VStack(alignment: .leading, spacing: 22) {
                 Text("Recherche").font(.system(size: 40, weight: .bold))
 
@@ -92,7 +92,7 @@ struct FavoritesView: View {
 
     var body: some View {
         ZStack {
-            LinearGradient(colors: [Palette.deep, .black], startPoint: .top, endPoint: .bottom).ignoresSafeArea()
+            Palette.background.ignoresSafeArea()
             ScrollView {
                 VStack(alignment: .leading, spacing: 30) {
                     HStack {

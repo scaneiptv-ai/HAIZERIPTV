@@ -1,232 +1,325 @@
 import SwiftUI
 
+/// Gestionnaire de sources — reprise de `SourcesManagerScreen.kt` (Android).
+/// L'édition se fait sur un écran dédié (plus de feuille modale : évite tout
+/// plantage de présentation et reproduit le « Clavier TV » d'Android).
 struct SourcesView: View {
 
     @ObservedObject var settings: SettingsStore
     @ObservedObject var library: LibraryStore
 
     var onChanged: () -> Void
-
-    @State private var editing: SourceConfig? = nil
-    @State private var isNew = false
+    var onEdit: (SourceConfig, Bool) -> Void
 
     var body: some View {
         ZStack {
-            LinearGradient(colors: [Palette.deep, .black], startPoint: .top, endPoint: .bottom).ignoresSafeArea()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    header
-                    if settings.sources.isEmpty {
-                        emptyState
-                    } else {
-                        ForEach(settings.sources) { source in
-                            sourceRow(source)
+            Palette.background.ignoresSafeArea()
+
+            VStack(alignment: .leading, spacing: 18) {
+                header
+
+                if settings.sources.isEmpty {
+                    emptyState
+                } else {
+                    ScrollView {
+                        VStack(spacing: 14) {
+                            ForEach(settings.sources) { source in
+                                sourceRow(source)
+                            }
                         }
+                        .padding(.vertical, 4)
                     }
                 }
-                .padding(.horizontal, 60)
-                .padding(.vertical, 40)
-            }
-        }
-        .navigationTitle("Sources")
-        .sheet(item: $editing) { source in
-            SourceEditorView(source: source, isNew: isNew) { saved in
-                settings.upsert(saved)
-                if isNew || settings.activeSource == nil {
-                    settings.activate(saved)
+
+                Spacer(minLength: 0)
+
+                HStack {
+                    TVHintBar(text: "OK : gérer la source · Appui long : renommer")
+                    Spacer()
                 }
-                editing = nil
-                onChanged()
-            } onCancel: {
-                editing = nil
             }
+            .padding(.horizontal, 54)
+            .padding(.top, 34)
+            .padding(.bottom, 26)
         }
+        .navigationTitle("")
     }
 
     private var header: some View {
-        HStack {
+        HStack(alignment: .center, spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Sources & Playlists").font(.system(size: 40, weight: .bold))
-                Text("Xtream Codes · M3U · Stalker").font(.system(size: 18)).foregroundStyle(.white.opacity(0.55))
+                Text("MES SOURCES")
+                    .font(.system(size: 34, weight: .black))
+                    .foregroundStyle(Palette.textPrimary)
+                Text("\(settings.sources.count) source(s) · Xtream Codes / playlist M3U / Stalker")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(Palette.textMuted)
             }
             Spacer()
             Button {
                 var fresh = SourceConfig()
                 fresh.name = ""
-                isNew = true
-                editing = fresh
+                fresh.kind = .m3u
+                onEdit(fresh, true)
             } label: {
-                Label("Ajouter une source", systemImage: "plus")
-                    .padding(.horizontal, 20).padding(.vertical, 12)
+                HStack(spacing: 8) {
+                    Image(systemName: "plus").font(.system(size: 15, weight: .heavy))
+                    Text("Ajouter une source IPTV").font(.system(size: 15, weight: .heavy))
+                }
+                .foregroundStyle(Palette.focusPillText)
+                .padding(.horizontal, 18).padding(.vertical, 11)
+                .background(Palette.focusPill, in: Capsule())
             }
             .buttonStyle(.card)
         }
     }
 
     private var emptyState: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Aucune playlist configurée").font(.system(size: 26, weight: .bold))
-            Text("Ajoute une source : Xtream Codes (serveur + identifiant), une playlist M3U ou un portail Stalker.")
-                .font(.system(size: 19)).foregroundStyle(.white.opacity(0.65))
+        VStack(alignment: .leading, spacing: 10) {
+            Text("AUCUNE SOURCE")
+                .font(.system(size: 18, weight: .heavy))
+                .foregroundStyle(Palette.amberBright)
+            Text("OK pour ajouter une source : Xtream Codes (serveur + identifiant), une playlist M3U ou un portail Stalker.")
+                .font(.system(size: 17))
+                .foregroundStyle(Palette.textSecondary)
         }
-        .padding(30)
+        .padding(24)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Palette.card, in: RoundedRectangle(cornerRadius: 20))
+        .glassPanel(radius: 20)
     }
 
     private func sourceRow(_ source: SourceConfig) -> some View {
         let isActive = settings.activeSource?.id == source.id
-        return VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 16) {
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 14) {
                 Image(systemName: source.kind.symbol)
-                    .font(.system(size: 26))
-                    .foregroundStyle(isActive ? Palette.green : .white.opacity(0.6))
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 10) {
-                        Text(source.displayName).font(.system(size: 24, weight: .semibold))
+                    .font(.system(size: 24))
+                    .foregroundStyle(isActive ? Palette.emerald : Palette.textMuted)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 9) {
+                        Text(source.displayName)
+                            .font(.system(size: 20, weight: .bold))
+                            .foregroundStyle(Palette.textPrimary)
+                            .lineLimit(1)
                         if isActive {
-                            Text("ACTIVE")
-                                .font(.system(size: 13, weight: .heavy))
-                                .padding(.horizontal, 9).padding(.vertical, 3)
-                                .background(Palette.green, in: Capsule())
-                                .foregroundStyle(.black)
+                            Text("ACTIF")
+                                .font(.system(size: 11, weight: .heavy))
+                                .padding(.horizontal, 8).padding(.vertical, 2)
+                                .background(Palette.emerald, in: Capsule())
+                                .foregroundStyle(Palette.midnight)
                         }
                     }
                     Text("\(source.kind.title) · \(source.detail)")
-                        .font(.system(size: 16)).foregroundStyle(.white.opacity(0.55))
+                        .font(.system(size: 14))
+                        .foregroundStyle(Palette.textMuted)
+                        .lineLimit(1)
                     if let error = source.lastError, !error.isEmpty {
-                        Text(error).font(.system(size: 15)).foregroundStyle(.orange)
+                        Text(error)
+                            .font(.system(size: 13))
+                            .foregroundStyle(Palette.rose)
+                            .lineLimit(1)
                     } else if source.lastCount > 0 {
-                        Text("\(source.lastCount) contenus").font(.system(size: 15)).foregroundStyle(.white.opacity(0.45))
+                        Text("\(source.lastCount) contenus")
+                            .font(.system(size: 13))
+                            .foregroundStyle(Palette.textMuted)
                     }
                 }
-                Spacer()
+                Spacer(minLength: 0)
             }
-            HStack(spacing: 14) {
-                Button(isActive ? "Source active" : "Activer") {
+
+            HStack(spacing: 10) {
+                rowButton(isActive ? "Source active" : "Activer", "checkmark.circle") {
                     settings.activate(source)
                     onChanged()
                 }
-                .buttonStyle(.card)
-
-                Button("Modifier") {
-                    isNew = false
-                    editing = source
+                rowButton("Modifier", "pencil") {
+                    onEdit(source, false)
                 }
-                .buttonStyle(.card)
-
-                Button("Actualiser") {
+                rowButton("Actualiser", "arrow.clockwise") {
                     settings.activate(source)
                     onChanged()
                 }
-                .buttonStyle(.card)
-
-                Button("Supprimer") {
+                rowButton("Supprimer", "trash", tint: Palette.rose) {
                     settings.deleteSource(source.id)
                     onChanged()
                 }
-                .buttonStyle(.card)
             }
         }
-        .padding(24)
-        .background(isActive ? Palette.green.opacity(0.10) : Palette.card, in: RoundedRectangle(cornerRadius: 20))
+        .padding(18)
+        .background(
+            RoundedRectangle(cornerRadius: 20)
+                .fill(isActive ? Palette.emerald.opacity(0.14) : Palette.glass)
+        )
         .overlay(
             RoundedRectangle(cornerRadius: 20)
-                .stroke(isActive ? Palette.green.opacity(0.5) : .clear, lineWidth: 2)
+                .stroke(isActive ? Palette.emerald.opacity(0.6) : Palette.border, lineWidth: isActive ? 2 : 1)
         )
+        .onLongPressGesture(minimumDuration: 0.7) { onEdit(source, false) }
+    }
+
+    private func rowButton(_ title: String, _ symbol: String, tint: Color = Palette.textSecondary,
+                           action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: symbol).font(.system(size: 13, weight: .bold))
+                Text(title).font(.system(size: 14, weight: .bold))
+            }
+            .foregroundStyle(tint)
+            .padding(.horizontal, 14).padding(.vertical, 9)
+            .background(Palette.glassElevated, in: Capsule())
+        }
+        .buttonStyle(.card)
     }
 }
 
-// MARK: - Éditeur
+// MARK: - Éditeur pleine page
 
-struct SourceEditorView: View {
+struct SourceEditorScreen: View {
 
+    @ObservedObject var settings: SettingsStore
     @State var source: SourceConfig
     let isNew: Bool
-    var onSave: (SourceConfig) -> Void
-    var onCancel: () -> Void
+    var onClose: () -> Void
+
+    @FocusState private var focusedField: String?
 
     var body: some View {
         ZStack {
-            LinearGradient(colors: [Palette.deep, .black], startPoint: .top, endPoint: .bottom).ignoresSafeArea()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
-                    Text(isNew ? "Ajouter une source" : "Modifier la source")
-                        .font(.system(size: 34, weight: .bold))
+            Palette.background.ignoresSafeArea()
 
-                    HStack(spacing: 12) {
-                        ForEach(SourceKind.allCases) { kind in
-                            Button {
-                                source.kind = kind
-                            } label: {
-                                VStack(spacing: 6) {
-                                    Image(systemName: kind.symbol).font(.system(size: 24))
-                                    Text(kind.title).font(.system(size: 16, weight: .semibold))
-                                }
-                                .frame(width: 220, height: 92)
-                            }
-                            .buttonStyle(.card)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 14)
-                                    .stroke(source.kind == kind ? Palette.green : .clear, lineWidth: 2)
-                            )
-                        }
+            VStack(alignment: .leading, spacing: 20) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(isNew ? "AJOUTER UNE SOURCE" : "MODIFIER LA SOURCE")
+                            .font(.system(size: 30, weight: .black))
+                            .foregroundStyle(Palette.textPrimary)
+                        Text("Renseigne les champs puis valide avec Enregistrer.")
+                            .font(.system(size: 14))
+                            .foregroundStyle(Palette.textMuted)
                     }
+                    Spacer()
+                }
 
-                    field("Nom de la source", text: $source.name, placeholder: "Ma playlist")
-
-                    switch source.kind {
-                    case .xtream:
-                        field("Serveur (http://…)", text: $source.server, placeholder: "http://mon-serveur.tv:8080")
-                        field("Nom d'utilisateur", text: $source.username, placeholder: "identifiant")
-                        field("Mot de passe", text: $source.password, placeholder: "mot de passe", secure: true)
-                    case .m3u:
-                        field("Lien M3U / M3U8", text: $source.m3uURL, placeholder: "http://…/playlist.m3u")
-                    case .stalker:
-                        field("Portail (URL portal.php)", text: $source.portalURL, placeholder: "http://mon-portail.tv/c")
-                        field("Adresse MAC", text: $source.mac, placeholder: "00:1A:79:XX:XX:XX")
-                        field("Serial Number (optionnel)", text: $source.serial, placeholder: "")
-                        field("Device ID (optionnel)", text: $source.deviceID, placeholder: "")
-                    }
-
-                    if !source.isValid {
-                        Text("Renseigne les champs obligatoires pour pouvoir enregistrer.")
-                            .font(.system(size: 16)).foregroundStyle(.orange)
-                    }
-
-                    HStack(spacing: 18) {
+                HStack(spacing: 12) {
+                    ForEach(SourceKind.allCases) { kind in
                         Button {
-                            onSave(source)
+                            source.kind = kind
                         } label: {
-                            Label("Enregistrer & synchroniser", systemImage: "checkmark.circle")
-                                .padding(.horizontal, 22).padding(.vertical, 12)
+                            VStack(spacing: 6) {
+                                Image(systemName: kind.symbol).font(.system(size: 22))
+                                Text(kind.title).font(.system(size: 15, weight: .bold))
+                            }
+                            .foregroundStyle(source.kind == kind ? Palette.focusPillText : Palette.textSecondary)
+                            .frame(width: 250, height: 84)
+                            .background(source.kind == kind ? Palette.focusPill : Palette.glassElevated,
+                                        in: RoundedRectangle(cornerRadius: 16))
                         }
                         .buttonStyle(.card)
-                        .disabled(!source.isValid)
-
-                        Button("Annuler") { onCancel() }
-                            .buttonStyle(.card)
                     }
                 }
-                .padding(50)
+
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        field("Nom de la source", "name", placeholder: "Ma playlist")
+                        switch source.kind {
+                        case .xtream:
+                            field("Serveur (http://…)", "server", placeholder: "http://mon-serveur.tv:8080")
+                            field("Nom d'utilisateur", "user", placeholder: "identifiant")
+                            field("Mot de passe", "pass", placeholder: "mot de passe", secure: true)
+                        case .m3u:
+                            field("Lien M3U / M3U8", "m3u", placeholder: "http://…/playlist.m3u")
+                        case .stalker:
+                            field("Portail (URL portal.php)", "portal", placeholder: "http://mon-portail.tv/c")
+                            field("Adresse MAC", "mac", placeholder: "00:1A:79:XX:XX:XX")
+                            field("Serial Number (optionnel)", "serial", placeholder: "")
+                            field("Device ID (optionnel)", "device", placeholder: "")
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+
+                HStack(spacing: 14) {
+                    Button {
+                        settings.upsert(source)
+                        if isNew || settings.activeSource == nil {
+                            settings.activate(source)
+                        }
+                        onClose()
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "checkmark.circle.fill").font(.system(size: 16, weight: .bold))
+                            Text("ENREGISTRER & SYNCHRONISER").font(.system(size: 15, weight: .heavy))
+                        }
+                        .foregroundStyle(Palette.focusPillText)
+                        .padding(.horizontal, 22).padding(.vertical, 12)
+                        .background(Palette.focusPill, in: Capsule())
+                    }
+                    .buttonStyle(.card)
+                    .disabled(!source.isValid)
+                    .opacity(source.isValid ? 1 : 0.45)
+
+                    Button {
+                        onClose()
+                    } label: {
+                        Text("ANNULER")
+                            .font(.system(size: 15, weight: .heavy))
+                            .foregroundStyle(Palette.textSecondary)
+                            .padding(.horizontal, 22).padding(.vertical, 12)
+                            .glassPanel(radius: 22)
+                    }
+                    .buttonStyle(.card)
+
+                    if !source.isValid {
+                        Text("Champs obligatoires manquants")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(Palette.amberBright)
+                    }
+                }
             }
+            .padding(.horizontal, 54)
+            .padding(.top, 34)
+            .padding(.bottom, 26)
+        }
+        .navigationTitle("")
+    }
+
+    private func field(_ label: String, _ key: String, placeholder: String, secure: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(label)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(Palette.textMuted)
+            Group {
+                if secure {
+                    SecureField(placeholder, text: binding(for: key))
+                } else {
+                    TextField(placeholder, text: binding(for: key))
+                }
+            }
+            .font(.system(size: 18))
+            .textFieldStyle(.plain)
+            .foregroundStyle(Palette.textPrimary)
+            .padding(.horizontal, 16).padding(.vertical, 12)
+            .background(Palette.glassElevated, in: RoundedRectangle(cornerRadius: 12))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12)
+                    .stroke(focusedField == key ? Palette.focusCyan : Palette.border, lineWidth: focusedField == key ? 2 : 1)
+            )
+            .focused($focusedField, equals: key)
         }
     }
 
-    private func field(_ label: String, text: Binding<String>, placeholder: String, secure: Bool = false) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(label).font(.system(size: 17, weight: .medium)).foregroundStyle(.white.opacity(0.65))
-            Group {
-                if secure {
-                    SecureField(placeholder, text: text)
-                } else {
-                    TextField(placeholder, text: text)
-                }
-            }
-            .font(.system(size: 22))
-            .textFieldStyle(.plain)
-            .padding(.horizontal, 18).padding(.vertical, 14)
-            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+    private func binding(for key: String) -> Binding<String> {
+        switch key {
+        case "name": return $source.name
+        case "server": return $source.server
+        case "user": return $source.username
+        case "pass": return $source.password
+        case "m3u": return $source.m3uURL
+        case "portal": return $source.portalURL
+        case "mac": return $source.mac
+        case "serial": return $source.serial
+        case "device": return $source.deviceID
+        default: return $source.name
         }
     }
 }

@@ -4,10 +4,11 @@ struct GeneralSettingsView: View {
 
     @ObservedObject var settings: SettingsStore
     @ObservedObject var library: LibraryStore
+    var onOpenLog: (() -> Void)? = nil
 
     var body: some View {
         ZStack {
-            LinearGradient(colors: [Palette.deep, .black], startPoint: .top, endPoint: .bottom).ignoresSafeArea()
+            Palette.background.ignoresSafeArea()
             ScrollView {
                 VStack(alignment: .leading, spacing: 30) {
                     Text("Réglages").font(.system(size: 40, weight: .bold))
@@ -74,6 +75,13 @@ struct GeneralSettingsView: View {
                                 }
                             }
                         }
+                    }
+
+                    section("MAINTENANCE") {
+                        if let onOpenLog {
+                            optionRow("Journal technique", value: "Ouvrir") { onOpenLog() }
+                        }
+                        optionRow("Version", value: "2.2 (build 22)") { }
                     }
 
                     section("CONFORT") {

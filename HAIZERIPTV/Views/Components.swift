@@ -1,10 +1,134 @@
 import SwiftUI
 
+/// Palette reprise à l'identique de l'app Android (com.example.ui.theme.Color.kt).
 enum Palette {
-    static let green = Color(red: 0.20, green: 0.85, blue: 0.55)
-    static let deep = Color(red: 0.04, green: 0.07, blue: 0.06)
-    static let card = Color.white.opacity(0.07)
-    static let cardStrong = Color.white.opacity(0.12)
+    // Surfaces bleu royal
+    static let midnight = Color(hex: 0x020B24)
+    static let abyss = Color(hex: 0x041744)
+    static let royalBlue = Color(hex: 0x082D7B)
+    static let sapphire = Color(hex: 0x0F4EC2)
+    static let azure = Color(hex: 0x1E6BF1)
+
+    // Panneaux vitrés
+    static let glass = Color(hex: 0x072461).opacity(0.80)
+    static let glassElevated = Color(hex: 0x0B3280).opacity(0.90)
+    static let border = Color(hex: 0x7DD3FC).opacity(0.30)
+    static let borderBright = Color(hex: 0x60A5FA)
+
+    // Focus
+    static let focusCyan = Color(hex: 0x38BDF8)
+    static let focusPill = Color(hex: 0xF1F6FF)
+    static let focusPillText = Color(hex: 0x061E54)
+
+    // Accents
+    static let amber = Color(hex: 0xF59E0B)
+    static let amberBright = Color(hex: 0xFBBF24)
+    static let liveRed = Color(hex: 0xEF4444)
+    static let emerald = Color(hex: 0x10B981)
+    static let rose = Color(hex: 0xFB7185)
+
+    // Texte
+    static let textPrimary = Color(hex: 0xF8FAFC)
+    static let textSecondary = Color(hex: 0xBFD4F5)
+    static let textMuted = Color(hex: 0x7FA3D9)
+
+    // Alias historiques (compatibilité des écrans existants)
+    static let green = focusCyan
+    static let deep = midnight
+    static let card = Color(hex: 0x072461).opacity(0.80)
+    static let cardStrong = Color(hex: 0x0B3280).opacity(0.90)
+
+    /// Fond dégradé commun à tous les écrans (bleu royal 10-foot).
+    static var background: LinearGradient {
+        LinearGradient(
+            stops: [
+                .init(color: Color(hex: 0x041744), location: 0.0),
+                .init(color: Color(hex: 0x082D7B), location: 0.45),
+                .init(color: Color(hex: 0x020B24), location: 1.0)
+            ],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
+    }
+}
+
+extension Color {
+    init(hex: UInt32) {
+        self.init(
+            .sRGB,
+            red: Double((hex >> 16) & 0xFF) / 255.0,
+            green: Double((hex >> 8) & 0xFF) / 255.0,
+            blue: Double(hex & 0xFF) / 255.0,
+            opacity: 1.0
+        )
+    }
+}
+
+/// Panneau vitré : fond bleu translucide + liseré cyan.
+struct GlassPanel: ViewModifier {
+    var radius: CGFloat = 22
+    var strong: Bool = false
+
+    func body(content: Content) -> some View {
+        content
+            .background(strong ? Palette.glassElevated : Palette.glass, in: RoundedRectangle(cornerRadius: radius))
+            .overlay(
+                RoundedRectangle(cornerRadius: radius)
+                    .stroke(Palette.border, lineWidth: 1)
+            )
+    }
+}
+
+extension View {
+    func glassPanel(radius: CGFloat = 22, strong: Bool = false) -> some View {
+        modifier(GlassPanel(radius: radius, strong: strong))
+    }
+
+    /// Fond bleu royal plein écran.
+    func tvBackground() -> some View {
+        background(Palette.background.ignoresSafeArea())
+    }
+}
+
+/// Titre de bandeau (traduction des `Text` Android en casse haute).
+struct TVSectionTitle: View {
+    let text: String
+    var subtitle: String? = nil
+    var accent: Color = Palette.focusCyan
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            RoundedRectangle(cornerRadius: 2)
+                .fill(accent)
+                .frame(width: 4, height: 22)
+            Text(text)
+                .font(.system(size: 22, weight: .heavy))
+                .foregroundStyle(Palette.textPrimary)
+            if let subtitle {
+                Text(subtitle)
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(Palette.textMuted)
+            }
+        }
+    }
+}
+
+/// Barre d'aide en bas d'écran, comme sur Android.
+struct TVHintBar: View {
+    let text: String
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "appletvremote.gen4").font(.system(size: 15))
+                .foregroundStyle(Palette.textMuted)
+            Text(text)
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(Palette.textMuted)
+        }
+        .padding(.horizontal, 26)
+        .padding(.vertical, 8)
+        .glassPanel(radius: 18)
+    }
 }
 
 // MARK: - Logo / affiche
@@ -16,7 +140,7 @@ struct MediaLogo: View {
 
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.08))
+            RoundedRectangle(cornerRadius: 10).fill(Palette.glass)
             if let link = URL(string: url), !url.isEmpty {
                 AsyncImage(url: link) { phase in
                     switch phase {
@@ -36,7 +160,7 @@ struct MediaLogo: View {
     private var placeholder: some View {
         Text(initials)
             .font(.system(size: min(size.height * 0.42, 26), weight: .heavy))
-            .foregroundStyle(.white.opacity(0.55))
+            .foregroundStyle(Palette.textMuted)
     }
 
     private var initials: String {
@@ -53,7 +177,7 @@ struct Poster: View {
 
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.08))
+            RoundedRectangle(cornerRadius: 14).fill(Palette.glass)
             if let link = URL(string: url), !url.isEmpty {
                 AsyncImage(url: link) { phase in
                     if case .success(let image) = phase {
@@ -73,9 +197,9 @@ struct Poster: View {
 
     private var fallback: some View {
         VStack(spacing: 8) {
-            Image(systemName: "film").font(.system(size: 34)).foregroundStyle(.white.opacity(0.4))
+            Image(systemName: "film").font(.system(size: 34)).foregroundStyle(Palette.textMuted)
             Text(name).font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.6))
+                .foregroundStyle(Palette.textSecondary)
                 .multilineTextAlignment(.center)
                 .lineLimit(2)
                 .padding(.horizontal, 10)
@@ -109,7 +233,7 @@ struct ChannelCard: View {
                         }
                         Text(item.currentProgram.isEmpty ? item.category : item.currentProgram)
                             .font(.system(size: 15))
-                            .foregroundStyle(.white.opacity(0.6))
+                            .foregroundStyle(Palette.textSecondary)
                             .lineLimit(1)
                     }
                 }
@@ -143,7 +267,7 @@ struct SectionTile: View {
                 Text(title).font(.system(size: 26, weight: .bold))
                 Text(subtitle)
                     .font(.system(size: 16))
-                    .foregroundStyle(.white.opacity(0.6))
+                    .foregroundStyle(Palette.textSecondary)
                     .lineLimit(2)
             }
             .padding(22)
@@ -160,7 +284,7 @@ struct RailTitle: View {
     var body: some View {
         HStack(spacing: 10) {
             Text(title).font(.system(size: 26, weight: .bold))
-            if let count { Text("\(count)").font(.system(size: 18, weight: .medium)).foregroundStyle(.white.opacity(0.45)) }
+            if let count { Text("\(count)").font(.system(size: 18, weight: .medium)).foregroundStyle(Palette.textMuted) }
         }
     }
 }
@@ -173,7 +297,7 @@ struct LoadingState: View {
     var body: some View {
         VStack(spacing: 18) {
             ProgressView().scaleEffect(1.4)
-            Text(text).font(.system(size: 22)).foregroundStyle(.white.opacity(0.7))
+            Text(text).font(.system(size: 22)).foregroundStyle(Palette.textSecondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -190,7 +314,7 @@ struct MessageState: View {
             Text(title).font(.system(size: 28, weight: .bold))
             Text(message)
                 .font(.system(size: 20))
-                .foregroundStyle(.white.opacity(0.65))
+                .foregroundStyle(Palette.textSecondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 780)
         }
@@ -220,12 +344,12 @@ struct ChipRow: View {
             HStack(spacing: 8) {
                 Text(title).font(.system(size: 18, weight: isOn ? .bold : .medium))
                 if let count {
-                    Text("\(count)").font(.system(size: 14, weight: .semibold)).foregroundStyle(.white.opacity(0.5))
+                    Text("\(count)").font(.system(size: 14, weight: .semibold)).foregroundStyle(Palette.textMuted)
                 }
             }
             .padding(.horizontal, 18).padding(.vertical, 10)
-            .background(isOn ? Palette.green.opacity(0.9) : Color.white.opacity(0.08), in: Capsule())
-            .foregroundStyle(isOn ? .black : .white)
+            .background(isOn ? Palette.green.opacity(0.9) : Palette.glassElevated, in: Capsule())
+            .foregroundStyle(isOn ? Palette.focusPillText : Palette.textSecondary)
         }
         .buttonStyle(.plain)
     }

@@ -19,6 +19,10 @@ struct LibraryData: Codable {
     var recents: [RecentRef] = []
     var progress: [String: Double] = [:]
     var hiddenCategories: [String] = []
+    var categoryOrder: [String] = []
+    var categoryRenames: [String: String] = [:]
+    /// Mémoire qualité : nom normalisé -> index de l'URL qui a le mieux fonctionné.
+    var qualityMemory: [String: Int] = [:]
 }
 
 @MainActor
@@ -115,5 +119,71 @@ final class LibraryStore: ObservableObject {
         } else {
             data.hiddenCategories.append(category)
         }
+    }
+
+    func title(for category: String) -> String {
+        data.categoryRenames[category] ?? category
+    }
+
+    func rename(_ category: String, to newName: String) {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            data.categoryRenames.removeValue(forKey: category)
+        } else {
+            data.categoryRenames[category] = trimmed
+        }
+    }
+
+    /// Applique l'ordre personnalisé puis l'alphabet.
+    func ordered(_ categories: [Category]) -> [Category] {
+        let order = data.categoryOrder
+        return categories.sorted { a, b in
+            let ia = order.firstIndex(of: a.name) ?? Int.max
+            let ib = order.firstIndex(of: b.name) ?? Int.max
+            if ia != ib { return ia < ib }
+            return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
+        }
+    }
+
+    func moveCategory(_ name: String, up: Bool, all: [String]) {
+        var order = data.categoryOrder
+        for item in all where !order.contains(item) { order.append(item) }
+        guard let index = order.firstIndex(of: name) else { return }
+        let target = up ? index - 1 : index + 1
+        guard target >= 0, target < order.count else { return }
+        order.swapAt(index, target)
+        data.categoryOrder = order
+    }
+
+    func moveCategoryToTop(_ name: String) {
+        var order = data.categoryOrder.filter { $0 != name }
+        order.insert(name, at: 0)
+        data.categoryOrder = order
+    }
+
+    // MARK: Mémoire qualité
+
+    func preferredIndex(for key: String) -> Int? {
+        data.qualityMemory[key]
+    }
+
+    func rememberIndex(_ index: Int, for key: String) {
+        data.qualityMemory[key] = index
+        if data.qualityMemory.count > 350 {
+            data.qualityMemory = [key: index]
+        }
+    }
+
+    /// Nom normalisé servant de clé pour les miroirs et la mémoire qualité.
+    static func mirrorKey(_ name: String) -> String {
+        var text = name.lowercased()
+        for token in ["4k", "uhd", "fhd", "full hd", "hd", "sd", "hevc", "h265", "h264", "backup", "secours", "mirror", "raw"] {
+            text = text.replacingOccurrences(of: token, with: " ")
+        }
+        text = text.replacingOccurrences(of: "_", with: " ")
+        let cleaned = text.components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        return cleaned
     }
 }

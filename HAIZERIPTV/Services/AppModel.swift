@@ -11,6 +11,7 @@ final class AppModel: ObservableObject {
     @Published var errorMessage: String? = nil
 
     private var loadedSourceID: UUID?
+    weak var log: LogStore?
 
     // MARK: Chargement
 
@@ -21,10 +22,14 @@ final class AppModel: ObservableObject {
             return
         }
         if !force, loadedSourceID == source.id, !items.isEmpty { return }
+        // Une seule synchronisation à la fois : deux chargements concurrents
+        // (ajout de source + onChange) doublaient la mémoire et faisaient tuer l'app.
+        if isLoading { return }
 
         isLoading = true
         errorMessage = nil
         status = "Connexion à \(source.displayName)…"
+        log?.info("SOURCE", "Synchronisation de \(source.displayName) (\(source.kind.title))")
 
         do {
             let loaded: [MediaItem]
@@ -44,19 +49,41 @@ final class AppModel: ObservableObject {
                 ? loaded.filter { !SettingsStore.matchesAdult($0, keywords: filter) }
                 : loaded
 
-            items = visible
+            let capped = visible.count > 30000 ? Array(visible.prefix(30000)) : visible
+            items = attachMirrors(capped)
             loadedSourceID = source.id
-            let live = visible.filter { $0.kind == .live }.count
-            let vod = visible.filter { $0.kind == .vod }.count
-            let series = visible.filter { $0.kind == .series }.count
+            let live = capped.filter { $0.kind == .live }.count
+            let vod = capped.filter { $0.kind == .vod }.count
+            let series = capped.filter { $0.kind == .series }.count
             status = "\(live) chaînes · \(vod) films · \(series) séries"
+            log?.success("SOURCE", "\(live) chaînes, \(vod) films, \(series) séries importés depuis \(source.displayName)")
         } catch {
             items = []
             errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
             status = "Échec du chargement"
+            log?.error("SOURCE", "Échec \(source.displayName) : \(errorMessage ?? "inconnu")")
         }
 
         isLoading = false
+    }
+
+    /// Associe les miroirs : chaînes live de même nom (HD/SD/backup) -> flux de secours.
+    private func attachMirrors(_ list: [MediaItem]) -> [MediaItem] {
+        var groups: [String: [Int]] = [:]
+        for (index, item) in list.enumerated() where item.kind == .live {
+            let key = LibraryStore.mirrorKey(item.name)
+            guard key.count > 2 else { continue }
+            groups[key, default: []].append(index)
+        }
+        guard !groups.isEmpty else { return list }
+        var result = list
+        for (_, indices) in groups where indices.count > 1 && indices.count < 40 {
+            for index in indices {
+                let others = indices.filter { $0 != index }.prefix(4).compactMap { list[$0].url }
+                result[index].backups = Array(Set(others + result[index].backups))
+            }
+        }
+        return result
     }
 
     func reset() {

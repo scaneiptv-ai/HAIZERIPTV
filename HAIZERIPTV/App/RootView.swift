@@ -13,6 +13,8 @@ enum Route: Hashable {
     case remote
     case vodDetail(MediaItem)
     case seriesDetail(MediaItem)
+    case sourceEditor(SourceConfig, Bool)
+    case logs
 }
 
 struct PlaybackRequest: Identifiable {
@@ -31,6 +33,7 @@ struct RootView: View {
     @StateObject private var library = LibraryStore()
     @StateObject private var model = AppModel()
     @StateObject private var player = PlayerModel()
+    @StateObject private var log = LogStore()
 
     @State private var path: [Route] = []
     @State private var request: PlaybackRequest? = nil
@@ -88,6 +91,8 @@ struct RootView: View {
         }
         .task {
             SettingsStoreRef.current = settings
+            model.log = log
+            log.info("APP", "Démarrage HAIZER IPTV 2.2 (build 22) - tvOS")
             await model.load(source: settings.activeSource, settings: settings.settings)
             guard !didLaunch else { return }
             didLaunch = true
@@ -124,14 +129,27 @@ struct RootView: View {
         case .favorites:
             FavoritesView(model: model, settings: settings, library: library, onPlay: { play($0) })
         case .sources:
-            SourcesView(settings: settings, library: library) {
-                Task { await model.load(source: settings.activeSource, settings: settings.settings, force: true) }
+            SourcesView(settings: settings, library: library, onChanged: reloadActive) { source, isNew in
+                path.append(.sourceEditor(source, isNew))
+            }
+        case .sourceEditor(let source, let isNew):
+            SourceEditorScreen(settings: settings, source: source, isNew: isNew) {
+                if !path.isEmpty { path.removeLast() }
+                reloadActive()
             }
         case .settings:
-            GeneralSettingsView(settings: settings, library: library)
+            GeneralSettingsView(settings: settings, library: library) {
+                path.append(.logs)
+            }
+        case .logs:
+            LogView(log: log)
         case .remote:
             RemoteSettingsView(settings: settings)
         }
+    }
+
+    private func reloadActive() {
+        Task { await model.load(source: settings.activeSource, settings: settings.settings, force: true) }
     }
 
     // MARK: Lecture

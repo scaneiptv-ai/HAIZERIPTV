@@ -25,7 +25,7 @@ struct VodView: View {
 
     var body: some View {
         ZStack {
-            LinearGradient(colors: [Palette.deep, .black], startPoint: .top, endPoint: .bottom).ignoresSafeArea()
+            Palette.background.ignoresSafeArea()
             VStack(alignment: .leading, spacing: 20) {
                 HStack {
                     VStack(alignment: .leading, spacing: 4) {
@@ -85,7 +85,7 @@ struct VodDetailView: View {
 
     var body: some View {
         ZStack {
-            LinearGradient(colors: [Palette.deep, .black], startPoint: .top, endPoint: .bottom).ignoresSafeArea()
+            Palette.background.ignoresSafeArea()
             ScrollView {
                 HStack(alignment: .top, spacing: 40) {
                     Poster(url: item.logo, name: item.name, width: 300, height: 430)
@@ -178,7 +178,7 @@ struct SeriesView: View {
 
     var body: some View {
         ZStack {
-            LinearGradient(colors: [Palette.deep, .black], startPoint: .top, endPoint: .bottom).ignoresSafeArea()
+            Palette.background.ignoresSafeArea()
             VStack(alignment: .leading, spacing: 20) {
                 HStack {
                     VStack(alignment: .leading, spacing: 4) {
@@ -240,7 +240,7 @@ struct SeriesDetailView: View {
 
     var body: some View {
         ZStack {
-            LinearGradient(colors: [Palette.deep, .black], startPoint: .top, endPoint: .bottom).ignoresSafeArea()
+            Palette.background.ignoresSafeArea()
             VStack(alignment: .leading, spacing: 22) {
                 HStack(alignment: .top, spacing: 34) {
                     Poster(url: item.logo, name: item.name, width: 220, height: 312)
