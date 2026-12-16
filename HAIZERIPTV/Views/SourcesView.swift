@@ -23,6 +23,9 @@ struct SourcesView: View {
                 } else {
                     ScrollView {
                         VStack(spacing: 14) {
+                            // En tête de liste : la télécommande atteint toujours
+                            // ce bouton, même quand une carte est déjà active.
+                            addRow
                             ForEach(settings.sources) { source in
                                 sourceRow(source)
                             }
@@ -72,20 +75,45 @@ struct SourcesView: View {
             }
             .buttonStyle(.card)
         }
+        // Regroupe la barre haute : le focus peut ainsi remonter du bouton
+        // « Ajouter » vers le titre puis vers les cartes de sources.
+        .focusSection()
     }
 
     private var emptyState: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 14) {
             Text("AUCUNE SOURCE")
                 .font(.system(size: 18, weight: .heavy))
                 .foregroundStyle(Palette.amberBright)
-            Text("OK pour ajouter une source : Xtream Codes (serveur + identifiant), une playlist M3U ou un portail Stalker.")
+            Text("Xtream Codes (serveur + identifiant), une playlist M3U ou un portail Stalker.")
                 .font(.system(size: 17))
                 .foregroundStyle(Palette.textSecondary)
+            addRow
         }
         .padding(24)
         .frame(maxWidth: .infinity, alignment: .leading)
         .glassPanel(radius: 20)
+    }
+
+    /// Bouton d'ajout de source, présent dans la liste (et dans l'état vide).
+    private var addRow: some View {
+        Button {
+            var fresh = SourceConfig()
+            fresh.name = ""
+            fresh.kind = .m3u
+            onEdit(fresh, true)
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "plus.circle.fill").font(.system(size: 20, weight: .heavy))
+                Text("AJOUTER UNE AUTRE SOURCE").font(.system(size: 18, weight: .heavy))
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(Palette.focusPillText)
+            .padding(.horizontal, 18).padding(.vertical, 14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Palette.focusPill, in: RoundedRectangle(cornerRadius: 16))
+        }
+        .buttonStyle(.card)
     }
 
     private func sourceRow(_ source: SourceConfig) -> some View {
