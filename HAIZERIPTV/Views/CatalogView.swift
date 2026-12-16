@@ -17,6 +17,21 @@ struct CatalogScreen: View {
 
     @State private var category: String = ""
     @State private var focusedID: String? = nil
+    /// Élément visé par le petit menu d'appui long.
+    @State private var menu: CatalogMenuTarget? = nil
+
+    /// Menu appui long : un film/série ou une catégorie.
+    private enum CatalogMenuTarget: Identifiable {
+        case item(MediaItem)
+        case category(String)
+
+        var id: String {
+            switch self {
+            case .item(let media): return "it:" + media.id
+            case .category(let name): return "cat:" + name
+            }
+        }
+    }
 
     private let sidebarWidth: CGFloat = 360
     private let posterWidth: CGFloat = 552
@@ -33,6 +48,7 @@ struct CatalogScreen: View {
 
     private var cacheKey: String {
         "\(category)|\(library.data.hiddenCategories.count)|\(library.data.favorites.count)|\(model.dataVersion)"
+            + "|\(library.data.hiddenItems.count)"
     }
 
     private var items: [MediaItem] {
@@ -47,7 +63,7 @@ struct CatalogScreen: View {
         } else if !category.isEmpty {
             list = list.filter { $0.category == category }
         }
-        return list.filter { !library.isHidden($0.category) }
+        return list.filter { !library.isHidden($0.category) && !library.isItemHidden($0.id) }
     }
 
     private var screenTitle: String {
@@ -77,6 +93,8 @@ struct CatalogScreen: View {
             .padding(.horizontal, 46)
             .padding(.top, 30)
             .padding(.bottom, 22)
+
+            contextMenuOverlay
         }
         .navigationTitle("")
         .onAppear { cache = computeItems() }
@@ -128,7 +146,7 @@ struct CatalogScreen: View {
 
     private func pill(name: String, label: String, icon: String, tint: Color) -> some View {
         let isOn = category == name
-        return Button {
+        let row = Button {
             category = name
         } label: {
             HStack(spacing: 12) {
@@ -154,6 +172,11 @@ struct CatalogScreen: View {
             )
         }
         .buttonStyle(.plain)
+
+        return row.onLongPressGesture(minimumDuration: 0.6) {
+            guard !name.isEmpty else { return }
+            withAnimation(.easeOut(duration: 0.12)) { menu = .category(name) }
+        }
     }
 
     private func miniButton(_ icon: String, _ title: String, action: @escaping () -> Void) -> some View {
@@ -233,12 +256,98 @@ struct CatalogScreen: View {
                             .onFocusChange { focused in
                                 if focused { focusedID = item.id }
                             }
+                            .onLongPressGesture(minimumDuration: 0.6) {
+                                withAnimation(.easeOut(duration: 0.12)) { menu = .item(item) }
+                            }
                         }
                     }
                     .padding(.vertical, 4)
                 }
             }
         }
+    }
+
+    // MARK: Menu appui long
+
+    @ViewBuilder
+    private var contextMenuOverlay: some View {
+        if let target = menu {
+            switch target {
+            case .item(let media):
+                TVContextMenu(
+                    title: media.name,
+                    subtitle: media.category + (media.year.isEmpty ? "" : " · " + media.year),
+                    actions: itemActions(media),
+                    onClose: { menu = nil }
+                )
+            case .category(let name):
+                TVContextMenu(
+                    title: library.title(for: name),
+                    subtitle: kind == .vod ? "Catégorie de films" : "Catégorie de séries",
+                    actions: categoryActions(name),
+                    onClose: { menu = nil }
+                )
+            }
+        }
+    }
+
+    /// Options d'un film ou d'une série : favori, ouverture, lecture, suppression.
+    private func itemActions(_ media: MediaItem) -> [TVMenuAction] {
+        var list: [TVMenuAction] = []
+
+        let favorite = library.isFavorite(media.id)
+        list.append(TVMenuAction(title: favorite ? "Retirer des favoris" : "Ajouter aux favoris",
+                                 symbol: favorite ? "star.slash" : "star") {
+            library.toggleFavorite(media)
+            cache = computeItems()
+        })
+
+        let pinned = library.isPinned(media.id)
+        list.append(TVMenuAction(title: pinned ? "Ne plus épingler en haut" : "Déplacer en haut",
+                                 symbol: pinned ? "arrow.down.to.line" : "arrow.up.to.line") {
+            library.togglePinned(media.id)
+            cache = computeItems()
+        })
+
+        list.append(TVMenuAction(title: media.kind == .series ? "Voir les épisodes" : "Ouvrir la fiche",
+                                 symbol: "info.circle") {
+            onOpen(media)
+        })
+
+        if media.kind == .vod {
+            list.append(TVMenuAction(title: "Lire maintenant", symbol: "play.fill") {
+                onPlay(media)
+            })
+        }
+
+        list.append(TVMenuAction(title: "Supprimer de la liste", symbol: "eye.slash", isDestructive: true) {
+            library.hideItem(media.id)
+            cache = computeItems()
+            if focusedID == media.id { focusedID = nil }
+        })
+
+        return list
+    }
+
+    /// Options d'une catégorie : déplacement, filtre, masquage.
+    private func categoryActions(_ name: String) -> [TVMenuAction] {
+        [
+            TVMenuAction(title: "Déplacer en haut", symbol: "arrow.up.to.line") {
+                library.moveCategoryToTop(name)
+                cache = computeItems()
+            },
+            TVMenuAction(title: "Afficher seulement cette catégorie", symbol: "line.3.horizontal.decrease") {
+                category = name
+                cache = computeItems()
+                focusedID = cache?.first?.id
+            },
+            TVMenuAction(title: "Masquer la catégorie", symbol: "eye.slash", isDestructive: true) {
+                library.toggleHidden(name)
+                if category == name { category = "" }
+                cache = computeItems()
+                focusedID = cache?.first?.id
+            }
+        ]
     }
 
     private func ratingBadge(for item: MediaItem) -> String? {
