@@ -112,6 +112,7 @@ struct PlayerScreen: View {
             sleepTask?.cancel()
             saveProgress()
             model.stop()
+            NotificationCenter.default.post(name: .haizerPlayerClosed, object: nil)
         }
         .onExitCommand {
             if panel != nil { panel = nil } else { onClose() }
