@@ -31,6 +31,8 @@ final class PlayerModel: ObservableObject {
     @Published var subtitle: String = ""
     @Published var isPlaying: Bool = false
     @Published var isBuffering: Bool = false
+    /// Vrai pendant une bascule : l'ancienne chaîne reste à l'écran.
+    @Published var isSwitching: Bool = false
     @Published var errorText: String? = nil
     @Published var notice: String? = nil
     @Published var aspect: VideoAspectMode = .fit
@@ -64,11 +66,15 @@ final class PlayerModel: ObservableObject {
     private var hintTask: Task<Void, Never>?
     var osdDuration: Double = 4
     var onContentEnded: (() -> Void)?
+    /// Journal technique : on garde la trace de l'adresse réellement refusée.
+    weak var log: LogStore?
 
     init() {
         for player in [primary, secondary] {
             player.actionAtItemEnd = .pause
             player.automaticallyWaitsToMinimizeStalling = true
+            // Empêche la mise en veille pendant un film : plus de coupure au milieu.
+            player.preventsDisplaySleepDuringVideoPlayback = true
         }
         addTimeObservers()
         observeEnd()
@@ -123,13 +129,25 @@ final class PlayerModel: ObservableObject {
 
         let asset = AVURLAsset(url: url)
         let item = AVPlayerItem(asset: asset)
-        item.preferredForwardBufferDuration = isLive ? 3 : 6
+
+        // Qualité d'image maximale : on autorise l'UHD et on ne plafonne pas le
+        // débit. Sur une playlist multi-qualités, le lecteur prend donc la
+        // meilleure piste que la connexion peut tenir, au lieu de la plus sûre.
+        item.preferredMaximumResolution = CGSize(width: 3840, height: 2160)
+        item.preferredPeakBitRate = 0
+        item.preferredPeakBitRateForExpensiveNetworks = 0
+        // Marge de mémoire tampon : assez large pour éviter les saccades, assez
+        // courte pour que le direct démarre vite. Une valeur trop grande
+        // retardait le premier rendu sur les connexions moyennes.
+        item.preferredForwardBufferDuration = isLive ? 4 : 6
+
         target.replaceCurrentItem(with: item)
+        log?.info("LECTURE", "essai \(activeIndex + 1)/\(candidates.count) · \(shortAddress(url.absoluteString))")
         // Le son reste sur l'ancienne chaîne jusqu'à la bascule.
         target.isMuted = started
         target.play()
 
-        if !started { isBuffering = true }
+        if !started { isBuffering = true } else { isSwitching = true }
 
         watchReadiness(item: item, target: target, targetSlot: targetSlot,
                        previous: previous, token: currentToken, resumeAt: resumeAt)
@@ -195,6 +213,7 @@ final class PlayerModel: ObservableObject {
         if activeSlot != slot { activeSlot = slot }
 
         isBuffering = false
+        isSwitching = false
         isPlaying = true
         errorText = nil
         notice = nil
@@ -208,23 +227,35 @@ final class PlayerModel: ObservableObject {
         scheduleOSDHide()
 
         // L'ancien flux s'efface seulement une fois la nouvelle image affichée.
+        //
+        // Le jeton est vérifié AVANT d'éteindre l'ancien lecteur : sans cela un
+        // zapping rapide (ou une bascule automatique) voyait ce nettoyage
+        // différé couper le flux tout juste lancé — d'où les coupures et les
+        // « Operation Stopped » pendant le changement de chaîne.
         guard previous !== target else { return }
         Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 700_000_000)
-            guard let self, self.activeSlot == slot else { return }
+            guard let self, self.activeSlot == slot, self.token == currentToken else { return }
             previous.pause()
             previous.replaceCurrentItem(with: nil)
         }
     }
 
-    /// Si le nouveau flux ne démarre pas en 12 s, on tente le candidat suivant
-    /// sans jamais couper l'ancienne chaîne.
+    /// Si le nouveau flux ne démarre pas, on tente le candidat suivant sans
+    /// jamais couper l'ancienne chaîne. Un film peut demander plus de temps
+    /// qu'une chaîne de direct : le délai est donc plus large pour la VOD.
     private func armReadyWatchdog(token currentToken: Int) {
         readyWatchdog?.cancel()
+        let limit: UInt64 = isLive ? 14_000_000_000 : 32_000_000_000
         readyWatchdog = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 12_000_000_000)
+            try? await Task.sleep(nanoseconds: limit)
             guard let self, !Task.isCancelled, currentToken == self.token else { return }
-            if self.isBuffering { self.handleFailure("Délai dépassé") }
+            // Rien ne s'est affiché : on passe à l'adresse suivante. On ne se
+            // fie pas au seul drapeau « mise en tampon », qui peut retomber
+            // alors que l'image n'est jamais arrivée.
+            if !self.started || self.isBuffering || self.isSwitching {
+                self.handleFailure("Délai dépassé")
+            }
         }
     }
 
@@ -288,14 +319,15 @@ final class PlayerModel: ObservableObject {
     // MARK: Bascule de source (anti-coupure)
 
     func switchToNextCandidate() {
+        // Une seule adresse connue : on retente simplement la même, sans rien
+        // annoncer à l'écran (plus de « flux de secours »).
         guard candidates.count > 1 else {
-            notice = "Aucun flux de secours"
-            bumpOSD()
+            reload()
             return
         }
         activeIndex = (activeIndex + 1) % candidates.count
         guard let url = URL(string: candidates[activeIndex]) else { return }
-        lastEvent = "Secours \(activeIndex + 1)/\(candidates.count)"
+        lastEvent = "Nouvelle tentative \(activeIndex + 1)/\(candidates.count)"
         errorText = nil
         notice = nil
         start(url: url, resumeAt: position)
@@ -311,26 +343,54 @@ final class PlayerModel: ObservableObject {
     }
 
     private func handleFailure(_ message: String) {
+        let failed = candidates.indices.contains(activeIndex) ? candidates[activeIndex] : ""
+        log?.error("LECTURE", "\(title) : \(friendly(message)) [\(shortAddress(failed))]")
+
         if autoFailover, candidates.count > 1, activeIndex < candidates.count - 1 {
             activeIndex += 1
             if let url = URL(string: candidates[activeIndex]) {
-                lastEvent = "Bascule secours \(activeIndex + 1)/\(candidates.count)"
+                lastEvent = "Nouvelle tentative…"
                 start(url: url, resumeAt: position)
                 return
             }
         }
         readyWatchdog?.cancel()
+        stallWatchdog?.cancel()
         isBuffering = false
+        isSwitching = false
+        let readable = friendly(message)
         if started {
             // Une chaîne joue déjà : on la garde et on signale simplement l'échec.
-            notice = "Chaîne indisponible : \(message)"
+            notice = "Chaîne indisponible : \(readable)"
             showOSD = true
             scheduleOSDHide()
         } else {
             isPlaying = false
-            errorText = message
+            errorText = readable
         }
         lastEvent = "Erreur"
+    }
+
+    /// Traduit les messages d'AVFoundation en une phrase compréhensible.
+    private func friendly(_ message: String) -> String {
+        let lower = message.lowercased()
+        if lower.contains("operation stopped") { return "le serveur a interrompu le flux" }
+        if lower.contains("timed out") || lower.contains("délai") { return "le serveur ne répond pas" }
+        if lower.contains("unsupported") || lower.contains("format") { return "format vidéo non pris en charge" }
+        if lower.contains("401") || lower.contains("403") || lower.contains("not authorized") {
+            return "accès refusé par le serveur"
+        }
+        if lower.contains("404") || lower.contains("not found") { return "adresse introuvable chez le serveur" }
+        if lower.contains("-11800") || lower.contains("unknown") { return "le serveur a renvoyé un flux illisible" }
+        return message
+    }
+
+    /// Adresse sans identifiants, pour le journal.
+    private func shortAddress(_ raw: String) -> String {
+        guard let url = URL(string: raw) else { return "" }
+        let parts = url.pathComponents.filter { $0 != "/" }
+        let tail = parts.suffix(2).joined(separator: "/")
+        return "\(url.host ?? "")/…/\(tail)"
     }
 
     private func startStallWatchdog() {
@@ -460,6 +520,9 @@ final class PlayerModel: ObservableObject {
     }
 
     func stop() {
+        // Invalide toute préparation encore en vol : sans cela une bascule
+        // lancée juste avant la fermeture continuait en arrière-plan.
+        token += 1
         stallWatchdog?.cancel()
         readyWatchdog?.cancel()
         osdTask?.cancel()
@@ -474,6 +537,7 @@ final class PlayerModel: ObservableObject {
         activeSlot = 0
         isPlaying = false
         isBuffering = false
+        isSwitching = false
         seekHint = nil
     }
 }
