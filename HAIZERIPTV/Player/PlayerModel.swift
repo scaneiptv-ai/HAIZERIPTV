@@ -57,8 +57,7 @@ final class PlayerModel: ObservableObject {
     private var token = 0
     private var timeObserverPrimary: Any?
     private var timeObserverSecondary: Any?
-    private var statusObservation: NSKeyValueObservation?
-    private var bufferObservation: NSKeyValueObservation?
+    private var readinessTask: Task<Void, Never>?
     private var stallWatchdog: Task<Void, Never>?
     private var readyWatchdog: Task<Void, Never>?
     private var osdTask: Task<Void, Never>?
@@ -122,9 +121,7 @@ final class PlayerModel: ObservableObject {
         let target = targetSlot == 0 ? primary : secondary
         let previous = targetSlot == 0 ? secondary : primary
 
-        let asset = AVURLAsset(url: url, options: [
-            AVURLAssetHTTPHeaderFieldsKey: ["User-Agent": "HAIZER/3.0"]
-        ])
+        let asset = AVURLAsset(url: url)
         let item = AVPlayerItem(asset: asset)
         item.preferredForwardBufferDuration = isLive ? 3 : 6
         target.replaceCurrentItem(with: item)
@@ -134,9 +131,31 @@ final class PlayerModel: ObservableObject {
 
         if !started { isBuffering = true }
 
-        statusObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
-            Task { @MainActor in
-                guard let self, currentToken == self.token else { return }
+        watchReadiness(item: item, target: target, targetSlot: targetSlot,
+                       previous: previous, token: currentToken, resumeAt: resumeAt)
+
+        armReadyWatchdog(token: currentToken)
+        if !started {
+            isBuffering = true
+            scheduleOSDHide()
+        }
+    }
+
+    /// Surveille la préparation du nouveau flux par interrogation régulière.
+    /// Plus robuste que l'observation KVO, dont l'inférence de keypath échoue
+    /// sur certains SDK récents.
+    private func watchReadiness(item: AVPlayerItem,
+                                target: AVPlayer,
+                                targetSlot: Int,
+                                previous: AVPlayer,
+                                token currentToken: Int,
+                                resumeAt: Double) {
+        readinessTask?.cancel()
+        readinessTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 200_000_000)
+                guard let self, !Task.isCancelled, currentToken == self.token else { return }
+
                 switch item.status {
                 case .readyToPlay:
                     if resumeAt > 5, !self.isLive {
@@ -144,26 +163,18 @@ final class PlayerModel: ObservableObject {
                                           toleranceBefore: CMTime(seconds: 2, preferredTimescale: 600),
                                           toleranceAfter: CMTime(seconds: 2, preferredTimescale: 600))
                     }
+                    guard currentToken == self.token else { return }
                     self.activate(slot: targetSlot, previous: previous, token: currentToken)
+                    return
                 case .failed:
                     self.handleFailure(item.error?.localizedDescription ?? "Flux indisponible")
+                    return
                 default:
-                    break
+                    if item.isPlaybackLikelyToKeepUp, self.isBuffering {
+                        self.isBuffering = false
+                    }
                 }
             }
-        }
-
-        bufferObservation = item.observe(\.isPlaybackLikelyToKeepUp, options: [.new]) { [weak self] item, _ in
-            Task { @MainActor in
-                guard let self, currentToken == self.token else { return }
-                if item.isPlaybackLikelyToKeepUp, self.isBuffering { self.isBuffering = false }
-            }
-        }
-
-        armReadyWatchdog(token: currentToken)
-        if !started {
-            isBuffering = true
-            scheduleOSDHide()
         }
     }
 
@@ -453,8 +464,8 @@ final class PlayerModel: ObservableObject {
         readyWatchdog?.cancel()
         osdTask?.cancel()
         hintTask?.cancel()
-        statusObservation = nil
-        bufferObservation = nil
+        readinessTask?.cancel()
+        readinessTask = nil
         for player in [primary, secondary] {
             player.pause()
             player.replaceCurrentItem(with: nil)
