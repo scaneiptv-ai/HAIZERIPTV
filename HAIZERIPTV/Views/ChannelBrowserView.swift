@@ -83,7 +83,7 @@ struct LiveTVView: View {
                 NumericKeypadView(
                     onSubmit: { number in
                         showKeypad = false
-                        if let channel = model.channel(number: number) { onPlay(channel) }
+                        if let channel = model.channel(number: number) { openFullScreen(channel) }
                     },
                     onCancel: { showKeypad = false }
                 )
@@ -101,6 +101,18 @@ struct LiveTVView: View {
             previewJob?.cancel()
             preview.stop()
         }
+        .onReceive(NotificationCenter.default.publisher(for: .haizerPlayerClosed)) { _ in
+            // Retour du plein écran : l'aperçu reprend le son.
+            preview.unmute()
+        }
+    }
+
+    /// Le plein écran prend la main sur le son : on coupe l'aperçu pour éviter
+    /// deux bandes-son simultanées, puis on le rétablit au retour.
+    private func openFullScreen(_ item: MediaItem) {
+        previewJob?.cancel()
+        preview.mute()
+        onPlay(item)
     }
 
     // MARK: Barre haute
@@ -235,7 +247,7 @@ struct LiveTVView: View {
 
     private func channelRow(_ item: MediaItem) -> some View {
         let isSelected = current?.id == item.id
-        return Button { onPlay(item) } label: {
+        return Button { openFullScreen(item) } label: {
             HStack(spacing: 14) {
                 if settings.settings.showLogos {
                     MediaLogo(url: item.logo, name: item.name, size: CGSize(width: 62, height: 48))
@@ -353,7 +365,7 @@ struct LiveTVView: View {
             Spacer(minLength: 0)
 
             if let item = current {
-                Button { onPlay(item) } label: {
+                Button { openFullScreen(item) } label: {
                     HStack(spacing: 10) {
                         Image(systemName: "play.fill").font(.system(size: 18, weight: .bold))
                         Text("PLEIN ÉCRAN").font(.system(size: 22, weight: .heavy))
