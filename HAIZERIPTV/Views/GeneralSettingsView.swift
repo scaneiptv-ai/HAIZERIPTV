@@ -14,10 +14,10 @@ struct GeneralSettingsView: View {
                     Text("Réglages").font(.system(size: 40, weight: .bold))
 
                     section("LECTURE") {
-                        toggleRow("Débit HLS (.m3u8)", subtitle: "Sinon flux TS brut (.ts)", isOn: settings.settings.useHLS) {
+                        toggleRow("Priorité HLS (.m3u8)", subtitle: "Adresse essayée en premier ; l'autre format est tenté automatiquement", isOn: settings.settings.useHLS) {
                             settings.settings.useHLS = !settings.settings.useHLS
                         }
-                        toggleRow("Anti-coupure", subtitle: "Bascule automatique sur le flux de secours", isOn: settings.settings.autoFailover) {
+                        toggleRow("Reconnexion automatique", subtitle: "Nouvelle tentative si le flux ne répond pas", isOn: settings.settings.autoFailover) {
                             settings.settings.autoFailover = !settings.settings.autoFailover
                         }
                         toggleRow("Reprendre la lecture", subtitle: "Films et séries repartent où tu t'es arrêté", isOn: settings.settings.resumePlayback) {
