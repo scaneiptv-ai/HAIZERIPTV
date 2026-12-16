@@ -60,11 +60,24 @@ struct VodDetailView: View {
                             Button {
                                 onPlay(item)
                             } label: {
-                                Label("Lire", systemImage: "play.fill")
+                                Label(savedProgress > 30 ? "Reprendre à \(timeShort(savedProgress))" : "Lire",
+                                      systemImage: "play.fill")
                                     .font(.system(size: 22, weight: .semibold))
                                     .padding(.horizontal, 26).padding(.vertical, 14)
                             }
                             .buttonStyle(.card)
+
+                            if savedProgress > 30 {
+                                Button {
+                                    library.clearProgress(for: item.id)
+                                    onPlay(item)
+                                } label: {
+                                    Label("Depuis le début", systemImage: "backward.end.fill")
+                                        .font(.system(size: 20, weight: .medium))
+                                        .padding(.horizontal, 22).padding(.vertical, 14)
+                                }
+                                .buttonStyle(.card)
+                            }
 
                             Button {
                                 library.toggleFavorite(item)
@@ -76,8 +89,8 @@ struct VodDetailView: View {
                             .buttonStyle(.card)
                         }
                         .padding(.top, 6)
-                        if library.progress(for: item.id) > 0 {
-                            Text("Reprise à \(Int(library.progress(for: item.id) / 60)) min")
+                        if savedProgress > 30 {
+                            Text("Reprise à \(timeShort(savedProgress))")
                                 .font(.system(size: 16)).foregroundStyle(Palette.focusCyan)
                         }
                     }
@@ -90,6 +103,16 @@ struct VodDetailView: View {
             details = await model.details(for: item)
         }
         .navigationTitle("")
+    }
+
+    /// Point de reprise enregistré pour ce film (en secondes).
+    private var savedProgress: Double { library.progress(for: item.id) }
+
+    private func timeShort(_ seconds: Double) -> String {
+        let total = Int(seconds)
+        let h = total / 3600
+        let m = (total % 3600) / 60
+        return h > 0 ? "\(h) h \(String(format: "%02d", m))" : "\(m) min"
     }
 
     private func tag(_ text: String) -> some View {
@@ -157,6 +180,15 @@ struct SeriesDetailView: View {
                             Text("Avec : " + cast.prefix(5).joined(separator: ", "))
                                 .font(.system(size: 16)).foregroundStyle(Palette.textMuted)
                         }
+                        Button {
+                            library.toggleFavorite(item)
+                        } label: {
+                            Label(library.isFavorite(item.id) ? "Retirer des favoris" : "Ajouter aux favoris",
+                                  systemImage: library.isFavorite(item.id) ? "star.fill" : "star")
+                                .font(.system(size: 19, weight: .medium))
+                                .padding(.horizontal, 20).padding(.vertical, 11)
+                        }
+                        .buttonStyle(.card)
                         if details == nil {
                             HStack(spacing: 10) { ProgressView().scaleEffect(0.7); Text("Chargement des épisodes…") }
                                 .font(.system(size: 16)).foregroundStyle(Palette.textMuted)
