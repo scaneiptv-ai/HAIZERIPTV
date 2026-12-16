@@ -94,6 +94,11 @@ struct PlayerScreen: View {
                     .transition(.opacity)
             }
 
+            if model.isSwitching {
+                switchingBadge
+                    .transition(.opacity)
+            }
+
             if let panel {
                 panelOverlay(panel)
                     .transition(.opacity)
@@ -236,9 +241,8 @@ struct PlayerScreen: View {
                         .lineLimit(1)
                 }
                 HStack(spacing: 12) {
-                    if model.candidateCount > 1 {
-                        Label("\(model.activeIndex + 1)/\(model.candidateCount) flux",
-                              systemImage: "antenna.radiowaves.left.and.right")
+                    if model.isSwitching {
+                        Label("Bascule en cours", systemImage: "arrow.triangle.2.circlepath")
                             .font(.system(size: 17, weight: .medium))
                             .foregroundStyle(.white.opacity(0.7))
                     }
@@ -302,8 +306,8 @@ struct PlayerScreen: View {
                             .foregroundStyle(.white.opacity(0.78))
                             .lineLimit(1)
                     }
-                    if model.candidateCount > 1 {
-                        Text("flux \(model.activeIndex + 1)/\(model.candidateCount)")
+                    if model.isSwitching {
+                        Text("bascule")
                             .font(.system(size: 18))
                             .foregroundStyle(.white.opacity(0.6))
                     }
@@ -408,6 +412,23 @@ struct PlayerScreen: View {
             .overlay(Capsule().stroke(.white.opacity(0.2), lineWidth: 1))
     }
 
+    /// Petit repère discret pendant une bascule de chaîne : l'image de l'ancienne
+    /// chaîne reste affichée, on indique simplement que la suivante arrive.
+    private var switchingBadge: some View {
+        HStack(spacing: 12) {
+            ProgressView()
+                .scaleEffect(0.9)
+            Text("Bascule…")
+                .font(.system(size: 20, weight: .semibold))
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 22).padding(.vertical, 12)
+        .background(.black.opacity(0.55), in: Capsule())
+        .overlay(Capsule().stroke(.white.opacity(0.18), lineWidth: 1))
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+        .padding(38)
+    }
+
     private var nowTitle: String {
         if !epgCurrent.isEmpty { return epgCurrent }
         if !item.currentProgram.isEmpty { return item.currentProgram }
@@ -480,11 +501,6 @@ struct PlayerScreen: View {
                         }
                         panelButton("Piste audio", "speaker.wave.2") { self.panel = .audio }
                         panelButton("Sous-titres", "captions.bubble") { self.panel = .subtitles }
-                        if model.candidateCount > 1 {
-                            panelButton("Flux de secours", "antenna.radiowaves.left.and.right") {
-                                model.switchToNextCandidate()
-                            }
-                        }
                         panelButton("Pavé numérique", "square.grid.3x3.topleft.filled") {
                             self.panel = nil
                             self.showKeypad = true
@@ -561,11 +577,6 @@ struct PlayerScreen: View {
                 .frame(maxWidth: 800)
             HStack(spacing: 20) {
                 Button("Réessayer") { model.reload() }.buttonStyle(.card)
-                if model.candidateCount > 1 {
-                    Button("Autre flux (\(model.activeIndex + 1)/\(model.candidateCount))") {
-                        model.switchToNextCandidate()
-                    }.buttonStyle(.card)
-                }
                 Button("Retour") { onClose() }.buttonStyle(.card)
             }
         }
