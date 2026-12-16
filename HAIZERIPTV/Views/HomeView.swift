@@ -14,7 +14,6 @@ struct HomeHubView: View {
     var onPlay: (MediaItem) -> Void
 
     @State private var weather: WeatherNow? = nil
-    @State private var page = 0
     @State private var now = Date()
     @State private var selectedCategory = ""
     @State private var scrollTick = 0
@@ -49,7 +48,7 @@ struct HomeHubView: View {
                 }
                 .frame(height: 470)
                 cardsRow
-                    .frame(height: 330)
+                    .frame(height: 300)
                 footer
                     .frame(height: 44)
             }
@@ -277,43 +276,24 @@ struct HomeHubView: View {
         let route: Route
     }
 
-    private var pages: [[CardSpec]] {
-        [
-            [CardSpec(id: "live", title: "LIVE TV", icon: "tv.fill", route: .liveAt("")),
-             CardSpec(id: "vod", title: "VOD", icon: "play.rectangle.fill", route: .vod),
-             CardSpec(id: "series", title: "SÉRIES", icon: "rectangle.stack.fill", route: .series)],
-            [CardSpec(id: "fav", title: "FAVORIS", icon: "star.fill", route: .favorites),
-             CardSpec(id: "sources", title: "SOURCES", icon: "chevron.left.forwardslash.chevron.right", route: .sources),
-             CardSpec(id: "settings", title: "RÉGLAGES", icon: "gearshape.fill", route: .settings),
-             CardSpec(id: "search", title: "RECHERCHE", icon: "magnifyingglass", route: .search)]
-        ]
+    /// Tous les onglets sur une seule rangée : la télécommande passe de l'un à l'autre
+    /// directement, sans flèches intermédiaires.
+    private var cards: [CardSpec] {
+        [CardSpec(id: "live", title: "LIVE TV", icon: "tv.fill", route: .liveAt("")),
+         CardSpec(id: "vod", title: "VOD", icon: "play.rectangle.fill", route: .vod),
+         CardSpec(id: "series", title: "SÉRIES", icon: "rectangle.stack.fill", route: .series),
+         CardSpec(id: "fav", title: "FAVORIS", icon: "star.fill", route: .favorites),
+         CardSpec(id: "sources", title: "SOURCES", icon: "chevron.left.forwardslash.chevron.right", route: .sources),
+         CardSpec(id: "settings", title: "RÉGLAGES", icon: "gearshape.fill", route: .settings),
+         CardSpec(id: "search", title: "RECHERCHE", icon: "magnifyingglass", route: .search)]
     }
 
     private var cardsRow: some View {
-        HStack(spacing: 26) {
-            carouselArrow("chevron.left") { page = max(0, page - 1) }
-
-            HStack(spacing: 26) {
-                ForEach(pages[page]) { entry in
-                    card(title: entry.title, icon: entry.icon, key: entry.id, route: entry.route)
-                }
+        HStack(spacing: 18) {
+            ForEach(cards) { entry in
+                card(title: entry.title, icon: entry.icon, key: entry.id, route: entry.route)
             }
-
-            carouselArrow("chevron.right") { page = min(pages.count - 1, page + 1) }
         }
-    }
-
-    private func carouselArrow(_ symbol: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 52, weight: .heavy))
-                .foregroundStyle(.white)
-                .frame(width: 54)
-                .frame(maxHeight: .infinity)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .opacity(0.9)
     }
 
     private func card(title: String, icon: String, key: String, route: Route) -> some View {
@@ -326,17 +306,19 @@ struct HomeHubView: View {
                                        startPoint: .center, endPoint: .bottom)
                     )
 
-                HStack(spacing: 14) {
+                VStack(spacing: 10) {
                     Image(systemName: icon)
-                        .font(.system(size: 30, weight: .semibold))
+                        .font(.system(size: 34, weight: .semibold))
                         .foregroundStyle(Palette.focusCyan)
                     Text(title)
-                        .font(.system(size: 38, weight: .heavy))
+                        .font(.system(size: 25, weight: .heavy))
                         .foregroundStyle(.white)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.6)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.7)
                 }
-                .padding(.bottom, 22)
+                .padding(.horizontal, 8)
+                .padding(.bottom, 24)
                 .shadow(color: .black.opacity(0.6), radius: 6, y: 2)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

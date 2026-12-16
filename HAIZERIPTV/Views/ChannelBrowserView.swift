@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// Direct TV — maquette Android TV : catégories · chaînes · aperçu + En cours/À suivre.
+/// Direct TV — catégories · chaînes · aperçu vidéo.
+/// Le simple passage du focus lance la chaîne dans l'aperçu ; OK passe en plein écran.
 struct LiveTVView: View {
 
     @ObservedObject var model: AppModel
@@ -12,15 +13,20 @@ struct LiveTVView: View {
 
     @State private var category: String = ""
     @State private var showKeypad = false
-    @State private var preview: MediaItem? = nil
     @State private var showStreamInfo = false
+
+    @StateObject private var preview = PreviewPlayer()
+    @State private var focusedItem: MediaItem? = nil
+    @State private var previewJob: Task<Void, Never>? = nil
+
+    // MARK: Données
 
     private var allCategories: [Category] {
         library.ordered(model.categories(kind: .live, hidden: library.data.hiddenCategories,
                                         sort: settings.settings.sortMode, radio: settings.settings.tvRadio))
     }
 
-    /// Idem : 16 000 chaînes ne peuvent pas être filtrées à chaque rendu.
+    /// La liste est mémorisée : filtrer 16 000 chaînes à chaque rendu saccadait l'interface.
     @State private var cache: [MediaItem]? = nil
 
     private var cacheKey: String {
@@ -44,7 +50,11 @@ struct LiveTVView: View {
         return list
     }
 
-    private var current: MediaItem? { preview ?? channels.first }
+    /// Version fraîche de l'élément (l'EPG peut arriver après le focus).
+    private var current: MediaItem? {
+        if let focusedItem, let fresh = model.item(id: focusedItem.id) { return fresh }
+        return focusedItem ?? channels.first
+    }
 
     var body: some View {
         ZStack {
@@ -55,19 +65,18 @@ struct LiveTVView: View {
 
                 HStack(alignment: .top, spacing: 16) {
                     sidebar
-                        .frame(width: 280)
+                        .frame(width: 330)
 
                     channelsPanel
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                     previewPanel
-                        .frame(width: 430)
+                        .frame(width: 470)
                 }
-
-                Spacer(minLength: 0)
+                .frame(maxHeight: .infinity)
             }
             .padding(.horizontal, 44)
-            .padding(.top, 28)
+            .padding(.top, 26)
             .padding(.bottom, 20)
 
             if showKeypad {
@@ -80,9 +89,7 @@ struct LiveTVView: View {
                 )
             }
 
-            if showStreamInfo {
-                streamInfoOverlay
-            }
+            if showStreamInfo { streamInfoOverlay }
         }
         .navigationTitle("")
         .onAppear {
@@ -90,15 +97,21 @@ struct LiveTVView: View {
             cache = computeChannels()
         }
         .onChange(of: cacheKey) { _, _ in cache = computeChannels() }
+        .onDisappear {
+            previewJob?.cancel()
+            preview.stop()
+        }
     }
 
+    // MARK: Barre haute
+
     private var topBar: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 16) {
             Text("LIVE TV")
-                .font(.system(size: 26, weight: .black))
+                .font(.system(size: 32, weight: .black))
                 .foregroundStyle(Palette.textPrimary)
             Text("\(channels.count) chaînes")
-                .font(.system(size: 15, weight: .medium))
+                .font(.system(size: 20, weight: .medium))
                 .foregroundStyle(Palette.textMuted)
 
             Spacer()
@@ -106,7 +119,7 @@ struct LiveTVView: View {
             TVPillButton(icon: "square.grid.3x3.fill", title: "Clavier TV") { showKeypad = true }
             TVPillButton(icon: "arrow.up.arrow.down", title: settings.settings.sortMode.title) { cycleSort() }
             TVPillButton(icon: "dot.radiowaves.left.and.right", title: settings.settings.tvRadio.title) { cycleRadio() }
-            TVPillButton(icon: "info.circle", title: "Copier le flux") { showStreamInfo = true }
+            TVPillButton(icon: "info.circle", title: "Flux") { showStreamInfo = true }
         }
     }
 
@@ -129,13 +142,13 @@ struct LiveTVView: View {
 
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Categories")
-                .font(.system(size: 20, weight: .bold))
+            Text("CATÉGORIES")
+                .font(.system(size: 24, weight: .bold))
                 .foregroundStyle(Palette.textPrimary)
                 .padding(.leading, 6)
 
             ScrollView {
-                VStack(spacing: 6) {
+                LazyVStack(spacing: 6) {
                     categoryRow("__ALL__", "TOUTES", nil)
                     categoryRow("__FAV__", "FAVORIS", library.data.favorites.count)
                     ForEach(allCategories) { cat in
@@ -145,32 +158,34 @@ struct LiveTVView: View {
                 .padding(.vertical, 4)
             }
         }
-        .padding(14)
+        .padding(16)
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(
-            RoundedRectangle(cornerRadius: 14).fill(Color(hex: 0x0A1626).opacity(0.9))
-        )
+        .background(RoundedRectangle(cornerRadius: 16).fill(Color(hex: 0x0A1626).opacity(0.9)))
     }
 
     private func categoryRow(_ value: String, _ label: String, _ count: Int?) -> some View {
         let isOn = category == value
         return Button {
             category = (value == "__ALL__" ? "" : value)
-            preview = computeChannels().first
+            focusedItem = computeChannels().first
         } label: {
-            HStack(spacing: 8) {
+            HStack(spacing: 10) {
                 Text(label)
-                    .font(.system(size: 16, weight: isOn ? .bold : .medium))
+                    .font(.system(size: 24, weight: isOn ? .bold : .medium))
                     .lineLimit(1)
-                Spacer(minLength: 4)
+                    .minimumScaleFactor(0.7)
+                Spacer(minLength: 6)
                 if let count, count > 0 {
-                    Text("\(count)").font(.system(size: 12, weight: .semibold)).opacity(0.7)
+                    Text("\(count)")
+                        .font(.system(size: 18, weight: .semibold))
+                        .monospacedDigit()
+                        .opacity(0.75)
                 }
             }
             .foregroundStyle(isOn ? Palette.focusPillText : Palette.textSecondary)
-            .padding(.horizontal, 14).padding(.vertical, 9)
+            .padding(.horizontal, 16).padding(.vertical, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 8).fill(isOn ? Palette.focusCyan : Color.clear))
+            .background(RoundedRectangle(cornerRadius: 10).fill(isOn ? Palette.focusCyan : Color.clear))
         }
         .buttonStyle(.card)
     }
@@ -179,125 +194,208 @@ struct LiveTVView: View {
 
     private var channelsPanel: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Channels")
-                    .font(.system(size: 20, weight: .bold))
+            HStack(spacing: 10) {
+                Text("CHAÎNES")
+                    .font(.system(size: 24, weight: .bold))
                     .foregroundStyle(Palette.textPrimary)
-                Text(category.isEmpty || category == "__ALL__" ? "Toutes" : category == "__FAV__" ? "Favoris" : library.title(for: category))
-                    .font(.system(size: 14))
+                Text(category.isEmpty ? "Toutes" : category == "__FAV__" ? "Favoris" : library.title(for: category))
+                    .font(.system(size: 18))
                     .foregroundStyle(Palette.textMuted)
+                    .lineLimit(1)
                 Spacer()
             }
             .padding(.horizontal, 6)
 
-            if model.isLoading {
+            if model.isLoading && channels.isEmpty {
                 LoadingState(text: "Chargement des chaînes…")
             } else if channels.isEmpty {
                 MessageState(symbol: "tv.slash", title: "Aucune chaîne",
                              message: model.errorMessage ?? "Cette catégorie est vide.")
             } else {
                 ScrollView {
-                    LazyVStack(spacing: 7) {
+                    LazyVStack(spacing: 8) {
                         ForEach(channels) { item in
-                            TVChannelLine(item: item,
-                                          isSelected: current?.id == item.id,
-                                          showLogo: settings.settings.showLogos) {
-                                onPlay(item)
-                            }
-                            .onLongPressGesture(minimumDuration: 0.7) {
-                                library.toggleFavorite(item)
-                            }
-                            .onFocusChange { focused in
-                                if focused { preview = item }
-                            }
+                            channelRow(item)
+                                .onLongPressGesture(minimumDuration: 0.7) {
+                                    library.toggleFavorite(item)
+                                }
+                                .onFocusChange { focused in
+                                    if focused { startPreview(item) }
+                                }
                         }
                     }
                     .padding(.vertical, 2)
                 }
             }
         }
-        .padding(14)
+        .padding(16)
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(RoundedRectangle(cornerRadius: 14).fill(Color(hex: 0x080F1C).opacity(0.85)))
+        .background(RoundedRectangle(cornerRadius: 16).fill(Color(hex: 0x080F1C).opacity(0.85)))
+    }
+
+    private func channelRow(_ item: MediaItem) -> some View {
+        let isSelected = current?.id == item.id
+        return Button { onPlay(item) } label: {
+            HStack(spacing: 14) {
+                if settings.settings.showLogos {
+                    MediaLogo(url: item.logo, name: item.name, size: CGSize(width: 62, height: 48))
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 8) {
+                        if !item.displayNumber.isEmpty {
+                            Text(item.displayNumber + ".")
+                                .font(.system(size: 19, weight: .bold))
+                                .foregroundStyle(isSelected ? Palette.focusPillText.opacity(0.7) : Palette.focusCyan)
+                        }
+                        Text(item.name)
+                            .font(.system(size: 24, weight: .semibold))
+                            .foregroundStyle(isSelected ? Palette.focusPillText : Palette.textPrimary)
+                            .lineLimit(1)
+                    }
+                    if !item.currentProgram.isEmpty {
+                        Text(item.currentProgram)
+                            .font(.system(size: 18))
+                            .foregroundStyle(isSelected ? Palette.focusPillText.opacity(0.8) : Palette.textMuted)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 0)
+                if isSelected {
+                    Image(systemName: "play.circle.fill")
+                        .font(.system(size: 26))
+                        .foregroundStyle(Palette.focusPillText)
+                }
+            }
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 12)
+                    .fill(isSelected ? Palette.focusPill : Color(hex: 0x0A1626).opacity(0.65))
+            )
+        }
+        .buttonStyle(.card)
     }
 
     // MARK: Aperçu
 
     private var previewPanel: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
             ZStack {
-                RoundedRectangle(cornerRadius: 12).fill(Color(hex: 0x0A1626))
-                if let item = current {
-                    MediaLogo(url: item.logo, name: item.name, size: CGSize(width: 380, height: 214))
-                } else {
-                    Image(systemName: "tv").font(.system(size: 40)).foregroundStyle(Palette.textMuted)
+                RoundedRectangle(cornerRadius: 14).fill(Color.black)
+                PreviewSurface(player: preview.player)
+                    .clipShape(RoundedRectangle(cornerRadius: 14))
+                    .opacity(preview.currentURL.isEmpty ? 0.001 : 1)
+                if preview.currentURL.isEmpty {
+                    VStack(spacing: 10) {
+                        if let item = current {
+                            MediaLogo(url: item.logo, name: item.name, size: CGSize(width: 150, height: 96))
+                        } else {
+                            Image(systemName: "tv").font(.system(size: 46)).foregroundStyle(Palette.textMuted)
+                        }
+                        Text("Passez sur une chaîne : elle démarre ici")
+                            .font(.system(size: 18))
+                            .foregroundStyle(Palette.textMuted)
+                            .multilineTextAlignment(.center)
+                    }
+                    .padding(20)
                 }
             }
-            .frame(height: 214)
+            .frame(height: 264)
+            .overlay(
+                RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.12), lineWidth: 1)
+            )
 
-            VStack(alignment: .leading, spacing: 8) {
-                Text("En cours / À suivre")
-                    .font(.system(size: 18, weight: .bold))
-                    .foregroundStyle(Palette.textPrimary)
-
-                if let item = current {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(item.currentProgram.isEmpty ? item.category : item.currentProgram)
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(Palette.textPrimary)
-                            .lineLimit(1)
-                        TVProgressBar(value: 0.45, height: 5)
-                        Text(item.nextProgram.isEmpty ? item.name : item.nextProgram)
-                            .font(.system(size: 13))
-                            .foregroundStyle(Palette.textMuted)
-                            .lineLimit(1)
-                        TVProgressBar(value: 0.15, tint: Palette.textMuted.opacity(0.6), height: 5)
-                    }
-                }
-
-                HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Anti-Coupure")
-                            .font(.system(size: 16, weight: .bold))
-                            .foregroundStyle(Palette.textPrimary)
-                        Text(settings.settings.autoFailover ? "Flux #1/\(max(1, (current?.backups.count ?? 0) + 1))" : "Désactivée")
-                            .font(.system(size: 13))
-                            .foregroundStyle(Palette.textSecondary)
-                        Text(settings.settings.autoFailover ? "Tampon 15.0 s" : "Bascule manuelle")
-                            .font(.system(size: 13))
-                            .foregroundStyle(Palette.textSecondary)
-                    }
-                    Spacer(minLength: 0)
-                    Image(systemName: settings.settings.autoFailover ? "bolt.fill" : "bolt.slash.fill")
-                        .font(.system(size: 20, weight: .bold))
-                        .foregroundStyle(settings.settings.autoFailover ? Palette.midnight : Palette.textMuted)
-                }
-                .padding(12)
-                .background(
-                    RoundedRectangle(cornerRadius: 12)
-                        .fill(settings.settings.autoFailover ? Palette.emerald.opacity(0.85) : Color(hex: 0x14263F))
-                )
-
-                if let item = current {
-                    Button { onPlay(item) } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: "play.fill").font(.system(size: 14, weight: .bold))
-                            Text("REGARDER").font(.system(size: 15, weight: .heavy))
+            if let item = current {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 10) {
+                        if !item.displayNumber.isEmpty {
+                            Text(item.displayNumber)
+                                .font(.system(size: 22, weight: .heavy))
+                                .foregroundStyle(Palette.focusCyan)
                         }
-                        .foregroundStyle(Palette.focusPillText)
-                        .padding(.horizontal, 18).padding(.vertical, 10)
-                        .background(Palette.focusPill, in: Capsule())
+                        Text(item.name)
+                            .font(.system(size: 28, weight: .bold))
+                            .foregroundStyle(Palette.textPrimary)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
                     }
-                    .buttonStyle(.card)
+                    Text(item.category)
+                        .font(.system(size: 18))
+                        .foregroundStyle(Palette.textMuted)
+                        .lineLimit(1)
+
+                    Text("MAINTENANT")
+                        .font(.system(size: 15, weight: .heavy))
+                        .foregroundStyle(Palette.focusCyan)
+                        .padding(.top, 2)
+                    Text(item.currentProgram.isEmpty ? "Programme non communiqué" : item.currentProgram)
+                        .font(.system(size: 21, weight: .semibold))
+                        .foregroundStyle(Palette.textPrimary)
+                        .lineLimit(2)
+                    if let start = item.epgStart, let end = item.epgEnd, end > start {
+                        TVProgressBar(value: min(1, max(0, Date().timeIntervalSince(start) / end.timeIntervalSince(start))),
+                                      height: 6)
+                        Text("\(clock(start)) – \(clock(end))")
+                            .font(.system(size: 17))
+                            .foregroundStyle(Palette.textMuted)
+                    } else {
+                        TVProgressBar(value: 0.45, height: 6)
+                    }
+                    if !item.nextProgram.isEmpty {
+                        Text("À suivre : \(item.nextProgram)")
+                            .font(.system(size: 18))
+                            .foregroundStyle(Palette.textSecondary)
+                            .lineLimit(2)
+                    }
                 }
             }
 
             Spacer(minLength: 0)
+
+            if let item = current {
+                Button { onPlay(item) } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "play.fill").font(.system(size: 18, weight: .bold))
+                        Text("PLEIN ÉCRAN").font(.system(size: 22, weight: .heavy))
+                    }
+                    .foregroundStyle(Palette.focusPillText)
+                    .padding(.horizontal, 22).padding(.vertical, 12)
+                    .frame(maxWidth: .infinity)
+                    .background(Palette.focusPill, in: Capsule())
+                }
+                .buttonStyle(.card)
+            }
         }
-        .padding(14)
+        .padding(16)
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(RoundedRectangle(cornerRadius: 14).fill(Color(hex: 0x0A1626).opacity(0.9)))
+        .background(RoundedRectangle(cornerRadius: 16).fill(Color(hex: 0x0A1626).opacity(0.9)))
     }
+
+    // MARK: Aperçu automatique
+
+    private func startPreview(_ item: MediaItem) {
+        guard focusedItem?.id != item.id else { return }
+        focusedItem = item
+        previewJob?.cancel()
+        previewJob = Task {
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard !Task.isCancelled else { return }
+            if let urls = try? await model.playableURLs(for: item), let first = urls.first {
+                preview.play(url: first)
+            }
+            if item.xtreamID > 0, item.currentProgram.isEmpty {
+                await model.refreshEPG(for: [item], source: settings.activeSource, limit: 1)
+            }
+        }
+    }
+
+    private func clock(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm"
+        return formatter.string(from: date)
+    }
+
+    // MARK: Superposition flux
 
     private var streamInfoOverlay: some View {
         ZStack {
@@ -306,21 +404,21 @@ struct LiveTVView: View {
                 Text("FLUX SÉLECTIONNÉ")
                     .font(.system(size: 18, weight: .heavy)).foregroundStyle(Palette.focusCyan)
                 Text(current?.name ?? "—")
-                    .font(.system(size: 24, weight: .bold)).foregroundStyle(Palette.textPrimary)
+                    .font(.system(size: 26, weight: .bold)).foregroundStyle(Palette.textPrimary)
                 Text(current?.url ?? "Aucune URL")
-                    .font(.system(size: 15, design: .monospaced))
+                    .font(.system(size: 16, design: .monospaced))
                     .foregroundStyle(Palette.textSecondary)
                     .lineLimit(4)
                 if let backups = current?.backups, !backups.isEmpty {
                     Text("\(backups.count) flux de secours")
-                        .font(.system(size: 14)).foregroundStyle(Palette.textMuted)
+                        .font(.system(size: 16)).foregroundStyle(Palette.textMuted)
                 }
                 Button("Fermer") { showStreamInfo = false }
                     .buttonStyle(.card)
                     .padding(.top, 4)
             }
             .padding(28)
-            .frame(width: 780, alignment: .leading)
+            .frame(width: 800, alignment: .leading)
             .glassPanel(radius: 22, strong: true)
         }
     }

@@ -219,6 +219,8 @@ final class AppModel: ObservableObject {
             if let index = updated.firstIndex(where: { $0.id == item.id }) {
                 updated[index].currentProgram = info.current
                 updated[index].nextProgram = info.next
+                updated[index].epgStart = info.start
+                updated[index].epgEnd = info.end
             }
             self.items = updated
         }

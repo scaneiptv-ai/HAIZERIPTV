@@ -133,14 +133,16 @@ struct XtreamService {
 
     // MARK: EPG
 
-    func epg(streamID: Int) async -> (current: String, next: String) {
+    func epg(streamID: Int) async -> (current: String, next: String, start: Date?, end: Date?) {
         guard let any = try? await Http.json("\(authBase)&action=get_short_epg&stream_id=\(streamID)&limit=2"),
               let raw = any as? [String: Any],
               let listings = raw["epg_listings"] as? [[String: Any]] else {
-            return ("", "")
+            return ("", "", nil, nil)
         }
         var titles: [String] = []
+        var bounds: [(Date?, Date?)] = []
         for entry in listings.prefix(2) {
+            bounds.append((Self.epoch(entry["start_timestamp"]), Self.epoch(entry["stop_timestamp"])))
             var title = entry.string("title")
             if let decoded = Data(base64Encoded: entry.string("title")),
                let text = String(data: decoded, encoding: .utf8),
@@ -149,7 +151,15 @@ struct XtreamService {
             }
             titles.append(title.trimmingCharacters(in: .whitespacesAndNewlines))
         }
-        return (titles.first ?? "", titles.count > 1 ? titles[1] : "")
+        let current = bounds.first ?? (nil, nil)
+        return (titles.first ?? "", titles.count > 1 ? titles[1] : "", current.0, current.1)
+    }
+
+    private static func epoch(_ value: Any?) -> Date? {
+        if let text = value as? String, let seconds = Double(text) { return Date(timeIntervalSince1970: seconds) }
+        if let number = value as? Int { return Date(timeIntervalSince1970: Double(number)) }
+        if let number = value as? Double { return Date(timeIntervalSince1970: number) }
+        return nil
     }
 
     // MARK: Détails

@@ -131,6 +131,8 @@ struct MediaItem: Identifiable, Hashable {
     var number: Int = 0
     var currentProgram: String = ""
     var nextProgram: String = ""
+    var epgStart: Date? = nil
+    var epgEnd: Date? = nil
     var extensionHint: String = ""
 
     var needsResolve: Bool { !(resolveCmd ?? "").isEmpty }

@@ -85,7 +85,7 @@ struct CatalogScreen: View {
             HStack(spacing: 9) {
                 Image(systemName: kind == .vod ? "play.rectangle.fill" : "tv.fill")
                     .font(.system(size: 17, weight: .semibold))
-                Text(title).font(.system(size: 17, weight: .bold))
+                Text(title).font(.system(size: 24, weight: .bold))
             }
             .foregroundStyle(Palette.focusPillText)
             .padding(.horizontal, 20).padding(.vertical, 10)
@@ -155,7 +155,7 @@ struct CatalogScreen: View {
                                 }
 
                                 Text(item.name)
-                                    .font(.system(size: 15, weight: .semibold))
+                                    .font(.system(size: 20, weight: .semibold))
                                     .foregroundStyle(Palette.textPrimary)
                                     .lineLimit(1)
                                     .frame(width: 232, alignment: .leading)

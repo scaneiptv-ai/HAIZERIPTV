@@ -27,7 +27,7 @@ struct SearchView: View {
                     HStack(spacing: 12) {
                         Image(systemName: "magnifyingglass").foregroundStyle(.white.opacity(0.5))
                         TextField("Nom d'une chaîne, d'un film, d'une série ou d'une catégorie", text: $query)
-                            .font(.system(size: 22))
+                            .font(.system(size: 26))
                             .textFieldStyle(.plain)
                     }
                     .padding(.horizontal, 22).padding(.vertical, 16)
@@ -45,7 +45,7 @@ struct SearchView: View {
                 }
 
                 Text("\(results.count) résultat(s)")
-                    .font(.system(size: 17)).foregroundStyle(.white.opacity(0.5))
+                    .font(.system(size: 22)).foregroundStyle(.white.opacity(0.5))
 
                 if results.isEmpty {
                     MessageState(symbol: "magnifyingglass", title: "Aucun résultat",
@@ -154,9 +154,9 @@ struct FavoritesView: View {
                                       @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 9) {
-                Image(systemName: icon).font(.system(size: 16, weight: .bold)).foregroundStyle(tint)
+                Image(systemName: icon).font(.system(size: 20, weight: .bold)).foregroundStyle(tint)
                 Text("\(title) (\(count))")
-                    .font(.system(size: 17, weight: .heavy))
+                    .font(.system(size: 22, weight: .heavy))
                     .foregroundStyle(Palette.textPrimary)
                 Spacer()
             }
@@ -174,7 +174,7 @@ struct FavoritesView: View {
 
     private func emptyLine(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 15))
+            .font(.system(size: 20))
             .foregroundStyle(Palette.textMuted)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, 8)
@@ -186,18 +186,18 @@ struct FavoritesView: View {
                 MediaLogo(url: item.logo, name: item.name, size: CGSize(width: 58, height: 58))
                 VStack(alignment: .leading, spacing: 3) {
                     Text(item.name)
-                        .font(.system(size: 17, weight: .bold))
+                        .font(.system(size: 21, weight: .bold))
                         .foregroundStyle(Palette.textPrimary)
                         .lineLimit(1)
                     Text(item.currentProgram.isEmpty ? item.category : item.currentProgram)
-                        .font(.system(size: 13))
+                        .font(.system(size: 17))
                         .foregroundStyle(Palette.textMuted)
                         .lineLimit(1)
                     TVProgressBar(value: 0.4, height: 4)
                 }
                 Spacer(minLength: 0)
                 Image(systemName: "star.fill")
-                    .font(.system(size: 13))
+                    .font(.system(size: 17))
                     .foregroundStyle(Palette.amber)
             }
             .padding(10)
@@ -216,17 +216,17 @@ struct FavoritesView: View {
                 Poster(url: ref.logo, name: ref.name, width: 54, height: 74)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(ref.name)
-                        .font(.system(size: 16, weight: .bold))
+                        .font(.system(size: 21, weight: .bold))
                         .foregroundStyle(Palette.textPrimary)
                         .lineLimit(2)
                     Text(ref.kind.title)
-                        .font(.system(size: 12))
+                        .font(.system(size: 16))
                         .foregroundStyle(Palette.textMuted)
                     TVProgressBar(value: ref.progress, height: 4)
                 }
                 Spacer(minLength: 0)
                 Text("\(Int(ref.progress * 100))%")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(Palette.textMuted)
             }
             .padding(10)

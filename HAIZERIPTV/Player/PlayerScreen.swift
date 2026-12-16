@@ -150,6 +150,7 @@ struct PlayerScreen: View {
 
     private var osd: some View {
         VStack {
+            if !model.isLive {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(model.title)
@@ -191,9 +192,15 @@ struct PlayerScreen: View {
             }
             .padding(.horizontal, 70)
             .padding(.top, 50)
+            }
 
             Spacer()
 
+            if model.isLive {
+                liveInfoBar
+                    .padding(.horizontal, 64)
+                    .padding(.bottom, 44)
+            } else {
             VStack(spacing: 10) {
                 if !model.isLive, model.duration > 0 {
                     VStack(spacing: 6) {
@@ -225,11 +232,92 @@ struct PlayerScreen: View {
             }
             .padding(.horizontal, 70)
             .padding(.bottom, 46)
+            }
         }
         .background(
             LinearGradient(colors: [.black.opacity(0.65), .clear, .clear, .black.opacity(0.7)],
                            startPoint: .top, endPoint: .bottom)
         )
+    }
+
+    /// Bordure basse du plein écran : toutes les infos de la chaîne et l'EPG.
+    /// Elle suit la temporisation de l'OSD et disparaît donc toute seule.
+    private var liveInfoBar: some View {
+        HStack(alignment: .center, spacing: 24) {
+            MediaLogo(url: item.logo, name: item.name, size: CGSize(width: 104, height: 70))
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 12) {
+                    if !item.displayNumber.isEmpty {
+                        Text(item.displayNumber)
+                            .font(.system(size: 28, weight: .heavy))
+                            .foregroundStyle(Palette.focusCyan)
+                    }
+                    Text(item.name)
+                        .font(.system(size: 38, weight: .bold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    Text("DIRECT")
+                        .font(.system(size: 17, weight: .heavy))
+                        .padding(.horizontal, 10).padding(.vertical, 4)
+                        .background(Color.red.opacity(0.9), in: Capsule())
+                }
+                HStack(spacing: 12) {
+                    if !item.category.isEmpty {
+                        Text(item.category)
+                            .font(.system(size: 21))
+                            .foregroundStyle(.white.opacity(0.75))
+                            .lineLimit(1)
+                    }
+                    if model.candidateCount > 1 {
+                        Text("flux \(model.activeIndex + 1)/\(model.candidateCount)")
+                            .font(.system(size: 19))
+                            .foregroundStyle(.white.opacity(0.6))
+                    }
+                    if model.isBuffering {
+                        Text("mise en tampon")
+                            .font(.system(size: 19))
+                            .foregroundStyle(.orange)
+                    }
+                }
+            }
+
+            Spacer(minLength: 20)
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("MAINTENANT")
+                    .font(.system(size: 15, weight: .heavy))
+                    .foregroundStyle(.white.opacity(0.55))
+                Text(item.currentProgram.isEmpty ? "Programme non communiqué" : item.currentProgram)
+                    .font(.system(size: 25, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                if let start = item.epgStart, let end = item.epgEnd, end > start {
+                    TVProgressBar(value: min(1, max(0, Date().timeIntervalSince(start) / end.timeIntervalSince(start))),
+                                  height: 7)
+                    Text("\(clockText(start)) – \(clockText(end))")
+                        .font(.system(size: 18))
+                        .foregroundStyle(.white.opacity(0.7))
+                }
+                if !item.nextProgram.isEmpty {
+                    Text("À suivre : \(item.nextProgram)")
+                        .font(.system(size: 19))
+                        .foregroundStyle(.white.opacity(0.72))
+                        .lineLimit(1)
+                }
+            }
+            .frame(width: 560, alignment: .leading)
+        }
+        .padding(.horizontal, 28)
+        .padding(.vertical, 20)
+        .background(Color.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 22))
+        .overlay(RoundedRectangle(cornerRadius: 22).stroke(.white.opacity(0.14), lineWidth: 1))
+    }
+
+    private func clockText(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm"
+        return formatter.string(from: date)
     }
 
     private func hint(_ keys: String, _ label: String) -> some View {

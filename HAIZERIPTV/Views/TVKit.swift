@@ -15,9 +15,9 @@ struct TVPillButton: View {
         Button(action: action) {
             HStack(spacing: 9) {
                 if let icon {
-                    Image(systemName: icon).font(.system(size: 17, weight: .semibold))
+                    Image(systemName: icon).font(.system(size: 21, weight: .semibold))
                 }
-                Text(title).font(.system(size: 17, weight: .semibold))
+                Text(title).font(.system(size: 21, weight: .semibold))
             }
             .foregroundStyle(filled ? Palette.focusPillText : accent)
             .padding(.horizontal, 18).padding(.vertical, 11)
@@ -88,12 +88,12 @@ struct TVSidebar: View {
                     .font(.system(size: 18, weight: .semibold))
                     .frame(width: 26)
                 Text(entry.label)
-                    .font(.system(size: 19, weight: isOn ? .bold : .medium))
+                    .font(.system(size: 23, weight: isOn ? .bold : .medium))
                     .lineLimit(1)
                 Spacer(minLength: 6)
                 if let count = entry.count {
                     Text("\(count)")
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.system(size: 17, weight: .semibold))
                         .opacity(0.7)
                 }
             }
@@ -147,7 +147,7 @@ struct TVPosterTile: View {
                     VStack {
                         Spacer()
                         Image(systemName: "play.fill")
-                            .font(.system(size: 20, weight: .bold))
+                            .font(.system(size: 23, weight: .bold))
                             .foregroundStyle(.white)
                             .padding(13)
                             .background(.black.opacity(0.45), in: Circle())
@@ -165,7 +165,7 @@ struct TVPosterTile: View {
                 if isFocused {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(item.name)
-                            .font(.system(size: 16, weight: .bold))
+                            .font(.system(size: 21, weight: .bold))
                             .foregroundStyle(Palette.textPrimary)
                             .lineLimit(2)
                         Text(meta)
