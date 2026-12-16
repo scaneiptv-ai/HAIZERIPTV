@@ -83,7 +83,7 @@ struct GeneralSettingsView: View {
                 // À propos
                 card(title: "À propos") {
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("HAIZER IPTV 1.4")
+                        Text("HAIZER IPTV 1.5")
                             .font(.callout)
                         Text("Version non signée installée via Sideloadly. La signature gratuite Apple expire au bout de 7 jours : réinstalle ou utilise atvloadly pour la renouveler automatiquement.")
                             .font(.caption)
