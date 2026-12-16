@@ -23,6 +23,35 @@ struct LibraryData: Codable {
     var categoryRenames: [String: String] = [:]
     /// Mémoire qualité : nom normalisé -> index de l'URL qui a le mieux fonctionné.
     var qualityMemory: [String: Int] = [:]
+    /// Contenus retirés à la main (chaîne, film, série).
+    var hiddenItems: [String] = []
+    /// Chaînes épinglées : remontent en tête de leur liste.
+    var pinned: [String] = []
+    /// Adresse qui a réellement répondu, par contenu : zapping immédiat ensuite.
+    var knownStreams: [String: String] = [:]
+
+    enum CodingKeys: String, CodingKey {
+        case favorites, recents, progress, hiddenCategories, categoryOrder
+        case categoryRenames, qualityMemory, hiddenItems, pinned, knownStreams
+    }
+
+    init() {}
+
+    /// Décodage tolérant : l'ajout d'un champ ne doit jamais effacer les favoris
+    /// déjà enregistrés sur l'Apple TV.
+    init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        favorites = (try? box.decode([String].self, forKey: .favorites)) ?? []
+        recents = (try? box.decode([RecentRef].self, forKey: .recents)) ?? []
+        progress = (try? box.decode([String: Double].self, forKey: .progress)) ?? [:]
+        hiddenCategories = (try? box.decode([String].self, forKey: .hiddenCategories)) ?? []
+        categoryOrder = (try? box.decode([String].self, forKey: .categoryOrder)) ?? []
+        categoryRenames = (try? box.decode([String: String].self, forKey: .categoryRenames)) ?? [:]
+        qualityMemory = (try? box.decode([String: Int].self, forKey: .qualityMemory)) ?? [:]
+        hiddenItems = (try? box.decode([String].self, forKey: .hiddenItems)) ?? []
+        pinned = (try? box.decode([String].self, forKey: .pinned)) ?? []
+        knownStreams = (try? box.decode([String: String].self, forKey: .knownStreams)) ?? [:]
+    }
 }
 
 @MainActor
@@ -169,6 +198,52 @@ final class LibraryStore: ObservableObject {
         var order = data.categoryOrder.filter { $0 != name }
         order.insert(name, at: 0)
         data.categoryOrder = order
+    }
+
+    // MARK: Contenus masqués / épinglés (menu appui long)
+
+    func isItemHidden(_ id: String) -> Bool {
+        data.hiddenItems.contains(id)
+    }
+
+    func hideItem(_ id: String) {
+        guard !data.hiddenItems.contains(id) else { return }
+        data.hiddenItems.append(id)
+    }
+
+    func restoreItem(_ id: String) {
+        data.hiddenItems.removeAll { $0 == id }
+    }
+
+    func isPinned(_ id: String) -> Bool {
+        data.pinned.contains(id)
+    }
+
+    /// Épingle ou détache : une chaîne épinglée remonte en tête de sa liste.
+    func togglePinned(_ id: String) {
+        if data.pinned.contains(id) {
+            data.pinned.removeAll { $0 == id }
+        } else {
+            data.pinned.insert(id, at: 0)
+        }
+    }
+
+    // MARK: Adresse validée
+
+    func knownStream(for id: String) -> String? {
+        data.knownStreams[id]
+    }
+
+    func rememberStream(_ url: String, for id: String) {
+        data.knownStreams[id] = url
+        if data.knownStreams.count > 600 {
+            data.knownStreams.removeAll()
+            data.knownStreams[id] = url
+        }
+    }
+
+    func forgetStream(for id: String) {
+        data.knownStreams.removeValue(forKey: id)
     }
 
     // MARK: Mémoire qualité
