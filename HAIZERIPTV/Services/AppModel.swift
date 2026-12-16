@@ -111,7 +111,8 @@ final class AppModel: ObservableObject {
             let droppedCount = beforeLanguage - visible.count
 
             let capped = visible.count > 30000 ? Array(visible.prefix(30000)) : visible
-            items = attachMirrors(capped)
+            // Plus de « miroirs » ni de flux de secours : un contenu = un flux.
+            items = capped
             version += 1
             filterCache.removeAll()
             categoryCache.removeAll()
@@ -135,24 +136,9 @@ final class AppModel: ObservableObject {
         isLoading = false
     }
 
-    /// Associe les miroirs : chaînes live de même nom (HD/SD/backup) -> flux de secours.
-    private func attachMirrors(_ list: [MediaItem]) -> [MediaItem] {
-        var groups: [String: [Int]] = [:]
-        for (index, item) in list.enumerated() where item.kind == .live {
-            let key = LibraryStore.mirrorKey(item.name)
-            guard key.count > 2 else { continue }
-            groups[key, default: []].append(index)
-        }
-        guard !groups.isEmpty else { return list }
-        var result = list
-        for (_, indices) in groups where indices.count > 1 && indices.count < 40 {
-            for index in indices {
-                let others = indices.filter { $0 != index }.prefix(4).compactMap { list[$0].url }
-                result[index].backups = Array(Set(others + result[index].backups))
-            }
-        }
-        return result
-    }
+    // Le regroupement de « miroirs » (chaînes de même nom) a été supprimé : il
+    // fabriquait de fausses adresses de secours qui faisaient échouer la
+    // lecture (« Lecture impossible / Autre flux 5/6 »).
 
     func reset() {
         items = []
@@ -244,7 +230,7 @@ final class AppModel: ObservableObject {
 
     // MARK: Lecture
 
-    /// Renvoie toutes les URL candidates (secours compris) pour un contenu.
+    /// Toutes les adresses réellement tentables pour un contenu, la meilleure d'abord.
     func playableURLs(for item: MediaItem) async throws -> [String] {
         guard let source = SettingsStoreRef.source(for: item.sourceID) else {
             return item.candidates()
@@ -254,19 +240,85 @@ final class AppModel: ObservableObject {
             return [resolved]
         }
 
-        var list = item.candidates()
+        let base = item.candidates().first ?? item.url
+        let variants = streamVariants(for: item, base: base)
+        return variants.isEmpty ? item.candidates() : variants
+    }
 
-        // Films : le conteneur annoncé par le panneau est souvent faux (.mkv servi
-        // en .mp4, etc.), d'où « lecture impossible ». On ajoute les variantes
-        // courantes ; le lecteur bascule tout seul sur la première qui répond.
-        if item.kind == .vod, item.xtreamID > 0, source.kind == .xtream {
-            let base = "\(trimServer(source.server))/movie/\(enc(source.username))/\(enc(source.password))/\(item.xtreamID)"
-            for ext in ["mp4", "mkv", "avi", "ts", "m4v", "mov"] {
-                let candidate = "\(base).\(ext)"
-                if !list.contains(candidate) { list.append(candidate) }
-            }
+    /// Variantes d'adresse autour de l'adresse annoncée.
+    ///
+    /// Direct : beaucoup de panneaux ne servent qu'en `.ts` alors que l'app
+    /// demande `.m3u8` (et inversement) — d'où un écran noir sur toutes les
+    /// chaînes. Films et séries : le conteneur annoncé est fréquemment faux.
+    func streamVariants(for item: MediaItem, base: String) -> [String] {
+        guard let parts = splitExtension(base) else { return base.isEmpty ? [] : [base] }
+        var exts: [String] = [parts.ext]
+        switch item.kind {
+        case .live:
+            exts.append(contentsOf: ["m3u8", "ts"])
+        case .vod, .series:
+            if !item.extensionHint.isEmpty { exts.append(item.extensionHint) }
+            exts.append(contentsOf: ["mp4", "mkv", "avi", "m4v", "mov", "ts"])
         }
-        return list
+        var result: [String] = []
+        for ext in exts where !ext.isEmpty {
+            let candidate = "\(parts.stem).\(ext)"
+            if !result.contains(candidate) { result.append(candidate) }
+        }
+        return result.isEmpty ? [base] : result
+    }
+
+    /// Sépare « …/film.mkv » en (« …/film », « mkv »). Refuse de couper un nom
+    /// d'hôte ou un port : l'extension doit appartenir au dernier segment.
+    private func splitExtension(_ address: String) -> (stem: String, ext: String)? {
+        guard let dot = address.lastIndex(of: ".") else { return nil }
+        let ext = String(address[address.index(after: dot)...])
+        guard !ext.isEmpty, ext.count <= 5,
+              ext.allSatisfy({ $0.isLetter || $0.isNumber }) else { return nil }
+        let stem = String(address[..<dot])
+        guard let slash = stem.lastIndex(of: "/"), stem.index(after: slash) < stem.endIndex else {
+            return nil
+        }
+        return (stem, ext)
+    }
+
+    /// Choisit l'adresse à confier au lecteur pour un contenu.
+    ///
+    /// 1. une adresse déjà validée pour ce contenu repart en tête (zapping immédiat) ;
+    /// 2. sinon les variantes sont interrogées en parallèle et la première qui
+    ///    répond passe en tête ;
+    /// 3. si aucune ne répond franchement (réseau lent), on rend la liste
+    ///    complète au lecteur et on explique seulement le doute.
+    func resolveStream(for item: MediaItem, library: LibraryStore?) async -> ResolvedStream {
+        let urls: [String]
+        do {
+            urls = try await playableURLs(for: item)
+        } catch {
+            let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            return ResolvedStream(urls: [], detail: message)
+        }
+        guard !urls.isEmpty else {
+            return ResolvedStream(urls: [], detail: "Aucune adresse pour ce contenu.")
+        }
+        if urls.count == 1 {
+            return ResolvedStream(urls: urls, detail: "")
+        }
+
+        if let known = library?.knownStream(for: item.id), urls.contains(known) {
+            var reordered = urls.filter { $0 != known }
+            reordered.insert(known, at: 0)
+            return ResolvedStream(urls: reordered, detail: "")
+        }
+
+        if let index = await StreamProbe.firstPlayable(urls) {
+            let winner = urls[index]
+            library?.rememberStream(winner, for: item.id)
+            var reordered = urls.filter { $0 != winner }
+            reordered.insert(winner, at: 0)
+            return ResolvedStream(urls: reordered, detail: "")
+        }
+
+        return ResolvedStream(urls: urls, detail: "Adresse non confirmée par le serveur")
     }
 
     func details(for item: MediaItem) async -> MediaDetails {
@@ -296,6 +348,14 @@ final class AppModel: ObservableObject {
             self.items = updated
         }
     }
+}
+
+/// Résultat de la préparation d'un flux avant lecture.
+struct ResolvedStream {
+    /// Adresses à essayer, la plus probable en tête.
+    var urls: [String]
+    /// Vide si l'adresse a été confirmée, sinon raison lisible du doute.
+    var detail: String
 }
 
 // Petit accesseur global utilisé par le modèle (rempli par RootView).
