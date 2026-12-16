@@ -1,0 +1,51 @@
+name: HAIZERIPTV
+options:
+  bundleIdPrefix: com.haizer
+  createIntermediateGroups: true
+  deploymentTarget:
+    tvOS: "17.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    CODE_SIGNING_REQUIRED: "NO"
+    CODE_SIGNING_ALLOWED: "NO"
+    CODE_SIGN_IDENTITY: ""
+    ENABLE_USER_SCRIPT_SANDBOXING: "NO"
+targets:
+  HAIZERIPTV:
+    type: application
+    platform: tvOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: HAIZERIPTV
+    info:
+      path: HAIZERIPTV/Info.plist
+      properties:
+        CFBundleDisplayName: HAIZER IPTV
+        CFBundleShortVersionString: "1.2"
+        CFBundleVersion: "12"
+        UIRequiredDeviceCapabilities:
+          - arm64
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+          NSAllowsLocalNetworking: true
+        NSLocalNetworkUsageDescription: "HAIZER IPTV se connecte à votre portail IPTV sur le réseau local."
+        UILaunchScreen: {}
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.haizer.iptv
+        PRODUCT_NAME: HAIZERIPTV
+        TARGETED_DEVICE_FAMILY: "3"
+        ASSETCATALOG_COMPILER_APPICON_NAME: ""
+        GENERATE_INFOPLIST_FILE: "NO"
+        INFOPLIST_KEY_CFBundleDisplayName: HAIZER IPTV
+        SWIFT_EMIT_LOC_STRINGS: "NO"
+schemes:
+  HAIZERIPTV:
+    build:
+      targets:
+        HAIZERIPTV: all
+    run:
+      config: Release
+    archive:
+      config: Release
