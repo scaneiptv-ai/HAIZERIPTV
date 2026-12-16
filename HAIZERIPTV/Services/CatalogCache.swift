@@ -1,0 +1,55 @@
+import Foundation
+
+/// Catalogue conservé sur le disque, playlist par playlist.
+///
+/// Une playlist n'était jusqu'ici gardée qu'en mémoire : elle disparaissait à
+/// chaque relance de l'application, et il fallait donc se reconnecter au
+/// panneau (connexion, poignée de main, 16 000 chaînes) avant de revoir quoi
+/// que ce soit. C'est ce qui donnait l'impression d'un changement de source
+/// interminable.
+///
+/// Désormais la liste complète — direct, films et séries — est écrite sur le
+/// disque au moment de l'ajout puis après chaque synchronisation réussie. Au
+/// démarrage comme au changement de playlist, elle est relue en local et
+/// affichée immédiatement ; la mise à jour se fait ensuite en arrière-plan,
+/// sans jamais bloquer l'interface.
+enum CatalogCache {
+
+    private static var folder: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory,
+                                            in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory())
+        let dir = base.appendingPathComponent("Catalogues", isDirectory: true)
+        if !FileManager.default.fileExists(atPath: dir.path) {
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        return dir
+    }
+
+    private static func file(for id: UUID) -> URL {
+        folder.appendingPathComponent("\(id.uuidString).json")
+    }
+
+    /// Vrai si cette playlist a déjà été lue au moins une fois.
+    static func has(_ id: UUID) -> Bool {
+        FileManager.default.fileExists(atPath: file(for: id).path)
+    }
+
+    static func save(_ items: [MediaItem], for id: UUID) {
+        guard !items.isEmpty else { return }
+        let target = file(for: id)
+        DispatchQueue.global(qos: .utility).async {
+            guard let data = try? JSONEncoder().encode(items) else { return }
+            try? data.write(to: target, options: .atomic)
+        }
+    }
+
+    static func load(for id: UUID) -> [MediaItem] {
+        guard let data = try? Data(contentsOf: file(for: id)) else { return [] }
+        return (try? JSONDecoder().decode([MediaItem].self, from: data)) ?? []
+    }
+
+    static func remove(for id: UUID) {
+        try? FileManager.default.removeItem(at: file(for: id))
+    }
+}
