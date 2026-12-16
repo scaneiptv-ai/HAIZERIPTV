@@ -18,3 +18,108 @@ extension SettingsStore {
         return keywords.contains { haystack.contains($0) }
     }
 }
+
+// MARK: - Filtre de langue à l'import (arabe + français uniquement)
+
+/// Ne conserve que les chaînes arabes et françaises.
+///
+/// Une chaîne n'est retirée que si son nom ou sa catégorie désigne clairement
+/// une autre langue (mots de langue) ou si sa catégorie est un pays étranger.
+/// Sans indice, elle est conservée : le but est d'écarter les bouquets
+/// étrangers, pas de vider la playlist quand les noms sont peu bavards.
+enum LiveLanguageFilter {
+
+    /// Marqueurs arabes (langue, pays, bouquets).
+    static let arabicMarkers = [
+        "arabe", "arabic", "arab", "arabia", "arabie", "maroc", "morocco", "maghreb", "maghrib",
+        "algerie", "algeria", "tunisie", "tunisia", "egypte", "egypt", "saoudi", "saudi", "ksa",
+        "emirat", "emirates", "uae", "dubai", "abu dhabi", "qatar", "koweit", "kuwait", "bahrein",
+        "bahrain", "oman", "liban", "lebanon", "syrie", "syria", "irak", "iraq", "jordanie",
+        "jordan", "yemen", "palestine", "mauritanie", "soudan", "sudan", "mbc"
+    ]
+
+    /// Marqueurs français (langue, pays, bouquets).
+    static let frenchMarkers = [
+        "francais", "français", "french", "france", "fr", "belgique", "belgium", "suisse",
+        "switzerland", "swiss", "canada", "quebec", "québec", "luxembourg", "monaco",
+        "cote d ivoire", "côte d ivoire", "senegal", "sénégal", "cameroun", "congo", "madagascar",
+        "togo", "benin", "bénin", "burkina", "mali", "guinee", "guinée", "niger", "tchad",
+        "gabon", "burundi", "rwanda", "djibouti", "haiti", "haïti", "canal plus"
+    ]
+
+    /// Mots de langue étrangère : appliqués au nom ET à la catégorie.
+    static let foreignLanguageWords = [
+        "anglais", "english", "allemand", "german", "deutsch", "espagnol", "spanish", "españa",
+        "italien", "italian", "italiano", "portugais", "portuguese", "turc", "turkish", "turkiye",
+        "russe", "russian", "hindi", "urdu", "tagalog", "thai", "chinese", "japanese", "korean",
+        "hebrew", "kurde", "kurdish", "persian", "farsi", "dutch", "polonais", "polish", "roumain",
+        "bulgare", "grec", "greek", "tcheque", "hongrois", "serbe", "croate", "albanais",
+        "suedois", "danois", "norvegien", "finnois", "latin", "latino", "nordic"
+    ]
+
+    /// Pays étrangers : appliqués à la catégorie uniquement (moins de faux positifs).
+    static let foreignCountries = [
+        "usa", "us", "uk", "united kingdom", "britain", "british", "germany", "allemagne",
+        "austria", "autriche", "spain", "espagne", "italy", "italie", "portugal", "brasil",
+        "brazil", "bresil", "turkey", "turquie", "poland", "polska", "pologne", "russia",
+        "russie", "netherlands", "nederland", "pays bas", "holland", "india", "pakistan",
+        "philippines", "albania", "albanie", "romania", "roumanie", "greece", "grece", "grèce",
+        "bulgaria", "bulgarie", "czech", "hungary", "hongrie", "serbia", "serbie", "croatia",
+        "croatie", "slovenia", "slovaquie", "slovakia", "china", "chine", "japan", "japon",
+        "korea", "coree", "corée", "vietnam", "thailande", "thaïlande", "indonesia", "malaysia",
+        "afrique du sud", "south africa", "nigeria", "ghana", "kenya", "ethiopia", "scandinavie",
+        "scandinavia", "sweden", "suede", "suède", "denmark", "danemark", "norway", "norvege",
+        "norvège", "finland", "finlande", "iceland", "islande", "ex yu", "ex-yu", "balkan",
+        "balkans", "mexico", "mexique", "argentina", "argentine", "colombia", "colombie",
+        "chile", "chili", "peru", "perou", "pérou", "venezuela", "ecuador", "bolivia",
+        "paraguay", "uruguay", "cuba", "israel", "israël", "iran", "afghanistan", "sri lanka",
+        "nepal", "myanmar", "cambodia", "mongolia", "armenia", "armenie", "georgia", "georgie",
+        "azerbaijan", "kazakhstan", "uzbekistan", "belarus", "ukraine", "moldova", "lithuania",
+        "latvia", "estonia"
+    ]
+
+    /// Vrai si le texte contient des caractères arabes.
+    static func containsArabic(_ text: String) -> Bool {
+        text.unicodeScalars.contains { (0x0600...0x06FF).contains($0.value) || (0x0750...0x077F).contains($0.value) }
+    }
+
+    static func keep(_ item: MediaItem) -> Bool {
+        if containsArabic(item.name + " " + item.category) { return true }
+
+        let nameTokens = normalize(item.name)
+        let categoryTokens = normalize(item.category)
+
+        if matches(frenchMarkers, categoryTokens) || matches(frenchMarkers, nameTokens) { return true }
+        if matches(arabicMarkers, categoryTokens) || matches(arabicMarkers, nameTokens) { return true }
+        if matches(foreignLanguageWords, categoryTokens) || matches(foreignLanguageWords, nameTokens) { return false }
+        if matches(foreignCountries, categoryTokens) { return false }
+
+        // Aucun indice : on garde la chaîne.
+        return true
+    }
+
+    /// Minuscules, ponctuation remplacée par des espaces, encadré d'espaces
+    /// pour permettre la recherche de mots entiers.
+    private static func normalize(_ text: String) -> String {
+        var buffer = ""
+        for scalar in text.lowercased().unicodeScalars {
+            if CharacterSet.alphanumerics.contains(scalar) {
+                buffer.unicodeScalars.append(scalar)
+            } else {
+                buffer.append(" ")
+            }
+        }
+        let joined = buffer.components(separatedBy: .whitespaces)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        return " " + joined + " "
+    }
+
+    private static func matches(_ markers: [String], _ haystack: String) -> Bool {
+        for marker in markers {
+            if haystack.contains(" " + marker + " ") { return true }
+            if marker.count > 4, haystack.contains(marker) { return true }
+        }
+        return false
+    }
+}
