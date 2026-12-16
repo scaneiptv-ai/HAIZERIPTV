@@ -118,6 +118,11 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Retrouve une chaîne par son numéro (saisie au pavé numérique).
+    func channel(number: Int) -> MediaItem? {
+        items.first { $0.kind == .live && $0.number == number }
+    }
+
     func nextChannel(after item: MediaItem, sort: ChannelSortMode) -> MediaItem? {
         let list = filtered(kind: .live, sort: sort)
         guard let index = list.firstIndex(where: { $0.id == item.id }) else { return nil }

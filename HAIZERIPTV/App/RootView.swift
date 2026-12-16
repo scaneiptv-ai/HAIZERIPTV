@@ -37,6 +37,7 @@ struct RootView: View {
     @State private var resolving = false
     @State private var toast: String? = nil
     @State private var didLaunch = false
+    @State private var lastItem: MediaItem? = nil
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -79,7 +80,9 @@ struct RootView: View {
                 resumeAt: req.resumeAt,
                 onClose: { request = nil },
                 onPrevChannel: { zap(reverse: true) },
-                onNextChannel: { zap(reverse: false) }
+                onNextChannel: { zap(reverse: false) },
+                onLastChannel: { zapToLast() },
+                onJumpToNumber: { jump(to: $0) }
             )
             .ignoresSafeArea()
         }
@@ -145,6 +148,9 @@ struct RootView: View {
                     return
                 }
                 let resume = settings.settings.resumePlayback ? library.progress(for: item.id) : 0
+                if let current = request?.item, current.kind == .live, current.id != item.id {
+                    lastItem = current
+                }
                 if request == nil {
                     request = PlaybackRequest(item: item, urls: urls, isLive: item.kind == .live, resumeAt: resume)
                 } else {
@@ -171,6 +177,24 @@ struct RootView: View {
             : model.nextChannel(after: current, sort: settings.settings.sortMode)
         guard let target, target.id != current.id else { return }
         play(target)
+    }
+
+    private func zapToLast() {
+        guard let lastItem else {
+            toast = "Aucune chaîne précédente"
+            clearToastLater()
+            return
+        }
+        play(lastItem)
+    }
+
+    private func jump(to number: Int) {
+        guard let channel = model.channel(number: number) else {
+            toast = "Chaîne n°\(number) introuvable"
+            clearToastLater()
+            return
+        }
+        play(channel)
     }
 
     private func clearToastLater() {

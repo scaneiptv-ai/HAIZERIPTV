@@ -92,6 +92,8 @@ enum RemoteAction: String, Codable, CaseIterable, Identifiable {
     case toggleOSD
     case reload
     case back
+    case openKeypad
+    case lastChannel
 
     var id: String { rawValue }
 
@@ -117,6 +119,8 @@ enum RemoteAction: String, Codable, CaseIterable, Identifiable {
         case .toggleOSD: return "Afficher / masquer l'OSD"
         case .reload: return "Recharger le flux"
         case .back: return "Retour"
+        case .openKeypad: return "Pavé numérique"
+        case .lastChannel: return "Dernière chaîne"
         }
     }
 
@@ -142,6 +146,8 @@ enum RemoteAction: String, Codable, CaseIterable, Identifiable {
         case .toggleOSD: return "rectangle.on.rectangle"
         case .reload: return "arrow.clockwise"
         case .back: return "chevron.backward.circle"
+        case .openKeypad: return "square.grid.3x3.topleft.filled"
+        case .lastChannel: return "arrow.uturn.backward.circle"
         }
     }
 

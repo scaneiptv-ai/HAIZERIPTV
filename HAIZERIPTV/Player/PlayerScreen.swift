@@ -54,8 +54,11 @@ struct PlayerScreen: View {
     var onClose: () -> Void
     var onPrevChannel: () -> Void
     var onNextChannel: () -> Void
+    var onLastChannel: () -> Void
+    var onJumpToNumber: (Int) -> Void
 
     @State private var panel: Panel? = nil
+    @State private var showKeypad = false
     @State private var sleepTask: Task<Void, Never>? = nil
 
     enum Panel: String, Identifiable {
@@ -77,6 +80,17 @@ struct PlayerScreen: View {
             if let panel {
                 panelOverlay(panel)
                     .transition(.opacity)
+            }
+
+            if showKeypad {
+                NumericKeypadView(
+                    onSubmit: { number in
+                        showKeypad = false
+                        onJumpToNumber(number)
+                    },
+                    onCancel: { showKeypad = false }
+                )
+                .transition(.opacity)
             }
 
             if let error = model.errorText {
@@ -120,6 +134,8 @@ struct PlayerScreen: View {
             switch settings.action(for: button) {
             case .channelUp: onNextChannel()
             case .channelDown: onPrevChannel()
+            case .lastChannel: onLastChannel()
+            case .openKeypad: showKeypad = true
             case .seekForward: model.seek(by: 30)
             case .seekBackward: model.seek(by: -30)
             default: model.bumpOSD()
@@ -253,6 +269,14 @@ struct PlayerScreen: View {
                             panelButton("Flux de secours", "antenna.radiowaves.left.and.right") {
                                 model.switchToNextCandidate()
                             }
+                        }
+                        panelButton("Pavé numérique", "square.grid.3x3.topleft.filled") {
+                            self.panel = nil
+                            self.showKeypad = true
+                        }
+                        panelButton("Dernière chaîne", "arrow.uturn.backward.circle") {
+                            self.panel = nil
+                            onLastChannel()
                         }
                         panelButton("Recharger le flux", "arrow.clockwise") { model.reload() }
                         panelButton("Fermer", "xmark") { self.panel = nil }

@@ -9,6 +9,7 @@ struct LiveTVView: View {
     var onPlay: (MediaItem) -> Void
 
     @State private var category: String = ""
+    @State private var showKeypad = false
 
     private var categories: [Category] {
         model.categories(kind: .live, hidden: library.data.hiddenCategories,
@@ -49,6 +50,18 @@ struct LiveTVView: View {
             }
             .padding(.horizontal, 60)
             .padding(.vertical, 40)
+
+            if showKeypad {
+                NumericKeypadView(
+                    onSubmit: { number in
+                        showKeypad = false
+                        if let channel = model.channel(number: number) {
+                            onPlay(channel)
+                        }
+                    },
+                    onCancel: { showKeypad = false }
+                )
+            }
         }
         .navigationTitle("Direct TV")
     }
@@ -61,6 +74,15 @@ struct LiveTVView: View {
                     .font(.system(size: 18)).foregroundStyle(.white.opacity(0.55))
             }
             Spacer()
+            Button {
+                showKeypad = true
+            } label: {
+                Label("N°", systemImage: "square.grid.3x3.topleft.filled")
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    .background(Palette.card, in: Capsule())
+            }
+            .buttonStyle(.plain)
+
             Button {
                 let modes = ChannelSortMode.allCases
                 if let index = modes.firstIndex(of: settings.settings.sortMode) {
