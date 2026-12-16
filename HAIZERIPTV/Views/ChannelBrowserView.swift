@@ -20,7 +20,20 @@ struct LiveTVView: View {
                                         sort: settings.settings.sortMode, radio: settings.settings.tvRadio))
     }
 
+    /// Idem : 16 000 chaînes ne peuvent pas être filtrées à chaque rendu.
+    @State private var cache: [MediaItem]? = nil
+
+    private var cacheKey: String {
+        "\(category)|\(settings.settings.sortMode.rawValue)|\(settings.settings.tvRadio.rawValue)"
+            + "|\(library.data.hiddenCategories.count)|\(library.data.favorites.count)|\(model.dataVersion)"
+    }
+
     private var channels: [MediaItem] {
+        if let cache { return cache }
+        return computeChannels()
+    }
+
+    private func computeChannels() -> [MediaItem] {
         var list = model.filtered(kind: .live, sort: settings.settings.sortMode, radio: settings.settings.tvRadio)
         list = list.filter { !library.isHidden($0.category) }
         if category == "__FAV__" {
@@ -74,7 +87,9 @@ struct LiveTVView: View {
         .navigationTitle("")
         .onAppear {
             if !initialCategory.isEmpty, category.isEmpty { category = initialCategory }
+            cache = computeChannels()
         }
+        .onChange(of: cacheKey) { _, _ in cache = computeChannels() }
     }
 
     private var topBar: some View {
@@ -141,7 +156,7 @@ struct LiveTVView: View {
         let isOn = category == value
         return Button {
             category = (value == "__ALL__" ? "" : value)
-            preview = channels.first
+            preview = computeChannels().first
         } label: {
             HStack(spacing: 8) {
                 Text(label)

@@ -23,7 +23,20 @@ struct CatalogScreen: View {
                                         sort: .original, radio: .all))
     }
 
+    /// La liste est mémorisée : la recalculer à chaque mouvement de focus
+    /// saccadait l'interface avec 13 000 films.
+    @State private var cache: [MediaItem]? = nil
+
+    private var cacheKey: String {
+        "\(category)|\(library.data.hiddenCategories.count)|\(library.data.favorites.count)|\(model.dataVersion)"
+    }
+
     private var items: [MediaItem] {
+        if let cache { return cache }
+        return computeItems()
+    }
+
+    private func computeItems() -> [MediaItem] {
         var list = model.filtered(kind: kind)
         if category == "__FAV__" {
             list = list.filter { library.isFavorite($0.id) }
@@ -59,6 +72,8 @@ struct CatalogScreen: View {
             .padding(.bottom, 20)
         }
         .navigationTitle("")
+        .onAppear { cache = computeItems() }
+        .onChange(of: cacheKey) { _, _ in cache = computeItems() }
     }
 
     // MARK: Barre haute

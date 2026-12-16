@@ -15,6 +15,8 @@ final class AppModel: ObservableObject {
 
     // Caches : avec 16 000 chaînes, recalculer le tri à chaque rendu saccadait l'interface.
     private var version = 0
+    /// Incrémenté à chaque nouveau jeu de données : sert de clé de cache aux vues.
+    var dataVersion: Int { version }
     private var filterCache: [String: [MediaItem]] = [:]
     private var categoryCache: [String: [Category]] = [:]
 
