@@ -158,6 +158,12 @@ struct SeriesEpisode: Identifiable, Hashable {
     var url: String
     var durationLabel: String = ""
     var plot: String = ""
+    /// Commande publiée par un portail Stalker pour cet épisode. Elle doit être
+    /// échangée contre une adresse de lecture au moment du clic, pas au
+    /// moment du listing : les liens du portail expirent.
+    var cmd: String = ""
+    var movieID: String = ""
+    var seasonID: String = ""
 }
 
 struct MediaDetails: Hashable {
