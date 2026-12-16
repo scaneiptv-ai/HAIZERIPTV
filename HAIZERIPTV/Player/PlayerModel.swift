@@ -1,4 +1,5 @@
 import AVFoundation
+import Combine
 import Foundation
 import SwiftUI
 
@@ -52,6 +53,12 @@ final class PlayerModel: ObservableObject {
     @Published var seekHint: String? = nil
     /// Position de reprise réellement appliquée (affichée dans l'OSD).
     @Published var resumePoint: Double = 0
+    /// Vrai quand le contenu est confié à libVLC au lieu d'AVPlayer :
+    /// conteneurs Matroska (.mkv), AVI, DIVX, WMV… qu'Apple ne décode pas.
+    @Published private(set) var useVLC = false
+
+    private var vlcBag = Set<AnyCancellable>()
+    private var vlcBound = false
 
     private var candidates: [String] = []
     private var autoFailover = true
@@ -116,7 +123,7 @@ final class PlayerModel: ObservableObject {
 
     // MARK: Lecture
 
-    func load(title: String, subtitle: String, urls: [String], resumeAt: Double, isLive: Bool, autoFailover: Bool, aspect: VideoAspectMode) {
+    func load(title: String, subtitle: String, urls: [String], resumeAt: Double, isLive: Bool, autoFailover: Bool, aspect: VideoAspectMode, vlc: Bool = false) {
         // Nouveau contenu demandé : la relance en cours sur l'ancien s'arrête ici.
         generation += 1
         retryTask?.cancel()
@@ -138,11 +145,79 @@ final class PlayerModel: ObservableObject {
         self.bufferAhead = 0
         self.resumePoint = isLive ? 0 : max(0, resumeAt)
 
+        useVLC = vlc
         guard let first = candidates.first, let url = URL(string: first) else {
             errorText = "Adresse de flux invalide."
             return
         }
+
+        // Conteneur qu'AVFoundation ne sait pas ouvrir (MKV, AVI, WMV…) :
+        // on confie le fichier à libVLC, qui décode le fichier lui-même.
+        if vlc {
+            bindVLC()
+            VLCEngine.shared.open(url: first, headers: effectiveHeaders, startAt: max(0, resumeAt))
+            isBuffering = true
+            isSwitching = false
+            showOSD = true
+            scheduleOSDHide()
+            return
+        }
+
         start(url: url, resumeAt: max(0, resumeAt))
+    }
+
+    /// Recopie l'état de libVLC dans le modèle, pour que l'OSD, la barre de
+    /// progression et les touches de la télécommande fonctionnent à l'identique.
+    private func bindVLC() {
+        guard !vlcBound else { return }
+        vlcBound = true
+        let engine = VLCEngine.shared
+        engine.$position.sink { [weak self] value in
+            Task { @MainActor in
+                guard let self, self.useVLC else { return }
+                self.position = value
+            }
+        }.store(in: &vlcBag)
+        engine.$duration.sink { [weak self] value in
+            Task { @MainActor in
+                guard let self, self.useVLC else { return }
+                self.duration = value
+            }
+        }.store(in: &vlcBag)
+        engine.$isPlaying.sink { [weak self] value in
+            Task { @MainActor in
+                guard let self, self.useVLC else { return }
+                self.isPlaying = value
+            }
+        }.store(in: &vlcBag)
+        engine.$isBuffering.sink { [weak self] value in
+            Task { @MainActor in
+                guard let self, self.useVLC else { return }
+                self.isBuffering = value && !self.started
+            }
+        }.store(in: &vlcBag)
+        engine.$started.sink { [weak self] value in
+            Task { @MainActor in
+                guard let self, self.useVLC, value else { return }
+                self.started = true
+                self.isBuffering = false
+                self.isSwitching = false
+                self.isPlaying = true
+                self.errorText = nil
+                self.notice = nil
+                self.lastEvent = "Lecture"
+                self.scheduleOSDHide()
+            }
+        }.store(in: &vlcBag)
+        engine.$failure.sink { [weak self] value in
+            Task { @MainActor in
+                guard let self, self.useVLC, let message = value, !message.isEmpty else { return }
+                self.errorText = message
+                self.isPlaying = false
+                self.isBuffering = false
+                self.lastEvent = "Erreur"
+            }
+        }.store(in: &vlcBag)
     }
 
     /// Charge l'URL dans le lecteur masqué, puis bascule quand elle est prête.
@@ -294,12 +369,27 @@ final class PlayerModel: ObservableObject {
     }
 
     func play() {
+        if useVLC {
+            VLCEngine.shared.playNow()
+            isPlaying = true
+            lastEvent = "Lecture"
+            scheduleOSDHide()
+            return
+        }
         activePlayer.play()
         isPlaying = true
         lastEvent = "Lecture"
     }
 
     func pause() {
+        if useVLC {
+            VLCEngine.shared.pauseNow()
+            isPlaying = false
+            lastEvent = "En pause"
+            showOSD = true
+            scheduleOSDHide()
+            return
+        }
         activePlayer.pause()
         isPlaying = false
         lastEvent = "En pause"
@@ -326,6 +416,10 @@ final class PlayerModel: ObservableObject {
         showOSD = true
         scheduleOSDHide()
         flashSeekHint(seconds)
+        if useVLC {
+            VLCEngine.shared.seek(to: target)
+            return
+        }
         let player = activePlayer
         Task { await player.seek(to: CMTime(seconds: target, preferredTimescale: 600),
                                  toleranceBefore: .zero, toleranceAfter: .zero) }
@@ -335,6 +429,10 @@ final class PlayerModel: ObservableObject {
         guard !isLive else { return }
         let target = max(0, seconds)
         position = target
+        if useVLC {
+            VLCEngine.shared.seek(to: target)
+            return
+        }
         let player = activePlayer
         Task { await player.seek(to: CMTime(seconds: target, preferredTimescale: 600)) }
     }
@@ -373,6 +471,12 @@ final class PlayerModel: ObservableObject {
         lastEvent = "Rechargement"
         errorText = nil
         notice = nil
+        if useVLC {
+            VLCEngine.shared.open(url: url.absoluteString, headers: effectiveHeaders,
+                                  startAt: position)
+            isBuffering = true
+            return
+        }
         start(url: url, resumeAt: position)
     }
 
@@ -612,6 +716,10 @@ final class PlayerModel: ObservableObject {
         hintTask?.cancel()
         readinessTask?.cancel()
         readinessTask = nil
+        if useVLC {
+            VLCEngine.shared.stop()
+            useVLC = false
+        }
         for player in [primary, secondary] {
             player.pause()
             player.replaceCurrentItem(with: nil)
