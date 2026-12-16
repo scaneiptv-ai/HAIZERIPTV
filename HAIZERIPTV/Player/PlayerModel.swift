@@ -8,16 +8,31 @@ struct TrackChoice: Identifiable, Hashable {
     let language: String
 }
 
+/// Deux lecteurs alternés.
+///
+/// Pendant un zapping, la chaîne suivante démarre sur le lecteur qui n'est PAS
+/// affiché : l'image et le son de l'ancienne chaîne restent à l'écran jusqu'à ce
+/// que la nouvelle soit réellement prête. On bascule alors d'un seul coup.
+/// Résultat : plus aucun écran noir entre deux chaînes live.
 @MainActor
 final class PlayerModel: ObservableObject {
 
-    let player = AVPlayer()
+    let primary = AVPlayer()
+    let secondary = AVPlayer()
+
+    /// 0 = `primary` affiché, 1 = `secondary` affiché.
+    @Published private(set) var activeSlot: Int = 0
+
+    var activePlayer: AVPlayer { activeSlot == 0 ? primary : secondary }
+    /// Alias historique.
+    var player: AVPlayer { activePlayer }
 
     @Published var title: String = ""
     @Published var subtitle: String = ""
     @Published var isPlaying: Bool = false
     @Published var isBuffering: Bool = false
     @Published var errorText: String? = nil
+    @Published var notice: String? = nil
     @Published var aspect: VideoAspectMode = .fit
     @Published var showOSD: Bool = true
     @Published var position: Double = 0
@@ -31,20 +46,45 @@ final class PlayerModel: ObservableObject {
     @Published var candidateCount: Int = 1
     @Published var activeIndex: Int = 0
     @Published var lastEvent: String = "Lecture"
+    /// Bandeau « -30 s » / « +30 s » affiché brièvement après un saut.
+    @Published var seekHint: String? = nil
+    /// Position de reprise réellement appliquée (affichée dans l'OSD).
+    @Published var resumePoint: Double = 0
 
     private var candidates: [String] = []
     private var autoFailover = true
-    private var timeObserver: Any?
+    private var started = false
+    private var token = 0
+    private var timeObserverPrimary: Any?
+    private var timeObserverSecondary: Any?
     private var statusObservation: NSKeyValueObservation?
     private var bufferObservation: NSKeyValueObservation?
     private var stallWatchdog: Task<Void, Never>?
+    private var readyWatchdog: Task<Void, Never>?
     private var osdTask: Task<Void, Never>?
+    private var hintTask: Task<Void, Never>?
     var osdDuration: Double = 4
     var onContentEnded: (() -> Void)?
 
     init() {
-        player.actionAtItemEnd = .pause
-        addTimeObserver()
+        for player in [primary, secondary] {
+            player.actionAtItemEnd = .pause
+            player.automaticallyWaitsToMinimizeStalling = true
+        }
+        addTimeObservers()
+        observeEnd()
+        activateAudioSession()
+    }
+
+    /// Sans session audio en `.playback`, tvOS peut couper le son du flux.
+    private func activateAudioSession() {
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.playback, mode: .moviePlayback, options: [])
+            try session.setActive(true)
+        } catch {
+            // Non bloquant : la lecture continue.
+        }
     }
 
     // MARK: Lecture
@@ -59,106 +99,203 @@ final class PlayerModel: ObservableObject {
         self.isLive = isLive
         self.aspect = aspect
         self.errorText = nil
-        self.position = resumeAt
+        self.notice = nil
+        // Le bandeau se remontre à chaque changement de chaîne, puis se masque seul.
+        self.showOSD = true
+        self.position = isLive ? 0 : max(0, resumeAt)
         self.duration = 0
+        self.bufferAhead = 0
+        self.resumePoint = isLive ? 0 : max(0, resumeAt)
 
         guard let first = candidates.first, let url = URL(string: first) else {
             errorText = "Adresse de flux invalide."
             return
         }
-        start(url: url, resumeAt: resumeAt)
+        start(url: url, resumeAt: max(0, resumeAt))
     }
 
+    /// Charge l'URL dans le lecteur masqué, puis bascule quand elle est prête.
     private func start(url: URL, resumeAt: Double) {
-        statusObservation = nil
-        bufferObservation = nil
+        token += 1
+        let currentToken = token
+        let targetSlot = started ? 1 - activeSlot : 0
+        let target = targetSlot == 0 ? primary : secondary
+        let previous = targetSlot == 0 ? secondary : primary
+
         let asset = AVURLAsset(url: url, options: [
-            "AVURLAssetHTTPHeaderFieldsKey": ["User-Agent": "HAIZER/2.0"]
+            AVURLAssetHTTPHeaderFieldsKey: ["User-Agent": "HAIZER/3.0"]
         ])
         let item = AVPlayerItem(asset: asset)
-        item.preferredForwardBufferDuration = 6
-        player.replaceCurrentItem(with: item)
+        item.preferredForwardBufferDuration = isLive ? 3 : 6
+        target.replaceCurrentItem(with: item)
+        // Le son reste sur l'ancienne chaîne jusqu'à la bascule.
+        target.isMuted = started
+        target.play()
+
+        if !started { isBuffering = true }
 
         statusObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, currentToken == self.token else { return }
                 switch item.status {
                 case .readyToPlay:
-                    self.isBuffering = false
-                    self.lastEvent = "Lecture"
                     if resumeAt > 5, !self.isLive {
-                        await self.player.seek(to: CMTime(seconds: resumeAt, preferredTimescale: 600))
+                        await target.seek(to: CMTime(seconds: resumeAt, preferredTimescale: 600),
+                                          toleranceBefore: CMTime(seconds: 2, preferredTimescale: 600),
+                                          toleranceAfter: CMTime(seconds: 2, preferredTimescale: 600))
                     }
-                    self.player.play()
-                    self.isPlaying = true
-                    self.loadTracks(from: item)
-                    self.startStallWatchdog()
+                    self.activate(slot: targetSlot, previous: previous, token: currentToken)
                 case .failed:
                     self.handleFailure(item.error?.localizedDescription ?? "Flux indisponible")
                 default:
-                    self.isBuffering = true
+                    break
                 }
             }
         }
 
         bufferObservation = item.observe(\.isPlaybackLikelyToKeepUp, options: [.new]) { [weak self] item, _ in
             Task { @MainActor in
-                self?.isBuffering = !item.isPlaybackLikelyToKeepUp
+                guard let self, currentToken == self.token else { return }
+                if item.isPlaybackLikelyToKeepUp, self.isBuffering { self.isBuffering = false }
             }
         }
 
-        isBuffering = true
-        play()
+        armReadyWatchdog(token: currentToken)
+        if !started {
+            isBuffering = true
+            scheduleOSDHide()
+        }
+    }
+
+    private func activate(slot: Int, previous: AVPlayer, token currentToken: Int) {
+        guard currentToken == token else { return }
+        readyWatchdog?.cancel()
+        started = true
+
+        let target = slot == 0 ? primary : secondary
+        target.isMuted = false
+        if isLive {
+            target.playImmediately(atRate: 1.0)
+        } else {
+            target.play()
+        }
+
+        previous.isMuted = true
+        if activeSlot != slot { activeSlot = slot }
+
+        isBuffering = false
+        isPlaying = true
+        errorText = nil
+        notice = nil
+        lastEvent = "Lecture"
+        if let item = target.currentItem {
+            loadTracks(from: item)
+            let total = item.duration.seconds
+            if total.isFinite, total > 0, !isLive { duration = total }
+        }
+        startStallWatchdog()
         scheduleOSDHide()
+
+        // L'ancien flux s'efface seulement une fois la nouvelle image affichée.
+        guard previous !== target else { return }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            guard let self, self.activeSlot == slot else { return }
+            previous.pause()
+            previous.replaceCurrentItem(with: nil)
+        }
+    }
+
+    /// Si le nouveau flux ne démarre pas en 12 s, on tente le candidat suivant
+    /// sans jamais couper l'ancienne chaîne.
+    private func armReadyWatchdog(token currentToken: Int) {
+        readyWatchdog?.cancel()
+        readyWatchdog = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 12_000_000_000)
+            guard let self, !Task.isCancelled, currentToken == self.token else { return }
+            if self.isBuffering { self.handleFailure("Délai dépassé") }
+        }
     }
 
     func play() {
-        player.play()
+        activePlayer.play()
         isPlaying = true
         lastEvent = "Lecture"
     }
 
     func pause() {
-        player.pause()
+        activePlayer.pause()
         isPlaying = false
         lastEvent = "En pause"
         showOSD = true
+        scheduleOSDHide()
     }
 
     func togglePlayPause() {
         if isPlaying { pause() } else { play() }
     }
 
+    // MARK: Sauts de 30 secondes
+
     func seek(by seconds: Double) {
-        guard !isLive else { return }
-        let target = max(0, position + seconds)
+        guard !isLive else {
+            // En direct, ◀ ▶ sert à rappeler le bandeau d'informations.
+            bumpOSD()
+            return
+        }
+        var target = position + seconds
+        if duration > 0 { target = min(target, max(0, duration - 1)) }
+        target = max(0, target)
+        position = target
         showOSD = true
-        Task { await player.seek(to: CMTime(seconds: target, preferredTimescale: 600)) }
+        scheduleOSDHide()
+        flashSeekHint(seconds)
+        let player = activePlayer
+        Task { await player.seek(to: CMTime(seconds: target, preferredTimescale: 600),
+                                 toleranceBefore: .zero, toleranceAfter: .zero) }
     }
 
     func seek(to seconds: Double) {
         guard !isLive else { return }
-        Task { await player.seek(to: CMTime(seconds: max(0, seconds), preferredTimescale: 600)) }
+        let target = max(0, seconds)
+        position = target
+        let player = activePlayer
+        Task { await player.seek(to: CMTime(seconds: target, preferredTimescale: 600)) }
+    }
+
+    private func flashSeekHint(_ seconds: Double) {
+        let sign = seconds >= 0 ? "+" : "-"
+        seekHint = "\(sign) \(Int(abs(seconds))) s"
+        hintTask?.cancel()
+        hintTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 900_000_000)
+            guard let self, !Task.isCancelled else { return }
+            self.seekHint = nil
+        }
     }
 
     // MARK: Bascule de source (anti-coupure)
 
     func switchToNextCandidate() {
         guard candidates.count > 1 else {
-            lastEvent = "Aucun flux de secours"
+            notice = "Aucun flux de secours"
+            bumpOSD()
             return
         }
         activeIndex = (activeIndex + 1) % candidates.count
         guard let url = URL(string: candidates[activeIndex]) else { return }
         lastEvent = "Secours \(activeIndex + 1)/\(candidates.count)"
         errorText = nil
+        notice = nil
         start(url: url, resumeAt: position)
     }
 
     func reload() {
-        guard let url = URL(string: candidates[max(0, min(activeIndex, candidates.count - 1))]) else { return }
+        guard candidates.indices.contains(activeIndex),
+              let url = URL(string: candidates[activeIndex]) else { return }
         lastEvent = "Rechargement"
         errorText = nil
+        notice = nil
         start(url: url, resumeAt: position)
     }
 
@@ -171,9 +308,17 @@ final class PlayerModel: ObservableObject {
                 return
             }
         }
+        readyWatchdog?.cancel()
         isBuffering = false
-        isPlaying = false
-        errorText = message
+        if started {
+            // Une chaîne joue déjà : on la garde et on signale simplement l'échec.
+            notice = "Chaîne indisponible : \(message)"
+            showOSD = true
+            scheduleOSDHide()
+        } else {
+            isPlaying = false
+            errorText = message
+        }
         lastEvent = "Erreur"
     }
 
@@ -181,8 +326,8 @@ final class PlayerModel: ObservableObject {
         stallWatchdog?.cancel()
         stallWatchdog = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 4_000_000_000)
-                guard let self else { return }
+                try? await Task.sleep(nanoseconds: 6_000_000_000)
+                guard let self, !Task.isCancelled else { return }
                 if self.isBuffering, self.autoFailover, self.candidates.count > 1 {
                     self.switchToNextCandidate()
                 }
@@ -192,27 +337,43 @@ final class PlayerModel: ObservableObject {
 
     // MARK: Suivi du temps
 
-    private func addTimeObserver() {
-        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 1, preferredTimescale: 600), queue: .main) { [weak self] time in
+    private func addTimeObservers() {
+        let interval = CMTime(seconds: 0.5, preferredTimescale: 600)
+        timeObserverPrimary = primary.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
+            Task { @MainActor in self?.tick(slot: 0, time: time) }
+        }
+        timeObserverSecondary = secondary.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
+            Task { @MainActor in self?.tick(slot: 1, time: time) }
+        }
+    }
+
+    private func tick(slot: Int, time: CMTime) {
+        guard started, slot == activeSlot else { return }
+        let seconds = time.seconds
+        if seconds.isFinite, seconds >= 0 { position = seconds }
+
+        if let item = activePlayer.currentItem {
+            let total = item.duration.seconds
+            duration = total.isFinite && total > 0 ? total : (isLive ? 0 : duration)
+            let ahead = item.loadedTimeRanges
+                .map { $0.timeRangeValue }
+                .map { CMTimeGetSeconds($0.start) + CMTimeGetSeconds($0.duration) - seconds }
+                .max() ?? 0
+            bufferAhead = max(0, ahead)
+            if item.isPlaybackLikelyToKeepUp { isBuffering = false }
+        }
+        isPlaying = activePlayer.rate > 0
+    }
+
+    private func observeEnd() {
+        NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: nil, queue: .main) { [weak self] note in
             Task { @MainActor in
                 guard let self else { return }
-                self.position = time.seconds
-                if let item = self.player.currentItem {
-                    self.duration = item.duration.seconds
-                    let ahead = item.loadedTimeRanges
-                        .map { $0.timeRangeValue }
-                        .map { CMTimeGetSeconds($0.start) + CMTimeGetSeconds($0.duration) - time.seconds }
-                        .max() ?? 0
-                    self.bufferAhead = max(0, ahead)
-                }
-                if self.showOSD { self.scheduleOSDHide() }
-            }
-        }
-        NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in
-                self?.isPlaying = false
-                self?.lastEvent = "Fin de lecture"
-                self?.onContentEnded?()
+                guard let ended = note.object as? AVPlayerItem,
+                      ended === self.activePlayer.currentItem else { return }
+                self.isPlaying = false
+                self.lastEvent = "Fin de lecture"
+                self.onContentEnded?()
             }
         }
     }
@@ -222,7 +383,7 @@ final class PlayerModel: ObservableObject {
     func scheduleOSDHide() {
         osdTask?.cancel()
         osdTask = Task { [weak self] in
-            let delay = UInt64(max(2, self?.osdDuration ?? 4) * 1_000_000_000)
+            let delay = UInt64(max(3, self?.osdDuration ?? 4) * 1_000_000_000)
             try? await Task.sleep(nanoseconds: delay)
             guard let self, !Task.isCancelled else { return }
             if self.isPlaying { self.showOSD = false }
@@ -256,7 +417,7 @@ final class PlayerModel: ObservableObject {
 
     func selectAudio(_ choice: TrackChoice) {
         selectedAudioID = choice.id
-        guard let item = player.currentItem,
+        guard let item = activePlayer.currentItem,
               let group = item.asset.mediaSelectionGroup(forMediaCharacteristic: .audible) else { return }
         if choice.id == "auto" {
             item.select(nil, in: group)
@@ -268,7 +429,7 @@ final class PlayerModel: ObservableObject {
 
     func selectSubtitle(_ choice: TrackChoice) {
         selectedSubtitleID = choice.id
-        guard let item = player.currentItem,
+        guard let item = activePlayer.currentItem,
               let group = item.asset.mediaSelectionGroup(forMediaCharacteristic: .legible) else { return }
         if choice.id == "off" {
             item.select(nil, in: group)
@@ -289,7 +450,19 @@ final class PlayerModel: ObservableObject {
 
     func stop() {
         stallWatchdog?.cancel()
-        player.pause()
-        player.replaceCurrentItem(with: nil)
+        readyWatchdog?.cancel()
+        osdTask?.cancel()
+        hintTask?.cancel()
+        statusObservation = nil
+        bufferObservation = nil
+        for player in [primary, secondary] {
+            player.pause()
+            player.replaceCurrentItem(with: nil)
+        }
+        started = false
+        activeSlot = 0
+        isPlaying = false
+        isBuffering = false
+        seekHint = nil
     }
 }
