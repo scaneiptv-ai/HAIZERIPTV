@@ -86,7 +86,8 @@ struct RootView: View {
                 onPrevChannel: { zap(reverse: true) },
                 onNextChannel: { zap(reverse: false) },
                 onLastChannel: { zapToLast() },
-                onJumpToNumber: { jump(to: $0) }
+                onJumpToNumber: { jump(to: $0) },
+                onResolveFresh: { await freshURLs() }
             )
             .ignoresSafeArea()
         }
@@ -94,7 +95,7 @@ struct RootView: View {
             SettingsStoreRef.current = settings
             model.log = log
             player.log = log
-            log.info("APP", "Démarrage HAIZER IPTV 2.13 (build 34) - tvOS")
+            log.info("APP", "Démarrage HAIZER IPTV 2.14 (build 35) - tvOS")
             await model.load(source: settings.activeSource, settings: settings.settings)
             guard !didLaunch else { return }
             didLaunch = true
@@ -193,6 +194,14 @@ struct RootView: View {
                 settings.remember(source: source, itemID: item.id)
             }
         }
+    }
+
+    /// Adresses neuves pour la chaîne en cours : utilisé quand le direct ne
+    /// répond plus, pour relancer sans repartir de zéro.
+    private func freshURLs() async -> [String] {
+        guard let item = request?.item else { return [] }
+        let resolved = await model.resolveStream(for: item, library: library, ignoreMemory: true)
+        return resolved.urls
     }
 
     private func zap(reverse: Bool) {
