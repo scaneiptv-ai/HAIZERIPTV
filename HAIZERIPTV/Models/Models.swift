@@ -137,11 +137,14 @@ struct MediaItem: Identifiable, Hashable {
 
     var needsResolve: Bool { !(resolveCmd ?? "").isEmpty }
 
+    /// Une seule adresse : un contenu = un flux. Les variantes de conteneur
+    /// (.m3u8 / .ts / .mp4 …) sont calculées à la volée par `AppModel`, pas
+    /// stockées ici, pour ne plus jamais afficher de « flux de secours ».
     func candidates() -> [String] {
-        var list = [url]
-        list.append(contentsOf: backups)
-        if let cmd = resolveCmd, !cmd.isEmpty { list.insert("stalker://" + cmd, at: 0) }
-        return list.filter { !$0.isEmpty }
+        var list: [String] = []
+        if let cmd = resolveCmd, !cmd.isEmpty { list.append("stalker://" + cmd) }
+        if !url.isEmpty { list.append(url) }
+        return list
     }
 
     var displayNumber: String { number > 0 ? String(number) : "" }
