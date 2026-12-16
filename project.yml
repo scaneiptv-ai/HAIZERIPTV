@@ -23,7 +23,7 @@ targets:
       properties:
         CFBundleDisplayName: HAIZER IPTV
         CFBundleShortVersionString: "2.12"
-        CFBundleVersion: "32"
+        CFBundleVersion: "33"
         UIRequiredDeviceCapabilities:
           - arm64
         NSAppTransportSecurity:
