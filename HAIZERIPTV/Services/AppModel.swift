@@ -23,6 +23,9 @@ final class AppModel: ObservableObject {
     var dataVersion: Int { version }
     private var filterCache: [String: [MediaItem]] = [:]
     private var categoryCache: [String: [Category]] = [:]
+    /// Playlists déjà lues, gardées en mémoire : rebasculer sur l'une d'elles est
+    /// instantané au lieu de re-télécharger 16 000 chaînes.
+    private var sourceCache: [UUID: [MediaItem]] = [:]
 
     // MARK: Chargement
 
@@ -33,25 +36,33 @@ final class AppModel: ObservableObject {
             return
         }
         if !force, loadedSourceID == source.id, !items.isEmpty { return }
+
+        // Changement de playlist : si elle a déjà été lue, on l'affiche
+        // immédiatement depuis la mémoire, puis on rafraîchit en arrière-plan.
+        // Fait AVANT le contrôle « chargement en cours », sinon une bascule
+        // demandée pendant une synchronisation attendait la fin de celle-ci.
+        if loadedSourceID != source.id {
+            if let cached = sourceCache[source.id], !cached.isEmpty {
+                items = cached
+                status = "\(cached.count) contenus (déjà chargés)"
+            } else {
+                items = []
+            }
+            loadedSourceID = nil
+            version += 1
+            filterCache.removeAll()
+            categoryCache.removeAll()
+        }
+
         // Une seule synchronisation à la fois : deux chargements concurrents
         // (ajout de source + onChange) doublaient la mémoire et faisaient tuer l'app.
         if isLoading {
             if pendingSource?.id != source.id {
                 pendingSource = source
                 pendingSettings = settings
-                status = "Changement de playlist en attente…"
+                status = "Mise à jour en attente…"
             }
             return
-        }
-
-        // On vide tout de suite la liste précédente : sans cela l'écran continuait
-        // d'afficher les chaînes de la playlist active, comme si rien n'avait changé.
-        if loadedSourceID != source.id {
-            items = []
-            loadedSourceID = nil
-            version += 1
-            filterCache.removeAll()
-            categoryCache.removeAll()
         }
 
         isLoading = true
@@ -117,6 +128,17 @@ final class AppModel: ObservableObject {
             filterCache.removeAll()
             categoryCache.removeAll()
             loadedSourceID = source.id
+            // Mémorisé pour un retour instantané sur cette playlist.
+            sourceCache[source.id] = capped
+            if sourceCache.count > 3 {
+                // On vide les plus anciennes (instantané des clés : pas de
+                // modification pendant l'itération).
+                let others = sourceCache.keys.filter { $0 != source.id }
+                for key in others {
+                    sourceCache.removeValue(forKey: key)
+                    if sourceCache.count <= 3 { break }
+                }
+            }
             let live = capped.filter { $0.kind == .live }.count
             let vod = capped.filter { $0.kind == .vod }.count
             let series = capped.filter { $0.kind == .series }.count
@@ -127,7 +149,9 @@ final class AppModel: ObservableObject {
                 log?.info("FILTRE", "Langue : \(live) chaînes arabes/françaises conservées sur \(kept) (\(droppedCount) retirées)")
             }
         } catch {
-            items = []
+            // Une playlist déjà en mémoire reste affichée : un simple échec
+            // réseau ne doit pas vider l'écran.
+            if sourceCache[source.id] == nil { items = [] }
             errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
             status = "Échec du chargement"
             log?.error("SOURCE", "Échec \(source.displayName) : \(errorMessage ?? "inconnu")")
@@ -252,11 +276,20 @@ final class AppModel: ObservableObject {
     /// chaînes. Films et séries : le conteneur annoncé est fréquemment faux.
     func streamVariants(for item: MediaItem, base: String) -> [String] {
         guard let parts = splitExtension(base) else { return base.isEmpty ? [] : [base] }
-        var exts: [String] = [parts.ext]
+        let announced = parts.ext.lowercased()
+        var exts: [String] = []
         switch item.kind {
         case .live:
-            exts.append(contentsOf: ["m3u8", "ts"])
+            exts = [announced, "m3u8", "ts"]
         case .vod, .series:
+            // Conteneurs que l'Apple TV ne décode pas : on tente le MP4 d'abord,
+            // beaucoup de panneaux savent servir le même titre en MP4.
+            let unreadable = ["mkv", "avi", "divx", "flv", "wmv", "rar", "iso"]
+            if unreadable.contains(announced) {
+                exts = ["mp4", "m4v", "ts", announced]
+            } else {
+                exts = [announced, "mp4", "m4v", "ts"]
+            }
             if !item.extensionHint.isEmpty { exts.append(item.extensionHint) }
             exts.append(contentsOf: ["mp4", "mkv", "avi", "m4v", "mov", "ts"])
         }
@@ -289,7 +322,9 @@ final class AppModel: ObservableObject {
     ///    répond passe en tête ;
     /// 3. si aucune ne répond franchement (réseau lent), on rend la liste
     ///    complète au lecteur et on explique seulement le doute.
-    func resolveStream(for item: MediaItem, library: LibraryStore?) async -> ResolvedStream {
+    /// - Parameter ignoreMemory: ignore l'adresse déjà validée. Utilisé par la
+    ///   relance automatique : si elle ne marche plus, il faut re-sonder.
+    func resolveStream(for item: MediaItem, library: LibraryStore?, ignoreMemory: Bool = false) async -> ResolvedStream {
         let urls: [String]
         do {
             urls = try await playableURLs(for: item)
@@ -304,21 +339,66 @@ final class AppModel: ObservableObject {
             return ResolvedStream(urls: urls, detail: "")
         }
 
-        if let known = library?.knownStream(for: item.id), urls.contains(known) {
+        // Adresse déjà validée pour ce contenu : zapping immédiat, sans sonde.
+        if !ignoreMemory, let known = library?.knownStream(for: item.id), urls.contains(known) {
             var reordered = urls.filter { $0 != known }
             reordered.insert(known, at: 0)
             return ResolvedStream(urls: reordered, detail: "")
         }
 
-        if let index = await StreamProbe.firstPlayable(urls) {
-            let winner = urls[index]
-            library?.rememberStream(winner, for: item.id)
-            var reordered = urls.filter { $0 != winner }
-            reordered.insert(winner, at: 0)
-            return ResolvedStream(urls: reordered, detail: "")
+        let live = item.kind == .live
+        let verdicts = await StreamProbe.scan(urls)
+        // On garde celles qui répondent ET que l'Apple TV sait décoder.
+        let usable = verdicts.filter { $0.usable }
+            .sorted { formatRank($0.format, live: live) < formatRank($1.format, live: live) }
+
+        if let best = usable.first {
+            library?.rememberStream(best.address, for: item.id)
+            var ordered = [best.address]
+            ordered.append(contentsOf: urls.filter { $0 != best.address })
+            log?.info("LECTURE", "\(item.name) · \(best.format.label) retenu")
+            return ResolvedStream(urls: ordered, detail: "")
+        }
+
+        // Le serveur répond, mais en MKV : impossible à décoder sur Apple TV.
+        // Mieux vaut le dire clairement que laisser AVPlayer afficher « Cannot Open ».
+        if verdicts.contains(where: { $0.outcome.isPlayable && $0.format == .matroska }) {
+            return ResolvedStream(
+                urls: [],
+                detail: "Ce titre est envoyé en MKV, un format que l'Apple TV ne décode pas. Choisis une autre version, ou demande une version MP4 à ton fournisseur."
+            )
+        }
+
+        if let code = verdicts.compactMap({ $0.outcome.code }).first {
+            return ResolvedStream(urls: [], detail: refusalReason(code))
         }
 
         return ResolvedStream(urls: urls, detail: "Adresse non confirmée par le serveur")
+    }
+
+    /// Priorité de format : on veut ce que le lecteur affiche le mieux.
+    private func formatRank(_ format: StreamProbe.Format, live: Bool) -> Int {
+        switch format {
+        case .hls: return 0
+        case .ts: return live ? 1 : 1
+        case .mp4: return live ? 2 : 0
+        case .other: return 3
+        case .matroska: return 9
+        case .unknown: return 4
+        }
+    }
+
+    private func refusalReason(_ code: Int) -> String {
+        switch code {
+        case 401, 403:
+            return "Le serveur refuse l'accès (code \(code)). Vérifie que l'abonnement est actif."
+        case 404, 410:
+            return "Ce fichier n'existe plus chez le serveur (code \(code))."
+        case 500...599:
+            return "Le serveur de ton fournisseur est momentanément en panne (code \(code))."
+        default:
+            return "Le serveur a répondu par une erreur \(code)."
+        }
     }
 
     func details(for item: MediaItem) async -> MediaDetails {
