@@ -52,9 +52,9 @@ struct HomeHubView: View {
                 footer
                     .frame(height: 44)
             }
-            .padding(.horizontal, 56)
-            .padding(.top, 40)
-            .padding(.bottom, 40)
+            .padding(.horizontal, 48)
+            .padding(.top, 38)
+            .padding(.bottom, 38)
         }
         .navigationTitle("")
         .defaultFocus($focusedAction, "card|live")
@@ -146,7 +146,7 @@ struct HomeHubView: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
                 }
-                .frame(height: 360)
+                .frame(height: 376)
                 .onChange(of: scrollTick) { _, tick in
                     withAnimation(.easeOut(duration: 0.25)) {
                         proxy.scrollTo(tick > 0 ? "row|bottom" : "row|top", anchor: .top)
@@ -197,7 +197,7 @@ struct HomeHubView: View {
             }
             .foregroundStyle(isFocused || isSelected ? Color(hex: 0x0A2044) : .white)
             .padding(.horizontal, 16)
-            .frame(height: 58)
+            .frame(height: 56)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 10)
@@ -289,9 +289,14 @@ struct HomeHubView: View {
     }
 
     private var cardsRow: some View {
-        HStack(spacing: 18) {
-            ForEach(cards) { entry in
-                card(title: entry.title, icon: entry.icon, key: entry.id, route: entry.route)
+        GeometryReader { geo in
+            let spacing: CGFloat = 16
+            let width = max(120, (geo.size.width - spacing * CGFloat(cards.count - 1)) / CGFloat(cards.count))
+            HStack(spacing: spacing) {
+                ForEach(cards) { entry in
+                    card(title: entry.title, icon: entry.icon, key: entry.id, route: entry.route)
+                        .frame(width: width)
+                }
             }
         }
     }
@@ -340,11 +345,13 @@ struct HomeHubView: View {
     private func artwork(for key: String) -> some View {
         let url: String = {
             switch key {
+            case "live":
+                return model.filtered(kind: .live,
+                                      sort: settings.settings.sortMode,
+                                      radio: settings.settings.tvRadio).first?.logo ?? ""
             case "vod": return model.filtered(kind: .vod).first?.logo ?? ""
             case "series": return model.filtered(kind: .series).first?.logo ?? ""
-            default: return model.filtered(kind: .live,
-                                           sort: settings.settings.sortMode,
-                                           radio: settings.settings.tvRadio).first?.logo ?? ""
+            default: return ""
             }
         }()
 
@@ -353,12 +360,25 @@ struct HomeHubView: View {
                            startPoint: .topLeading, endPoint: .bottomTrailing)
             if !url.isEmpty {
                 RemoteImage(url: url, contentMode: .fill)
-                    .opacity(0.9)
+                    .opacity(0.92)
             } else {
-                Image(systemName: "tv.fill")
-                    .font(.system(size: 70))
-                    .foregroundStyle(Color.white.opacity(0.22))
+                Image(systemName: symbol(for: key))
+                    .font(.system(size: 86, weight: .light))
+                    .foregroundStyle(Color.white.opacity(0.35))
             }
+        }
+        .clipped()
+    }
+
+    private func symbol(for key: String) -> String {
+        switch key {
+        case "live": return "tv"
+        case "vod": return "play.rectangle"
+        case "series": return "rectangle.stack"
+        case "fav": return "star"
+        case "sources": return "chevron.left.forwardslash.chevron.right"
+        case "settings": return "gearshape"
+        default: return "magnifyingglass"
         }
     }
 

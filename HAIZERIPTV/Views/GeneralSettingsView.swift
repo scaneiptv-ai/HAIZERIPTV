@@ -81,7 +81,7 @@ struct GeneralSettingsView: View {
                         if let onOpenLog {
                             optionRow("Journal technique", value: "Ouvrir") { onOpenLog() }
                         }
-                        optionRow("Version", value: "2.8 (build 28)") { }
+                        optionRow("Version", value: "2.9 (build 29)") { }
                     }
 
                     section("CONFORT") {
