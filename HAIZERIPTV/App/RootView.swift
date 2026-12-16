@@ -26,6 +26,8 @@ struct PlaybackRequest: Identifiable {
     var resumeAt: Double
     /// En-têtes exigés par le portail (Stalker : MAC + jeton). Vide ailleurs.
     var headers: [String: String] = [:]
+    /// Conteneur illisible par AVFoundation : lecture par libVLC.
+    var useVLC: Bool = false
 }
 
 // MARK: - Racine
@@ -85,6 +87,7 @@ struct RootView: View {
                 urls: req.urls,
                 resumeAt: req.resumeAt,
                 headers: req.headers,
+                useVLC: req.useVLC,
                 onClose: { request = nil },
                 onPrevChannel: { zap(reverse: true) },
                 onNextChannel: { zap(reverse: false) },
@@ -98,7 +101,7 @@ struct RootView: View {
             SettingsStoreRef.current = settings
             model.log = log
             player.log = log
-            log.info("APP", "Démarrage HAIZER IPTV 2.16 (build 37) - tvOS")
+            log.info("APP", "Démarrage HAIZER IPTV 2.17 (build 38) - tvOS · AVPlayer + libVLC")
             await model.load(source: settings.activeSource, settings: settings.settings)
             guard !didLaunch else { return }
             didLaunch = true
@@ -194,13 +197,15 @@ struct RootView: View {
                     token: StalkerService.cachedToken(for: source.id))
             }
             if request == nil {
-                request = PlaybackRequest(item: item, urls: resolved.urls, isLive: item.kind == .live, resumeAt: resume, headers: headers)
+                request = PlaybackRequest(item: item, urls: resolved.urls, isLive: item.kind == .live,
+                                          resumeAt: resume, headers: headers, useVLC: resolved.useVLC)
             } else {
                 request?.item = item
                 request?.urls = resolved.urls
                 request?.isLive = item.kind == .live
                 request?.resumeAt = resume
                 request?.headers = headers
+                request?.useVLC = resolved.useVLC
             }
             library.markOpened(item)
             if let source = settings.source(withID: item.sourceID) {
