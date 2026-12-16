@@ -11,6 +11,10 @@ final class AppModel: ObservableObject {
     @Published var errorMessage: String? = nil
 
     private var loadedSourceID: UUID?
+    /// Une synchronisation en cours ne doit plus faire perdre un changement de playlist :
+    /// la demande est mise en attente puis rejouée à la fin du chargement.
+    private var pendingSource: SourceConfig? = nil
+    private var pendingSettings: AppSettings? = nil
     weak var log: LogStore?
 
     // Caches : avec 16 000 chaînes, recalculer le tri à chaque rendu saccadait l'interface.
@@ -31,9 +35,35 @@ final class AppModel: ObservableObject {
         if !force, loadedSourceID == source.id, !items.isEmpty { return }
         // Une seule synchronisation à la fois : deux chargements concurrents
         // (ajout de source + onChange) doublaient la mémoire et faisaient tuer l'app.
-        if isLoading { return }
+        if isLoading {
+            if pendingSource?.id != source.id {
+                pendingSource = source
+                pendingSettings = settings
+                status = "Changement de playlist en attente…"
+            }
+            return
+        }
+
+        // On vide tout de suite la liste précédente : sans cela l'écran continuait
+        // d'afficher les chaînes de la playlist active, comme si rien n'avait changé.
+        if loadedSourceID != source.id {
+            items = []
+            loadedSourceID = nil
+            version += 1
+            filterCache.removeAll()
+            categoryCache.removeAll()
+        }
 
         isLoading = true
+        defer {
+            isLoading = false
+            if let next = pendingSource {
+                pendingSource = nil
+                let nextSettings = pendingSettings ?? settings
+                pendingSettings = nil
+                Task { await self.load(source: next, settings: nextSettings, force: true) }
+            }
+        }
         errorMessage = nil
         status = "Connexion à \(source.displayName)…"
         log?.info("SOURCE", "Synchronisation de \(source.displayName) (\(source.kind.title))")
