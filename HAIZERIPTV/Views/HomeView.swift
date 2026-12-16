@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Accueil hub — reprise de `HomeHubScreen.kt` (Android) :
-/// barre haute + grille de 6 grandes cartes + panneau d'aperçu dynamique à droite.
+/// Accueil — disposition de la maquette Android TV :
+/// barre haute, trois cartes (reprendre / en direct / source) puis 6 tuiles.
 struct HomeHubView: View {
 
     @ObservedObject var model: AppModel
@@ -11,7 +11,8 @@ struct HomeHubView: View {
     var onNavigate: (Route) -> Void
     var onPlay: (MediaItem) -> Void
 
-    @FocusState private var focusedCard: String?
+    @FocusState private var focusedTile: String?
+    @State private var showStreamInfo = false
 
     private var live: [MediaItem] {
         model.filtered(kind: .live, sort: settings.settings.sortMode, radio: settings.settings.tvRadio)
@@ -21,42 +22,62 @@ struct HomeHubView: View {
 
     private var resumeItem: MediaItem? {
         if let id = settings.settings.lastChannelID, let item = model.item(id: id) { return item }
-        return library.data.recents.first.flatMap { model.item(id: $0.id) }
+        if let first = library.data.recents.first, let item = model.item(id: first.id) { return item }
+        return live.first
     }
 
     var body: some View {
         ZStack {
             Palette.background.ignoresSafeArea()
 
-            VStack(alignment: .leading, spacing: 26) {
+            VStack(alignment: .leading, spacing: 24) {
                 topBar
 
-                HStack(alignment: .top, spacing: 28) {
-                    hubGrid
-                        .frame(maxWidth: .infinity, alignment: .topLeading)
-
-                    previewPanel
-                        .frame(width: 470)
+                HStack(spacing: 18) {
+                    resumeCard.frame(maxWidth: .infinity)
+                    nowPlayingCard.frame(maxWidth: .infinity)
+                    sourceCard.frame(maxWidth: .infinity)
                 }
+                .frame(height: 292)
+
+                HStack(spacing: 16) {
+                    tile("live", "LIVE TV", "tv.fill", Palette.focusCyan) { onNavigate(.live) }
+                    tile("vod", "VOD", "play.fill", Palette.textPrimary) { onNavigate(.vod) }
+                    tile("series", "SÉRIES", "film.fill", Palette.textPrimary) { onNavigate(.series) }
+                    tile("fav", "FAVORIS &\nRÉCENTS", "star.fill", Palette.textPrimary) { onNavigate(.favorites) }
+                    tile("sources", "SOURCES", "chevron.left.forwardslash.chevron.right", Palette.textPrimary) { onNavigate(.sources) }
+                    tile("settings", "RÉGLAGES", "gearshape.fill", Palette.textPrimary) { onNavigate(.settings) }
+                }
+                .frame(height: 186)
 
                 Spacer(minLength: 0)
 
                 HStack {
-                    TVHintBar(text: "OK : ouvrir la section · Menu : retour")
-                    Spacer()
-                    if model.isLoading {
-                        HStack(spacing: 10) {
-                            ProgressView().scaleEffect(0.7)
-                            Text("Synchronisation…")
-                                .font(.system(size: 15, weight: .medium))
-                                .foregroundStyle(Palette.textMuted)
+                    if settings.activeSource == nil {
+                        Text("Ajoute une source : OK sur SOURCES")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(Palette.amberBright)
+                    } else if model.isLoading {
+                        HStack(spacing: 8) {
+                            ProgressView().scaleEffect(0.6)
+                            Text("Synchronisation…").font(.system(size: 14)).foregroundStyle(Palette.textMuted)
                         }
+                    } else if let error = model.errorMessage {
+                        Text(error).font(.system(size: 14)).foregroundStyle(Palette.rose).lineLimit(1)
                     }
+                    Spacer()
+                    Text("\(live.count) chaînes · \(films.count) films · \(series.count) séries")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(Palette.textMuted)
                 }
             }
-            .padding(.horizontal, 60)
-            .padding(.top, 40)
-            .padding(.bottom, 28)
+            .padding(.horizontal, 54)
+            .padding(.top, 34)
+            .padding(.bottom, 22)
+
+            if showStreamInfo {
+                streamInfoOverlay
+            }
         }
         .navigationTitle("")
     }
@@ -64,298 +85,248 @@ struct HomeHubView: View {
     // MARK: Barre haute
 
     private var topBar: some View {
-        HStack(alignment: .center, spacing: 20) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("HAIZER IPTV")
-                    .font(.system(size: 40, weight: .black))
-                    .foregroundStyle(Palette.textPrimary)
-                HStack(spacing: 10) {
-                    Text("IPTV · 10-FOOT UI")
-                        .font(.system(size: 13, weight: .heavy))
-                        .foregroundStyle(Palette.focusPillText)
-                        .padding(.horizontal, 9).padding(.vertical, 3)
-                        .background(Palette.focusPill, in: Capsule())
-                    Text(model.status.isEmpty ? "Prêt" : model.status)
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(Palette.textMuted)
-                }
+        HStack(spacing: 14) {
+            HStack(spacing: 3) {
+                Text("HAIZER").font(.system(size: 28, weight: .black)).foregroundStyle(Palette.textPrimary)
+                Text("IPTV").font(.system(size: 28, weight: .black)).foregroundStyle(Palette.focusCyan)
             }
+
+            Text("GOOGLE TV")
+                .font(.system(size: 13, weight: .heavy))
+                .foregroundStyle(Palette.focusPillText)
+                .padding(.horizontal, 12).padding(.vertical, 5)
+                .background(Palette.focusCyan, in: Capsule())
+
+            antiCoupurePill
 
             Spacer()
 
-            sourcePill
-
-            Button { onNavigate(.search) } label: {
-                pillLabel("Recherche", "magnifyingglass")
-            }
-            .buttonStyle(.card)
-
-            Button { onNavigate(.settings) } label: {
-                pillLabel("Réglages", "gearshape")
-            }
-            .buttonStyle(.card)
-
-            Button {
-                settings.settings.autoFailover.toggle()
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "bolt.horizontal.circle")
-                        .font(.system(size: 17, weight: .bold))
-                    Text(settings.settings.autoFailover ? "ANTI-COUPURE ON" : "ANTI-COUPURE OFF")
-                        .font(.system(size: 14, weight: .heavy))
-                }
-                .foregroundStyle(settings.settings.autoFailover ? Palette.focusPillText : Palette.textSecondary)
-                .padding(.horizontal, 16).padding(.vertical, 10)
-                .background(settings.settings.autoFailover ? Palette.emerald : Palette.glassElevated, in: Capsule())
-            }
-            .buttonStyle(.card)
+            TVPillButton(icon: "magnifyingglass", title: "Recherche") { onNavigate(.search) }
+            TVPillButton(icon: "gearshape", title: "Réglages") { onNavigate(.settings) }
+            TVPillButton(icon: "info.circle", title: "Flux") { showStreamInfo = true }
+            TVClock()
         }
     }
 
-    private var sourcePill: some View {
-        Button { onNavigate(.sources) } label: {
-            HStack(spacing: 10) {
-                Image(systemName: settings.activeSource == nil ? "exclamationmark.triangle.fill" : "antenna.radiowaves.left.and.right")
-                    .font(.system(size: 16, weight: .bold))
-                    .foregroundStyle(settings.activeSource == nil ? Palette.amberBright : Palette.emerald)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(settings.activeSource?.displayName ?? "AUCUNE SOURCE")
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundStyle(Palette.textPrimary)
-                        .lineLimit(1)
-                    Text(settings.activeSource == nil ? "OK pour ajouter une source" : "ACTIF")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Palette.textMuted)
-                }
+    private var antiCoupurePill: some View {
+        Button {
+            settings.settings.autoFailover.toggle()
+        } label: {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(settings.settings.autoFailover ? Palette.emerald : Palette.rose)
+                    .frame(width: 9, height: 9)
+                Text("Anti-Coupure").font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(Palette.textPrimary)
+                Text(settings.settings.autoFailover ? "ON" : "OFF")
+                    .font(.system(size: 13, weight: .heavy))
+                    .foregroundStyle(Palette.focusPillText)
+                    .padding(.horizontal, 9).padding(.vertical, 3)
+                    .background(Palette.focusCyan, in: Capsule())
             }
-            .padding(.horizontal, 16).padding(.vertical, 9)
-            .glassPanel(radius: 20)
+            .padding(.horizontal, 14).padding(.vertical, 9)
+            .background(Color(hex: 0x16243D).opacity(0.92), in: Capsule())
+            .overlay(Capsule().stroke(Color(hex: 0x2E4568), lineWidth: 1))
         }
         .buttonStyle(.card)
     }
 
-    private func pillLabel(_ title: String, _ symbol: String) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: symbol).font(.system(size: 16, weight: .bold))
-            Text(title).font(.system(size: 15, weight: .bold))
-        }
-        .foregroundStyle(Palette.textSecondary)
-        .padding(.horizontal, 16).padding(.vertical, 10)
-        .glassPanel(radius: 20)
-    }
+    // MARK: Cartes du haut
 
-    // MARK: Grille
+    private var resumeCard: some View {
+        Button {
+            if let item = resumeItem { onPlay(item) }
+        } label: {
+            VStack(spacing: 12) {
+                Image(systemName: "play.fill")
+                    .font(.system(size: 30, weight: .bold))
+                    .foregroundStyle(Palette.textPrimary)
+                    .frame(width: 84, height: 84)
+                    .background(Circle().fill(Color(hex: 0x1B2E4D).opacity(0.9)))
+                    .overlay(Circle().stroke(Palette.textMuted.opacity(0.4), lineWidth: 2))
 
-    private var hubGrid: some View {
-        VStack(spacing: 18) {
-            HStack(spacing: 18) {
-                hubCard(id: "live", title: "CHAÎNES LIVE TV", count: live.count,
-                        detail: "DIRECT HD / 4K", symbol: "tv.fill", accent: Palette.focusCyan) {
-                    onNavigate(.live)
-                }
-                hubCard(id: "vod", title: "FILMS VOD", count: films.count,
-                        detail: "Films & sagas", symbol: "film.fill", accent: Palette.azure) {
-                    onNavigate(.vod)
-                }
-                hubCard(id: "series", title: "SÉRIES", count: series.count,
-                        detail: "Saisons & épisodes", symbol: "play.rectangle.on.rectangle.fill", accent: Palette.amberBright) {
-                    onNavigate(.series)
-                }
-            }
-
-            HStack(spacing: 18) {
-                hubCard(id: "favorites", title: "FAVORIS & RÉCENTS", count: library.data.favorites.count,
-                        detail: "Reprise de lecture", symbol: "star.fill", accent: Palette.amber) {
-                    onNavigate(.favorites)
-                }
-                hubCard(id: "sources", title: "MES SOURCES", count: settings.sources.count,
-                        detail: "Playlist, portail, MAC", symbol: "externaldrive.fill", accent: Palette.emerald) {
-                    onNavigate(.sources)
-                }
-                hubCard(id: "settings", title: "PROTECTION & FILTRES", count: settings.settings.adultFilter ? 1 : 0,
-                        detail: settings.settings.adultFilter ? "Filtre Adulte (-18) actif" : "Filtres FR/AR & -18",
-                        symbol: "shield.lefthalf.filled", accent: Palette.rose) {
-                    onNavigate(.settings)
-                }
-            }
-
-            if let resumeItem {
-                resumeCard(resumeItem)
-            }
-
-            if let error = model.errorMessage {
-                errorCard(error)
-            }
-        }
-    }
-
-    private func hubCard(id: String, title: String, count: Int, detail: String,
-                         symbol: String, accent: Color, action: @escaping () -> Void) -> some View {
-        let isFocused = focusedCard == id
-        return Button(action: action) {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .top) {
-                    Image(systemName: symbol)
-                        .font(.system(size: 30, weight: .semibold))
-                        .foregroundStyle(isFocused ? Palette.focusPill : accent)
-                    Spacer()
-                    Text("\(count)")
-                        .font(.system(size: 34, weight: .black))
-                        .foregroundStyle(isFocused ? Palette.focusPill : Palette.textPrimary)
-                }
-                Spacer(minLength: 8)
-                Text(title)
-                    .font(.system(size: 19, weight: .heavy))
-                    .foregroundStyle(isFocused ? Palette.focusPill : Palette.textPrimary)
-                    .lineLimit(1).minimumScaleFactor(0.8)
-                Text(detail)
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(isFocused ? Palette.focusPill.opacity(0.85) : Palette.textMuted)
+                Text("REPRENDRE DIRECT")
+                    .font(.system(size: 20, weight: .heavy))
+                    .foregroundStyle(Palette.textPrimary)
+                Text(resumeItem.map { "Continuez à regarder \($0.name)" } ?? "Aucune lecture en cours")
+                    .font(.system(size: 15))
+                    .foregroundStyle(Palette.textSecondary)
                     .lineLimit(1)
+                Spacer(minLength: 0)
+                if let item = resumeItem {
+                    Text(resumeTime(item))
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(Palette.textMuted)
+                    TVProgressBar(value: progressOf(item))
+                }
             }
             .padding(20)
-            .frame(height: 190, alignment: .leading)
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(cardBackground)
+        }
+        .buttonStyle(.card)
+    }
+
+    private var nowPlayingCard: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if live.isEmpty {
+                Spacer()
+                Text("Aucune chaîne chargée")
+                    .font(.system(size: 15)).foregroundStyle(Palette.textMuted)
+                    .frame(maxWidth: .infinity)
+                Spacer()
+            } else {
+                ForEach(Array(live.prefix(4))) { item in
+                    Button { onPlay(item) } label: {
+                        HStack(spacing: 12) {
+                            MediaLogo(url: item.logo, name: item.name, size: CGSize(width: 62, height: 46))
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(item.name)
+                                    .font(.system(size: 17, weight: .bold))
+                                    .foregroundStyle(Palette.textPrimary)
+                                    .lineLimit(1)
+                                Text(item.currentProgram.isEmpty ? "now: en direct" : "now: \(item.currentProgram)")
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(Palette.textMuted)
+                                    .lineLimit(1)
+                                TVProgressBar(value: 0.35, height: 4)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.vertical, 3)
+                    }
+                    .buttonStyle(.card)
+                }
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(cardBackground)
+    }
+
+    private var sourceCard: some View {
+        VStack(spacing: 10) {
+            Text("X")
+                .font(.system(size: 32, weight: .black))
+                .foregroundStyle(Palette.textPrimary)
+                .frame(width: 64, height: 64)
+                .background(RoundedRectangle(cornerRadius: 16).fill(Color(hex: 0x1B2E4D)))
+            Text("XTREAM READY")
+                .font(.system(size: 20, weight: .heavy))
+                .foregroundStyle(Palette.textPrimary)
+            HStack(spacing: 7) {
+                Image(systemName: settings.activeSource == nil ? "xmark.circle.fill" : "checkmark.circle.fill")
+                    .font(.system(size: 15, weight: .bold))
+                Text(settings.activeSource == nil ? "Non connecté" : "Connecté")
+                    .font(.system(size: 15, weight: .semibold))
+            }
+            .foregroundStyle(settings.activeSource == nil ? Palette.rose : Palette.emerald)
+
+            Text("Source: \(settings.activeSource?.kind.title ?? "—")")
+                .font(.system(size: 14)).foregroundStyle(Palette.textSecondary).lineLimit(1)
+            Text("Playlist: \(live.count + films.count + series.count) ch")
+                .font(.system(size: 14)).foregroundStyle(Palette.textMuted)
+            Spacer(minLength: 0)
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(cardBackground)
+    }
+
+    private var cardBackground: some View {
+        RoundedRectangle(cornerRadius: 20)
+            .fill(
+                LinearGradient(
+                    colors: [Color(hex: 0x14304F).opacity(0.95), Color(hex: 0x0A1B33).opacity(0.95)],
+                    startPoint: .top, endPoint: .bottom
+                )
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 20)
+                    .stroke(Color(hex: 0x2B4A73).opacity(0.7), lineWidth: 1)
+            )
+    }
+
+    // MARK: Tuiles
+
+    private func tile(_ id: String, _ label: String, _ icon: String, _ iconColor: Color,
+                      action: @escaping () -> Void) -> some View {
+        let isFocused = focusedTile == id
+        return Button(action: action) {
+            VStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.system(size: 34, weight: .semibold))
+                    .foregroundStyle(iconColor)
+                Text(label)
+                    .font(.system(size: 17, weight: .heavy))
+                    .foregroundStyle(Palette.textPrimary)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(
                 RoundedRectangle(cornerRadius: 22)
-                    .fill(isFocused ? Palette.focusCyan.opacity(0.92) : Palette.glass)
+                    .fill(
+                        LinearGradient(
+                            colors: [Color(hex: 0x1C3350).opacity(0.95), Color(hex: 0x0B1B33).opacity(0.95)],
+                            startPoint: .topLeading, endPoint: .bottomTrailing
+                        )
+                    )
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 22)
-                    .stroke(isFocused ? Palette.focusPill : Palette.border, lineWidth: isFocused ? 3 : 1)
+                    .stroke(isFocused ? Palette.focusCyan : Color(hex: 0x2B4A73).opacity(0.6),
+                            lineWidth: isFocused ? 3 : 1)
             )
+            .shadow(color: isFocused ? Palette.focusCyan.opacity(0.45) : .clear, radius: 18)
         }
         .buttonStyle(.plain)
-        .focused($focusedCard, equals: id)
+        .focused($focusedTile, equals: id)
     }
 
-    private func resumeCard(_ item: MediaItem) -> some View {
-        let progress = library.progress(for: item.id)
-        return Button { onPlay(item) } label: {
-            HStack(spacing: 18) {
-                MediaLogo(url: item.logo, name: item.name, size: CGSize(width: 112, height: 64))
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("REPRENDRE")
-                        .font(.system(size: 12, weight: .heavy))
-                        .foregroundStyle(Palette.amberBright)
-                    Text(item.name)
-                        .font(.system(size: 20, weight: .bold))
-                        .foregroundStyle(Palette.textPrimary)
-                        .lineLimit(1)
-                    Text(progress > 2 ? "Reprendre à \(timecode(progress))" : "Lancer la lecture")
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(Palette.textMuted)
+    // MARK: Superposition infos flux
+
+    private var streamInfoOverlay: some View {
+        ZStack {
+            Color.black.opacity(0.6).ignoresSafeArea()
+            VStack(alignment: .leading, spacing: 14) {
+                Text("FLUX EN COURS")
+                    .font(.system(size: 18, weight: .heavy)).foregroundStyle(Palette.focusCyan)
+                Text(resumeItem?.name ?? "—")
+                    .font(.system(size: 24, weight: .bold)).foregroundStyle(Palette.textPrimary)
+                Text(resumeItem?.url ?? "Aucune URL")
+                    .font(.system(size: 15, design: .monospaced))
+                    .foregroundStyle(Palette.textSecondary)
+                    .lineLimit(4)
+                if let backups = resumeItem?.backups, !backups.isEmpty {
+                    Text("\(backups.count) flux de secours disponibles")
+                        .font(.system(size: 14)).foregroundStyle(Palette.textMuted)
                 }
-                Spacer()
-                Image(systemName: "play.fill")
-                    .font(.system(size: 22, weight: .bold))
-                    .foregroundStyle(Palette.focusPillText)
-                    .padding(14)
-                    .background(Palette.focusPill, in: Circle())
+                Button("Fermer") { showStreamInfo = false }
+                    .buttonStyle(.card)
+                    .padding(.top, 6)
             }
-            .padding(18)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(28)
+            .frame(width: 760, alignment: .leading)
             .glassPanel(radius: 22, strong: true)
         }
-        .buttonStyle(.card)
     }
 
-    private func timecode(_ seconds: Double) -> String {
-        let total = Int(seconds.rounded())
+    // MARK: Aides
+
+    private func progressOf(_ item: MediaItem) -> Double {
+        if let ref = library.data.recents.first(where: { $0.id == item.id }), ref.progress > 0 {
+            return ref.progress
+        }
+        let seconds = library.progress(for: item.id)
+        return seconds > 0 ? min(1, seconds / 5400) : 0
+    }
+
+    private func resumeTime(_ item: MediaItem) -> String {
+        let seconds = library.progress(for: item.id)
+        guard seconds > 2 else { return "—" }
+        let total = Int(seconds)
         return String(format: "%02d:%02d", total / 60, total % 60)
-    }
-
-    private func errorCard(_ message: String) -> some View {
-        HStack(spacing: 14) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 24)).foregroundStyle(Palette.amberBright)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Source indisponible")
-                    .font(.system(size: 17, weight: .bold))
-                    .foregroundStyle(Palette.textPrimary)
-                Text(message)
-                    .font(.system(size: 14))
-                    .foregroundStyle(Palette.textSecondary)
-                    .lineLimit(2)
-            }
-            Spacer()
-            Button("Sources") { onNavigate(.sources) }.buttonStyle(.card)
-        }
-        .padding(18)
-        .glassPanel(radius: 18)
-    }
-
-    // MARK: Panneau d'aperçu dynamique
-
-    private var previewPanel: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            TVSectionTitle(text: "APERÇU", accent: Palette.amberBright)
-
-            let highlighted = previewItem
-            ZStack {
-                RoundedRectangle(cornerRadius: 20).fill(Palette.glassElevated)
-                if let item = highlighted {
-                    VStack(spacing: 12) {
-                        MediaLogo(url: item.logo, name: item.name, size: CGSize(width: 300, height: 170))
-                        Text(item.name)
-                            .font(.system(size: 20, weight: .bold))
-                            .foregroundStyle(Palette.textPrimary)
-                            .multilineTextAlignment(.center)
-                            .lineLimit(2)
-                        Text(item.category)
-                            .font(.system(size: 14, weight: .medium))
-                            .foregroundStyle(Palette.textMuted)
-                            .lineLimit(1)
-                    }
-                    .padding(18)
-                } else {
-                    VStack(spacing: 10) {
-                        Image(systemName: "sparkles.tv")
-                            .font(.system(size: 40))
-                            .foregroundStyle(Palette.textMuted)
-                        Text("Aucun contenu chargé")
-                            .font(.system(size: 16, weight: .medium))
-                            .foregroundStyle(Palette.textMuted)
-                    }
-                }
-            }
-            .frame(height: 320)
-
-            Text(previewHint)
-                .font(.system(size: 14))
-                .foregroundStyle(Palette.textSecondary)
-                .lineLimit(3)
-
-            Spacer(minLength: 0)
-        }
-        .frame(maxHeight: .infinity, alignment: .top)
-        .padding(20)
-        .glassPanel(radius: 24)
-    }
-
-    private var previewItem: MediaItem? {
-        switch focusedCard {
-        case "live": return live.first
-        case "vod": return films.first
-        case "series": return series.first
-        case "favorites": return resumeItem
-        default: return live.first ?? films.first ?? series.first
-        }
-    }
-
-    private var previewHint: String {
-        switch focusedCard {
-        case "live": return "Lancer le Direct TV : \(live.count) chaînes dans \(Set(live.map(\.category)).count) catégories."
-        case "vod": return "\(films.count) films disponibles dans le catalogue VOD."
-        case "series": return "\(series.count) séries, avec saisons et épisodes."
-        case "favorites": return "\(library.data.favorites.count) favoris et \(library.data.recents.count) lectures récentes."
-        case "sources": return "Gérer ou renommer la source active."
-        case "settings": return "Protection, filtres FR/AR, filtre adulte (-18) et confort."
-        default:
-            if settings.activeSource == nil {
-                return "Ajoute une source IPTV (Xtream Codes, M3U ou Stalker) pour commencer."
-            }
-            return "Accès rapide à la dernière chaîne et à toutes les sections."
-        }
     }
 }

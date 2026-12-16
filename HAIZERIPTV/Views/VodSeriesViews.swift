@@ -10,65 +10,11 @@ struct VodView: View {
 
     var onPlay: (MediaItem) -> Void
     var onOpen: (MediaItem) -> Void
-
-    @State private var category: String = ""
-
-    private var categories: [Category] {
-        model.categories(kind: .vod, hidden: library.data.hiddenCategories, sort: .original, radio: .all)
-    }
-
-    private var items: [MediaItem] {
-        var list = model.filtered(kind: .vod)
-        if !category.isEmpty { list = list.filter { $0.category == category } }
-        return list.filter { !library.isHidden($0.category) }
-    }
+    var onSearch: () -> Void = {}
 
     var body: some View {
-        ZStack {
-            Palette.background.ignoresSafeArea()
-            VStack(alignment: .leading, spacing: 20) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Films").font(.system(size: 40, weight: .bold))
-                        Text("\(items.count) titres").font(.system(size: 18)).foregroundStyle(.white.opacity(0.55))
-                    }
-                    Spacer()
-                }
-                ChipRow(categories: categories, selection: $category)
-                if model.isLoading {
-                    LoadingState(text: "Chargement du catalogue…")
-                } else if items.isEmpty {
-                    MessageState(symbol: "film", title: "Aucun film",
-                                 message: "Cette source ne propose pas de VOD, ou la catégorie est vide.")
-                } else {
-                    grid
-                }
-            }
-            .padding(.horizontal, 60)
-            .padding(.vertical, 40)
-        }
-        .navigationTitle("Films")
-    }
-
-    private var grid: some View {
-        ScrollView {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 22), count: 5), spacing: 26) {
-                ForEach(items) { item in
-                    Button { onOpen(item) } label: {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Poster(url: item.logo, name: item.name, width: 220, height: 312)
-                            Text(item.name).font(.system(size: 17, weight: .semibold)).lineLimit(1)
-                                .frame(width: 220, alignment: .leading)
-                            Text([item.year, item.rating].filter { !$0.isEmpty }.joined(separator: " · "))
-                                .font(.system(size: 14)).foregroundStyle(.white.opacity(0.5))
-                                .frame(width: 220, alignment: .leading)
-                        }
-                    }
-                    .buttonStyle(.card)
-                }
-            }
-            .padding(.vertical, 8)
-        }
+        CatalogScreen(kind: .vod, model: model, settings: settings, library: library,
+                      onPlay: onPlay, onOpen: onOpen, onSearch: onSearch)
     }
 }
 
@@ -91,6 +37,7 @@ struct VodDetailView: View {
                     Poster(url: item.logo, name: item.name, width: 300, height: 430)
                     VStack(alignment: .leading, spacing: 18) {
                         Text(item.name).font(.system(size: 40, weight: .bold))
+                            .foregroundStyle(Palette.textPrimary)
                         HStack(spacing: 14) {
                             if let year = details?.year, !year.isEmpty { tag(year) }
                             if let rating = details?.rating, !rating.isEmpty { tag("★ \(rating)") }
@@ -99,15 +46,15 @@ struct VodDetailView: View {
                         }
                         Text(details?.plot ?? item.plot)
                             .font(.system(size: 20))
-                            .foregroundStyle(.white.opacity(0.8))
+                            .foregroundStyle(Palette.textSecondary)
                             .lineLimit(8)
                         if let cast = details?.cast, !cast.isEmpty {
                             Text("Avec : " + cast.prefix(6).joined(separator: ", "))
-                                .font(.system(size: 17)).foregroundStyle(.white.opacity(0.6))
+                                .font(.system(size: 17)).foregroundStyle(Palette.textMuted)
                         }
                         if let director = details?.director, !director.isEmpty {
                             Text("Réalisation : \(director)")
-                                .font(.system(size: 17)).foregroundStyle(.white.opacity(0.6))
+                                .font(.system(size: 17)).foregroundStyle(Palette.textMuted)
                         }
                         HStack(spacing: 18) {
                             Button {
@@ -131,7 +78,7 @@ struct VodDetailView: View {
                         .padding(.top, 6)
                         if library.progress(for: item.id) > 0 {
                             Text("Reprise à \(Int(library.progress(for: item.id) / 60)) min")
-                                .font(.system(size: 16)).foregroundStyle(Palette.green)
+                                .font(.system(size: 16)).foregroundStyle(Palette.focusCyan)
                         }
                     }
                     Spacer()
@@ -142,14 +89,15 @@ struct VodDetailView: View {
         .task {
             details = await model.details(for: item)
         }
-        .navigationTitle(item.name)
+        .navigationTitle("")
     }
 
     private func tag(_ text: String) -> some View {
         Text(text)
             .font(.system(size: 16, weight: .medium))
+            .foregroundStyle(Palette.textSecondary)
             .padding(.horizontal, 12).padding(.vertical, 6)
-            .background(Palette.card, in: Capsule())
+            .background(Color(hex: 0x16243D), in: Capsule())
     }
 }
 
@@ -163,58 +111,11 @@ struct SeriesView: View {
 
     var onPlay: (MediaItem) -> Void
     var onOpen: (MediaItem) -> Void
-
-    @State private var category: String = ""
-
-    private var categories: [Category] {
-        model.categories(kind: .series, hidden: library.data.hiddenCategories, sort: .original, radio: .all)
-    }
-
-    private var items: [MediaItem] {
-        var list = model.filtered(kind: .series)
-        if !category.isEmpty { list = list.filter { $0.category == category } }
-        return list.filter { !library.isHidden($0.category) }
-    }
+    var onSearch: () -> Void = {}
 
     var body: some View {
-        ZStack {
-            Palette.background.ignoresSafeArea()
-            VStack(alignment: .leading, spacing: 20) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Séries").font(.system(size: 40, weight: .bold))
-                        Text("\(items.count) séries").font(.system(size: 18)).foregroundStyle(.white.opacity(0.55))
-                    }
-                    Spacer()
-                }
-                ChipRow(categories: categories, selection: $category)
-                if model.isLoading {
-                    LoadingState(text: "Chargement des séries…")
-                } else if items.isEmpty {
-                    MessageState(symbol: "play.rectangle.on.rectangle", title: "Aucune série",
-                                 message: "Cette source ne propose pas de séries.")
-                } else {
-                    ScrollView {
-                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 22), count: 5), spacing: 26) {
-                            ForEach(items) { item in
-                                Button { onOpen(item) } label: {
-                                    VStack(alignment: .leading, spacing: 8) {
-                                        Poster(url: item.logo, name: item.name, width: 220, height: 312)
-                                        Text(item.name).font(.system(size: 17, weight: .semibold)).lineLimit(1)
-                                            .frame(width: 220, alignment: .leading)
-                                    }
-                                }
-                                .buttonStyle(.card)
-                            }
-                        }
-                        .padding(.vertical, 8)
-                    }
-                }
-            }
-            .padding(.horizontal, 60)
-            .padding(.vertical, 40)
-        }
-        .navigationTitle("Séries")
+        CatalogScreen(kind: .series, model: model, settings: settings, library: library,
+                      onPlay: onPlay, onOpen: onOpen, onSearch: onSearch)
     }
 }
 
@@ -246,20 +147,19 @@ struct SeriesDetailView: View {
                     Poster(url: item.logo, name: item.name, width: 220, height: 312)
                     VStack(alignment: .leading, spacing: 12) {
                         Text(item.name).font(.system(size: 38, weight: .bold))
+                            .foregroundStyle(Palette.textPrimary)
                         if let plot = details?.plot, !plot.isEmpty {
-                            Text(plot).font(.system(size: 19)).foregroundStyle(.white.opacity(0.78)).lineLimit(5)
+                            Text(plot).font(.system(size: 19)).foregroundStyle(Palette.textSecondary).lineLimit(5)
                         } else if !item.plot.isEmpty {
-                            Text(item.plot).font(.system(size: 19)).foregroundStyle(.white.opacity(0.78)).lineLimit(5)
+                            Text(item.plot).font(.system(size: 19)).foregroundStyle(Palette.textSecondary).lineLimit(5)
                         }
-                        HStack(spacing: 12) {
-                            if let cast = details?.cast, !cast.isEmpty {
-                                Text("Avec : " + cast.prefix(5).joined(separator: ", "))
-                                    .font(.system(size: 16)).foregroundStyle(.white.opacity(0.55))
-                            }
+                        if let cast = details?.cast, !cast.isEmpty {
+                            Text("Avec : " + cast.prefix(5).joined(separator: ", "))
+                                .font(.system(size: 16)).foregroundStyle(Palette.textMuted)
                         }
                         if details == nil {
                             HStack(spacing: 10) { ProgressView().scaleEffect(0.7); Text("Chargement des épisodes…") }
-                                .font(.system(size: 16)).foregroundStyle(.white.opacity(0.6))
+                                .font(.system(size: 16)).foregroundStyle(Palette.textMuted)
                         }
                     }
                     Spacer()
@@ -273,10 +173,10 @@ struct SeriesDetailView: View {
                                     Text("Saison \(value)")
                                         .font(.system(size: 17, weight: season == value ? .bold : .medium))
                                         .padding(.horizontal, 18).padding(.vertical, 9)
-                                        .background(season == value ? Palette.green.opacity(0.9) : Palette.card, in: Capsule())
-                                        .foregroundStyle(season == value ? .black : .white)
+                                        .background(season == value ? Palette.focusPill : Color(hex: 0x16243D), in: Capsule())
+                                        .foregroundStyle(season == value ? Palette.focusPillText : Palette.textSecondary)
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.card)
                             }
                         }
                         .padding(.vertical, 4)
@@ -299,23 +199,29 @@ struct SeriesDetailView: View {
                                 HStack(spacing: 16) {
                                     Text("S\(episode.season)E\(episode.episode)")
                                         .font(.system(size: 17, weight: .bold))
-                                        .foregroundStyle(Palette.green)
+                                        .foregroundStyle(Palette.focusCyan)
                                         .frame(width: 90, alignment: .leading)
                                     VStack(alignment: .leading, spacing: 3) {
-                                        Text(episode.title).font(.system(size: 19, weight: .semibold))
+                                        Text(episode.title)
+                                            .font(.system(size: 19, weight: .semibold))
+                                            .foregroundStyle(Palette.textPrimary)
                                         if !episode.plot.isEmpty {
                                             Text(episode.plot).font(.system(size: 15))
-                                                .foregroundStyle(.white.opacity(0.55)).lineLimit(1)
+                                                .foregroundStyle(Palette.textMuted).lineLimit(1)
                                         }
                                     }
                                     Spacer()
                                     if !episode.durationLabel.isEmpty {
                                         Text(episode.durationLabel).font(.system(size: 15))
-                                            .foregroundStyle(.white.opacity(0.5))
+                                            .foregroundStyle(Palette.textMuted)
                                     }
-                                    Image(systemName: "play.circle.fill").font(.system(size: 24))
+                                    Image(systemName: "play.circle.fill")
+                                        .font(.system(size: 24))
+                                        .foregroundStyle(Palette.textSecondary)
                                 }
                                 .padding(.horizontal, 18).padding(.vertical, 12)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(Color(hex: 0x0B1B33).opacity(0.7), in: RoundedRectangle(cornerRadius: 12))
                             }
                             .buttonStyle(.card)
                         }
@@ -323,14 +229,14 @@ struct SeriesDetailView: View {
                     .padding(.vertical, 6)
                 }
             }
-            .padding(.horizontal, 60)
-            .padding(.vertical, 40)
+            .padding(.horizontal, 54)
+            .padding(.vertical, 32)
         }
         .task {
             let loaded = await model.details(for: item)
             details = loaded
             season = Set(loaded.episodes.map { $0.season }).sorted().first ?? 1
         }
-        .navigationTitle(item.name)
+        .navigationTitle("")
     }
 }

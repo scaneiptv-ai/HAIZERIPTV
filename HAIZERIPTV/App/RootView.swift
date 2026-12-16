@@ -92,7 +92,7 @@ struct RootView: View {
         .task {
             SettingsStoreRef.current = settings
             model.log = log
-            log.info("APP", "Démarrage HAIZER IPTV 2.2 (build 22) - tvOS")
+            log.info("APP", "Démarrage HAIZER IPTV 2.3 (build 23) - tvOS")
             await model.load(source: settings.activeSource, settings: settings.settings)
             guard !didLaunch else { return }
             didLaunch = true
@@ -115,11 +115,13 @@ struct RootView: View {
         case .vod:
             VodView(model: model, settings: settings, library: library,
                     onPlay: { play($0) },
-                    onOpen: { path.append(.vodDetail($0)) })
+                    onOpen: { path.append(.vodDetail($0)) },
+                    onSearch: { path.append(.search) })
         case .series:
             SeriesView(model: model, settings: settings, library: library,
                        onPlay: { play($0) },
-                       onOpen: { path.append(.seriesDetail($0)) })
+                       onOpen: { path.append(.seriesDetail($0)) },
+                       onSearch: { path.append(.search) })
         case .vodDetail(let item):
             VodDetailView(item: item, model: model, library: library) { play($0) }
         case .seriesDetail(let item):

@@ -132,7 +132,7 @@ struct SourcesView: View {
                     settings.activate(source)
                     onChanged()
                 }
-                rowButton("Modifier", "pencil") {
+                rowButton("Renommer", "pencil") {
                     onEdit(source, false)
                 }
                 rowButton("Actualiser", "arrow.clockwise") {
