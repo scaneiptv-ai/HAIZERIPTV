@@ -59,6 +59,8 @@ struct PlayerScreen: View {
     var onNextChannel: () -> Void
     var onLastChannel: () -> Void
     var onJumpToNumber: (Int) -> Void
+    /// Redemande des adresses fraîches pour le contenu courant (relance auto).
+    var onResolveFresh: () async -> [String] = { [] }
 
     @State private var panel: Panel? = nil
     @State private var showKeypad = false
@@ -125,6 +127,7 @@ struct PlayerScreen: View {
         .focusable(true)
         .onAppear {
             model.osdDuration = settings.settings.osdDuration
+            model.resolveFresh = onResolveFresh
             startEPG()
             startPlayback()
             startSleepTimerIfNeeded()
@@ -569,12 +572,23 @@ struct PlayerScreen: View {
         VStack(spacing: 18) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .font(.system(size: 54)).foregroundStyle(.orange)
-            Text("Lecture impossible").font(.system(size: 32, weight: .bold))
+            Text(model.title.isEmpty ? "Lecture impossible" : model.title)
+                .font(.system(size: 32, weight: .bold))
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 900)
+            if model.isBuffering, model.isLive {
+                HStack(spacing: 12) {
+                    ProgressView()
+                    Text("Nouvelle tentative…")
+                        .font(.system(size: 18, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.85))
+                }
+            }
             Text(message)
                 .font(.system(size: 20))
                 .foregroundStyle(.white.opacity(0.75))
                 .multilineTextAlignment(.center)
-                .frame(maxWidth: 800)
+                .frame(maxWidth: 820)
             HStack(spacing: 20) {
                 Button("Réessayer") { model.reload() }.buttonStyle(.card)
                 Button("Retour") { onClose() }.buttonStyle(.card)
