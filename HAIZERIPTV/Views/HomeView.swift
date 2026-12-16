@@ -38,25 +38,27 @@ struct HomeHubView: View {
     var body: some View {
         ZStack {
             background
-            VStack(spacing: 0) {
+            VStack(spacing: 20) {
                 header
-                Divider().overlay(Color.white.opacity(0.22))
-                HStack(alignment: .top, spacing: 40) {
+                    .frame(height: 96)
+                HStack(alignment: .top, spacing: 44) {
                     categoryPanel
                     Spacer(minLength: 20)
                     weatherCard
+                    Spacer(minLength: 0)
                 }
-                .padding(.top, 30)
-                Spacer(minLength: 20)
+                .frame(height: 470)
                 cardsRow
-                Spacer(minLength: 10)
+                    .frame(height: 330)
                 footer
+                    .frame(height: 44)
             }
             .padding(.horizontal, 56)
-            .padding(.top, 34)
-            .padding(.bottom, 24)
+            .padding(.top, 40)
+            .padding(.bottom, 40)
         }
         .navigationTitle("")
+        .defaultFocus($focusedAction, "card|live")
         .task { weather = await WeatherService.load() }
         .onReceive(clock) { value in
             now = value
@@ -115,18 +117,18 @@ struct HomeHubView: View {
                     .foregroundStyle(.white)
             }
         }
-        .padding(.bottom, 16)
+        .frame(maxHeight: .infinity, alignment: .center)
     }
 
     // MARK: Catégories
 
     private var categoryPanel: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 8) {
             Button { scrollTick -= 1; cycleCategory(-1) } label: {
                 Image(systemName: "chevron.up")
-                    .font(.system(size: 30, weight: .heavy))
+                    .font(.system(size: 28, weight: .heavy))
                     .foregroundStyle(.white)
-                    .frame(width: 120, height: 34)
+                    .frame(width: 140, height: 28)
             }
             .buttonStyle(.plain)
 
@@ -145,7 +147,7 @@ struct HomeHubView: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
                 }
-                .frame(height: 400)
+                .frame(height: 360)
                 .onChange(of: scrollTick) { _, tick in
                     withAnimation(.easeOut(duration: 0.25)) {
                         proxy.scrollTo(tick > 0 ? "row|bottom" : "row|top", anchor: .top)
@@ -155,14 +157,14 @@ struct HomeHubView: View {
 
             Button { scrollTick += 1; cycleCategory(1) } label: {
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 30, weight: .heavy))
+                    .font(.system(size: 28, weight: .heavy))
                     .foregroundStyle(.white)
-                    .frame(width: 120, height: 34)
+                    .frame(width: 140, height: 28)
             }
             .buttonStyle(.plain)
         }
-        .padding(.vertical, 14)
-        .frame(width: 470)
+        .padding(.vertical, 12)
+        .frame(width: 520, height: 470)
         .background(
             RoundedRectangle(cornerRadius: 20).fill(Color(hex: 0x0B3E92).opacity(0.55))
         )
@@ -180,19 +182,23 @@ struct HomeHubView: View {
         } label: {
             HStack(spacing: 12) {
                 Text(label)
-                    .font(.system(size: 34, weight: isFocused ? .heavy : .semibold))
+                    .font(.system(size: 30, weight: isFocused ? .heavy : .semibold))
                     .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                Spacer(minLength: 6)
+                    .truncationMode(.tail)
+                    .minimumScaleFactor(0.6)
+                    .layoutPriority(1)
+                Spacer(minLength: 10)
                 if count > 0 {
                     Text("\(count)")
-                        .font(.system(size: 22, weight: .semibold))
-                        .opacity(0.75)
+                        .font(.system(size: 21, weight: .semibold))
+                        .monospacedDigit()
+                        .opacity(0.8)
+                        .layoutPriority(2)
                 }
             }
             .foregroundStyle(isFocused || isSelected ? Color(hex: 0x0A2044) : .white)
             .padding(.horizontal, 16)
-            .frame(height: 62)
+            .frame(height: 58)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 10)
@@ -228,17 +234,17 @@ struct HomeHubView: View {
     private var weatherCard: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .top, spacing: 16) {
-                Image(systemName: weather?.symbol ?? "moon.stars.fill")
-                    .font(.system(size: 62, weight: .regular))
+                Image(systemName: weather?.symbol ?? "cloud.moon.fill")
+                    .font(.system(size: 56, weight: .regular))
                     .symbolRenderingMode(.palette)
                     .foregroundStyle(Color(hex: 0xEAF3FF), Palette.amberBright)
-                    .frame(width: 96, height: 82)
+                    .frame(width: 88, height: 74)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(weather?.city ?? "Paris")
                         .font(.system(size: 34, weight: .semibold))
                         .foregroundStyle(.white)
                     Text("\(weather?.temperature ?? 12)°C")
-                        .font(.system(size: 54, weight: .bold))
+                        .font(.system(size: 50, weight: .bold))
                         .foregroundStyle(.white)
                 }
                 Spacer(minLength: 0)
@@ -257,7 +263,7 @@ struct HomeHubView: View {
                 .foregroundStyle(.white.opacity(0.95))
         }
         .padding(22)
-        .frame(width: 470, alignment: .leading)
+        .frame(width: 470, height: 240, alignment: .topLeading)
         .background(RoundedRectangle(cornerRadius: 20).fill(Color(hex: 0x0B3E92).opacity(0.55)))
         .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.white.opacity(0.32), lineWidth: 2))
     }
@@ -295,7 +301,6 @@ struct HomeHubView: View {
 
             carouselArrow("chevron.right") { page = min(pages.count - 1, page + 1) }
         }
-        .frame(height: 330)
     }
 
     private func carouselArrow(_ symbol: String, action: @escaping () -> Void) -> some View {
@@ -303,7 +308,8 @@ struct HomeHubView: View {
             Image(systemName: symbol)
                 .font(.system(size: 52, weight: .heavy))
                 .foregroundStyle(.white)
-                .frame(width: 54, height: 300)
+                .frame(width: 54)
+                .frame(maxHeight: .infinity)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -325,7 +331,7 @@ struct HomeHubView: View {
                         .font(.system(size: 30, weight: .semibold))
                         .foregroundStyle(Palette.focusCyan)
                     Text(title)
-                        .font(.system(size: 40, weight: .heavy))
+                        .font(.system(size: 38, weight: .heavy))
                         .foregroundStyle(.white)
                         .lineLimit(1)
                         .minimumScaleFactor(0.6)
@@ -380,21 +386,21 @@ struct HomeHubView: View {
         HStack {
             if settings.activeSource == nil {
                 Text("Ajoute une source : OK sur SOURCES")
-                    .font(.system(size: 22, weight: .semibold))
+                    .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(Palette.amberBright)
             } else if model.isLoading {
                 HStack(spacing: 10) {
                     ProgressView().scaleEffect(0.9)
                     Text("Synchronisation…")
-                        .font(.system(size: 22)).foregroundStyle(.white.opacity(0.9))
+                        .font(.system(size: 20)).foregroundStyle(.white.opacity(0.9))
                 }
             } else if let error = model.errorMessage {
                 Text(error)
-                    .font(.system(size: 22)).foregroundStyle(Palette.rose).lineLimit(1)
+                    .font(.system(size: 20)).foregroundStyle(Palette.rose).lineLimit(1)
             }
             Spacer()
             Text("\(liveCount) chaînes · \(filmCount) films · \(seriesCount) séries")
-                .font(.system(size: 24, weight: .semibold))
+                .font(.system(size: 22, weight: .semibold))
                 .foregroundStyle(.white.opacity(0.95))
         }
     }
