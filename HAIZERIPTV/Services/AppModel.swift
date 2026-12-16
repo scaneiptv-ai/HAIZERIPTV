@@ -172,6 +172,7 @@ final class AppModel: ObservableObject {
 }
 
 // Petit accesseur global utilisé par le modèle (rempli par RootView).
+@MainActor
 enum SettingsStoreRef {
     static var current: SettingsStore?
 
