@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// Catalogue VOD / Séries — maquette Android TV : barre d'actions, catégories à gauche,
-/// grille d'affiches avec fiche agrandie sur l'élément sélectionné.
+/// Catalogue VOD / Séries — maquette Android TV :
+/// colonne de catégories (titre doré + pastilles dossier) à gauche,
+/// en-tête « catégorie · N titres » et grille d'affiches à droite.
 struct CatalogScreen: View {
 
     let kind: ContentKind
@@ -14,9 +15,12 @@ struct CatalogScreen: View {
     var onOpen: (MediaItem) -> Void
     var onSearch: () -> Void = {}
 
-    @Environment(\.dismiss) private var dismiss
     @State private var category: String = ""
     @State private var focusedID: String? = nil
+
+    private let sidebarWidth: CGFloat = 360
+    private let posterWidth: CGFloat = 552
+    private let posterHeight: CGFloat = 468
 
     private var categories: [Category] {
         library.ordered(model.categories(kind: kind, hidden: library.data.hiddenCategories,
@@ -46,57 +50,124 @@ struct CatalogScreen: View {
         return list.filter { !library.isHidden($0.category) }
     }
 
-    private var title: String {
-        kind == .vod ? "VOD Cinema" : "Séries TV"
+    private var screenTitle: String {
+        kind == .vod ? "VOD" : "SÉRIES"
+    }
+
+    private var headerTitle: String {
+        if category == "__FAV__" { return "FAVORIS" }
+        if category.isEmpty { return kind == .vod ? "TOUS LES FILMS" : "TOUTES LES SÉRIES" }
+        return library.title(for: category).uppercased()
     }
 
     var body: some View {
         ZStack {
             Palette.background.ignoresSafeArea()
 
-            VStack(alignment: .leading, spacing: 18) {
-                topBar
+            HStack(alignment: .top, spacing: 26) {
+                sidebar
+                    .frame(width: sidebarWidth)
 
-                HStack(alignment: .top, spacing: 20) {
-                    sidebar
-                        .frame(width: 300)
-
+                VStack(alignment: .leading, spacing: 18) {
+                    header
                     content
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-
-                Spacer(minLength: 0)
             }
-            .padding(.horizontal, 44)
-            .padding(.top, 28)
-            .padding(.bottom, 20)
+            .padding(.horizontal, 46)
+            .padding(.top, 30)
+            .padding(.bottom, 22)
         }
         .navigationTitle("")
         .onAppear { cache = computeItems() }
         .onChange(of: cacheKey) { _, _ in cache = computeItems() }
     }
 
-    // MARK: Barre haute
+    // MARK: Colonne catégories
 
-    private var topBar: some View {
-        HStack(spacing: 12) {
-            TVPillButton(icon: "arrow.left", title: "Retour") { dismiss() }
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(screenTitle)
+                .font(.system(size: 34, weight: .bold))
+                .kerning(1)
+                .foregroundStyle(Palette.amberBright)
+                .padding(.leading, 8)
 
-            HStack(spacing: 9) {
-                Image(systemName: kind == .vod ? "play.rectangle.fill" : "tv.fill")
-                    .font(.system(size: 17, weight: .semibold))
-                Text(title).font(.system(size: 24, weight: .bold))
+            ScrollView {
+                LazyVStack(spacing: 10) {
+                    pill(name: "", label: "Toutes", icon: "folder.fill", tint: Palette.amberBright)
+                    ForEach(categories) { cat in
+                        pill(name: cat.name,
+                             label: library.title(for: cat.name),
+                             icon: "folder.fill",
+                             tint: Palette.focusCyan)
+                    }
+                }
+                .padding(.vertical, 4)
             }
-            .foregroundStyle(Palette.focusPillText)
-            .padding(.horizontal, 20).padding(.vertical, 10)
-            .background(Palette.focusPill, in: Capsule())
 
-            Spacer()
+            Spacer(minLength: 0)
 
-            TVPillButton(icon: "arrow.up.arrow.down", title: "Tri") { cycleSort() }
-            TVPillButton(icon: "star", title: "Favoris") { category = (category == "__FAV__" ? "" : "__FAV__") }
-            TVPillButton(icon: "magnifyingglass", title: "Recherche") { onSearch() }
+            HStack(spacing: 10) {
+                miniButton("star", "Favoris") {
+                    category = (category == "__FAV__" ? "" : "__FAV__")
+                }
+                miniButton("arrow.up.arrow.down", "Tri") { cycleSort() }
+                miniButton("magnifyingglass", "Recherche") { onSearch() }
+            }
         }
+        .padding(18)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(
+            RoundedRectangle(cornerRadius: 22).fill(Color(hex: 0x0B2A66).opacity(0.72))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 22).stroke(Color.white.opacity(0.10), lineWidth: 1)
+        )
+    }
+
+    private func pill(name: String, label: String, icon: String, tint: Color) -> some View {
+        let isOn = category == name
+        return Button {
+            category = name
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(isOn ? Palette.focusPillText : tint)
+                Text(label)
+                    .font(.system(size: 21, weight: isOn ? .bold : .medium))
+                    .lineLimit(1)
+                    .foregroundStyle(isOn ? Palette.focusPillText : Palette.textPrimary)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 18).padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 12)
+                    .fill(isOn ? Color(hex: 0x2F7BE8) : Color(hex: 0x0A2450).opacity(0.9))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12)
+                    .stroke(isOn ? Color.white : Color(hex: 0x3C7BD8).opacity(0.45),
+                            lineWidth: isOn ? 3 : 1)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func miniButton(_ icon: String, _ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                Image(systemName: icon).font(.system(size: 15, weight: .bold))
+                Text(title).font(.system(size: 11, weight: .semibold))
+            }
+            .foregroundStyle(Palette.textSecondary)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
+            .background(Palette.glassElevated, in: RoundedRectangle(cornerRadius: 10))
+        }
+        .buttonStyle(.card)
     }
 
     private func cycleSort() {
@@ -106,22 +177,30 @@ struct CatalogScreen: View {
         }
     }
 
-    // MARK: Catégories
+    // MARK: En-tête
 
-    private var sidebar: some View {
-        TVSidebar(entries: entries, selection: $category, width: 300)
-    }
+    private var header: some View {
+        HStack(spacing: 12) {
+            Image(systemName: kind == .vod ? "film.fill" : "tv.fill")
+                .font(.system(size: 22, weight: .semibold))
+                .foregroundStyle(Palette.textPrimary)
 
-    private var entries: [TVSidebar.Entry] {
-        var list: [TVSidebar.Entry] = [
-            .init(name: "", label: "TOUTES", icon: "square.grid.2x2", count: nil),
-            .init(name: "__FAV__", label: "FAVORIS", icon: "heart.fill", count: library.data.favorites.count)
-        ]
-        for cat in categories {
-            list.append(.init(name: cat.name, label: library.title(for: cat.name).uppercased(),
-                              icon: "circle", count: cat.count))
+            Text(headerTitle)
+                .font(.system(size: 29, weight: .medium))
+                .kerning(0.8)
+                .foregroundStyle(Palette.textPrimary)
+                .lineLimit(1)
+
+            Spacer(minLength: 0)
+
+            if !items.isEmpty {
+                Text("\(items.count) \(kind == .vod ? "titres" : "séries")")
+                    .font(.system(size: 23, weight: .medium))
+                    .foregroundStyle(Color(hex: 0x9FC6FF))
+            }
         }
-        return list
+        .padding(.horizontal, 6)
+        .padding(.top, 4)
     }
 
     // MARK: Grille
@@ -136,42 +215,36 @@ struct CatalogScreen: View {
                              message: "Cette source ne propose rien dans cette catégorie.")
             } else {
                 ScrollView {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16), count: 4),
-                              spacing: 22) {
+                    LazyVGrid(columns: [GridItem(.fixed(posterWidth), spacing: 26),
+                                        GridItem(.fixed(posterWidth), spacing: 26)],
+                              spacing: 26) {
                         ForEach(items) { item in
-                            VStack(spacing: 8) {
-                                TVPosterTile(
-                                    item: item,
-                                    badge: badge(for: item),
-                                    quality: quality(for: item),
-                                    width: 232, height: 320,
-                                    isFocused: focusedID == item.id,
-                                    isFavorite: library.isFavorite(item.id)
-                                ) {
-                                    onOpen(item)
-                                }
-                                .onFocusChange { focused in
-                                    if focused { focusedID = item.id }
-                                }
-
-                                Text(item.name)
-                                    .font(.system(size: 20, weight: .semibold))
-                                    .foregroundStyle(Palette.textPrimary)
-                                    .lineLimit(1)
-                                    .frame(width: 232, alignment: .leading)
+                            TVPosterTile(
+                                item: item,
+                                badge: ratingBadge(for: item),
+                                quality: quality(for: item),
+                                width: posterWidth,
+                                height: posterHeight,
+                                isFocused: focusedID == item.id,
+                                isFavorite: library.isFavorite(item.id)
+                            ) {
+                                onOpen(item)
+                            }
+                            .onFocusChange { focused in
+                                if focused { focusedID = item.id }
                             }
                         }
                     }
-                    .padding(.vertical, 6)
+                    .padding(.vertical, 4)
                 }
             }
         }
     }
 
-    private func badge(for item: MediaItem) -> String? {
-        guard kind == .series else { return nil }
-        if item.season > 0 && item.episode > 0 { return "S\(item.season) · \(item.episode) Ep" }
-        return item.extensionHint.isEmpty ? nil : item.extensionHint
+    private func ratingBadge(for item: MediaItem) -> String? {
+        let rating = item.rating.trimmingCharacters(in: .whitespaces)
+        guard !rating.isEmpty, rating != "0", rating != "0.0" else { return nil }
+        return "★ \(rating)"
     }
 
     private func quality(for item: MediaItem) -> String? {
