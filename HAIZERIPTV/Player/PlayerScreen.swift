@@ -56,6 +56,8 @@ struct PlayerScreen: View {
     let resumeAt: Double
     /// En-têtes exigés par le portail (Stalker : MAC + jeton). Vide ailleurs.
     var headers: [String: String] = [:]
+    /// Conteneur illisible par AVFoundation : la lecture passe par libVLC.
+    var useVLC: Bool = false
     var onClose: () -> Void
     var onPrevChannel: () -> Void
     var onNextChannel: () -> Void
@@ -85,8 +87,14 @@ struct PlayerScreen: View {
             Color.black.ignoresSafeArea()
             // Le lecteur affiché change d'un bloc au moment du zapping :
             // l'ancienne chaîne reste visible jusqu'à ce que la nouvelle soit prête.
-            PlayerSurface(player: model.activePlayer, aspect: model.aspect)
-                .ignoresSafeArea()
+            if model.useVLC {
+                // Matroska / AVI / WMV : c'est libVLC qui dessine l'image.
+                VLCSurface()
+                    .ignoresSafeArea()
+            } else {
+                PlayerSurface(player: model.activePlayer, aspect: model.aspect)
+                    .ignoresSafeArea()
+            }
 
             if model.showOSD, panel == nil, !showKeypad {
                 osd
@@ -620,7 +628,8 @@ struct PlayerScreen: View {
             resumeAt: resumeAt,
             isLive: item.kind == .live,
             autoFailover: settings.settings.autoFailover,
-            aspect: model.aspect
+            aspect: model.aspect,
+            vlc: useVLC
         )
     }
 
