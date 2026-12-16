@@ -129,7 +129,7 @@ struct LiveTVView: View {
         .padding(14)
         .frame(maxHeight: .infinity, alignment: .top)
         .background(
-            RoundedRectangle(cornerRadius: 14).fill(Color(hex: 0x0B1B33).opacity(0.9))
+            RoundedRectangle(cornerRadius: 14).fill(Color(hex: 0x0A1626).opacity(0.9))
         )
     }
 
@@ -199,7 +199,7 @@ struct LiveTVView: View {
         }
         .padding(14)
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(RoundedRectangle(cornerRadius: 14).fill(Color(hex: 0x081627).opacity(0.85)))
+        .background(RoundedRectangle(cornerRadius: 14).fill(Color(hex: 0x080F1C).opacity(0.85)))
     }
 
     // MARK: Aperçu
@@ -207,7 +207,7 @@ struct LiveTVView: View {
     private var previewPanel: some View {
         VStack(alignment: .leading, spacing: 12) {
             ZStack {
-                RoundedRectangle(cornerRadius: 12).fill(Color(hex: 0x0B1B33))
+                RoundedRectangle(cornerRadius: 12).fill(Color(hex: 0x0A1626))
                 if let item = current {
                     MediaLogo(url: item.logo, name: item.name, size: CGSize(width: 380, height: 214))
                 } else {
@@ -277,7 +277,7 @@ struct LiveTVView: View {
         }
         .padding(14)
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(RoundedRectangle(cornerRadius: 14).fill(Color(hex: 0x0B1B33).opacity(0.9)))
+        .background(RoundedRectangle(cornerRadius: 14).fill(Color(hex: 0x0A1626).opacity(0.9)))
     }
 
     private var streamInfoOverlay: some View {

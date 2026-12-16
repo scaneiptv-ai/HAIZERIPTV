@@ -92,7 +92,7 @@ struct RootView: View {
         .task {
             SettingsStoreRef.current = settings
             model.log = log
-            log.info("APP", "Démarrage HAIZER IPTV 2.3 (build 23) - tvOS")
+            log.info("APP", "Démarrage HAIZER IPTV 2.4 (build 24) - tvOS")
             await model.load(source: settings.activeSource, settings: settings.settings)
             guard !didLaunch else { return }
             didLaunch = true

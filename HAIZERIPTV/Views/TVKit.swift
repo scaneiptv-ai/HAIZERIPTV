@@ -22,10 +22,10 @@ struct TVPillButton: View {
             .foregroundStyle(filled ? Palette.focusPillText : accent)
             .padding(.horizontal, 18).padding(.vertical, 11)
             .background(
-                Capsule().fill(filled ? Palette.focusPill : Color(hex: 0x16243D).opacity(0.92))
+                Capsule().fill(filled ? Palette.focusPill : Color(hex: 0x0E1B2E).opacity(0.92))
             )
             .overlay(
-                Capsule().stroke(filled ? Color.clear : Color(hex: 0x2E4568), lineWidth: 1)
+                Capsule().stroke(filled ? Color.clear : Color(hex: 0x2A3F5C), lineWidth: 1)
             )
         }
         .buttonStyle(.card)
@@ -226,7 +226,7 @@ struct TVChannelLine: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 10)
-                    .fill(isSelected ? Palette.focusPill : Color(hex: 0x0B1B33).opacity(0.65))
+                    .fill(isSelected ? Palette.focusPill : Color(hex: 0x0A1626).opacity(0.65))
             )
         }
         .buttonStyle(.card)

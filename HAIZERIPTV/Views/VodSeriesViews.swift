@@ -97,7 +97,7 @@ struct VodDetailView: View {
             .font(.system(size: 16, weight: .medium))
             .foregroundStyle(Palette.textSecondary)
             .padding(.horizontal, 12).padding(.vertical, 6)
-            .background(Color(hex: 0x16243D), in: Capsule())
+            .background(Color(hex: 0x0E1B2E), in: Capsule())
     }
 }
 
@@ -173,7 +173,7 @@ struct SeriesDetailView: View {
                                     Text("Saison \(value)")
                                         .font(.system(size: 17, weight: season == value ? .bold : .medium))
                                         .padding(.horizontal, 18).padding(.vertical, 9)
-                                        .background(season == value ? Palette.focusPill : Color(hex: 0x16243D), in: Capsule())
+                                        .background(season == value ? Palette.focusPill : Color(hex: 0x0E1B2E), in: Capsule())
                                         .foregroundStyle(season == value ? Palette.focusPillText : Palette.textSecondary)
                                 }
                                 .buttonStyle(.card)
@@ -221,7 +221,7 @@ struct SeriesDetailView: View {
                                 }
                                 .padding(.horizontal, 18).padding(.vertical, 12)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(Color(hex: 0x0B1B33).opacity(0.7), in: RoundedRectangle(cornerRadius: 12))
+                                .background(Color(hex: 0x0A1626).opacity(0.7), in: RoundedRectangle(cornerRadius: 12))
                             }
                             .buttonStyle(.card)
                         }

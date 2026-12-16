@@ -39,16 +39,22 @@ enum Palette {
     static let cardStrong = Color(hex: 0x0B3280).opacity(0.90)
 
     /// Fond dégradé commun à tous les écrans (bleu royal 10-foot).
-    static var background: LinearGradient {
-        LinearGradient(
-            stops: [
-                .init(color: Color(hex: 0x041744), location: 0.0),
-                .init(color: Color(hex: 0x082D7B), location: 0.45),
-                .init(color: Color(hex: 0x020B24), location: 1.0)
-            ],
-            startPoint: .topLeading,
-            endPoint: .bottomTrailing
-        )
+    static var background: some View {
+        ZStack {
+            Color(hex: 0x050A16)
+            RadialGradient(
+                colors: [Color(hex: 0x123A73).opacity(0.75), Color(hex: 0x050A16).opacity(0.0)],
+                center: .init(x: 0.5, y: -0.1),
+                startRadius: 40,
+                endRadius: 1150
+            )
+            RadialGradient(
+                colors: [Color(hex: 0x0B2450).opacity(0.55), Color(hex: 0x050A16).opacity(0.0)],
+                center: .init(x: 0.08, y: 1.05),
+                startRadius: 30,
+                endRadius: 900
+            )
+        }
     }
 }
 
@@ -141,15 +147,8 @@ struct MediaLogo: View {
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 10).fill(Palette.glass)
-            if let link = URL(string: url), !url.isEmpty {
-                AsyncImage(url: link) { phase in
-                    switch phase {
-                    case .success(let image):
-                        image.resizable().scaledToFit().padding(4)
-                    default:
-                        placeholder
-                    }
-                }
+            if !url.isEmpty {
+                RemoteImage(url: url, contentMode: .fit, padding: 4)
             } else {
                 placeholder
             }
@@ -178,15 +177,9 @@ struct Poster: View {
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 14).fill(Palette.glass)
-            if let link = URL(string: url), !url.isEmpty {
-                AsyncImage(url: link) { phase in
-                    if case .success(let image) = phase {
-                        image.resizable().scaledToFill()
-                    } else {
-                        fallback
-                    }
-                }
-                .clipShape(RoundedRectangle(cornerRadius: 14))
+            if !url.isEmpty {
+                RemoteImage(url: url, contentMode: .fill)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
             } else {
                 fallback
             }

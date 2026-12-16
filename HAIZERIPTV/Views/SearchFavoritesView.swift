@@ -165,7 +165,7 @@ struct FavoritesView: View {
         .padding(16)
         .frame(maxHeight: .infinity, alignment: .top)
         .background(
-            RoundedRectangle(cornerRadius: 18).fill(Color(hex: 0x0B1B33).opacity(0.92))
+            RoundedRectangle(cornerRadius: 18).fill(Color(hex: 0x0A1626).opacity(0.92))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 18).stroke(Color(hex: 0x2B4A73).opacity(0.6), lineWidth: 1)

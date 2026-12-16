@@ -13,6 +13,11 @@ final class AppModel: ObservableObject {
     private var loadedSourceID: UUID?
     weak var log: LogStore?
 
+    // Caches : avec 16 000 chaînes, recalculer le tri à chaque rendu saccadait l'interface.
+    private var version = 0
+    private var filterCache: [String: [MediaItem]] = [:]
+    private var categoryCache: [String: [Category]] = [:]
+
     // MARK: Chargement
 
     func load(source: SourceConfig?, settings: AppSettings, force: Bool = false) async {
@@ -51,6 +56,9 @@ final class AppModel: ObservableObject {
 
             let capped = visible.count > 30000 ? Array(visible.prefix(30000)) : visible
             items = attachMirrors(capped)
+            version += 1
+            filterCache.removeAll()
+            categoryCache.removeAll()
             loadedSourceID = source.id
             let live = capped.filter { $0.kind == .live }.count
             let vod = capped.filter { $0.kind == .vod }.count
@@ -88,6 +96,9 @@ final class AppModel: ObservableObject {
 
     func reset() {
         items = []
+        version += 1
+        filterCache.removeAll()
+        categoryCache.removeAll()
         loadedSourceID = nil
         status = ""
     }
@@ -103,17 +114,24 @@ final class AppModel: ObservableObject {
     }
 
     func categories(kind: ContentKind, hidden: [String], sort: ChannelSortMode, radio: TvRadioFilter) -> [Category] {
+        let key = "c|\(kind.rawValue)|\(sort.rawValue)|\(radio.rawValue)|\(version)|\(hidden.count)"
+        if let cached = categoryCache[key] { return cached }
         var counts: [String: Int] = [:]
         for item in filtered(kind: kind, sort: sort, radio: radio) {
             counts[item.category, default: 0] += 1
         }
-        return counts
+        let result = counts
             .filter { !hidden.contains($0.key) }
             .map { Category(name: $0.key, count: $0.value) }
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        if categoryCache.count > 24 { categoryCache.removeAll() }
+        categoryCache[key] = result
+        return result
     }
 
     func filtered(kind: ContentKind, sort: ChannelSortMode = .original, radio: TvRadioFilter = .all) -> [MediaItem] {
+        let key = "f|\(kind.rawValue)|\(sort.rawValue)|\(radio.rawValue)|\(version)"
+        if let cached = filterCache[key] { return cached }
         var list = items.filter { $0.kind == kind }
         if kind == .live {
             switch radio {
@@ -132,6 +150,8 @@ final class AppModel: ObservableObject {
         case .favoritesFirst:
             break
         }
+        if filterCache.count > 12 { filterCache.removeAll() }
+        filterCache[key] = list
         return list
     }
 
