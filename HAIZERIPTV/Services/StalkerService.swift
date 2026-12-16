@@ -133,6 +133,26 @@ struct StalkerService {
         return result
     }
 
+    /// Jeton de la session en cours, s'il y en a une.
+    static func cachedToken(for sourceID: UUID) -> String {
+        tokenCache[sourceID] ?? ""
+    }
+
+    /// En-têtes à envoyer au **lecteur** pour une adresse de flux Stalker.
+    ///
+    /// Un portail MAG contrôle la MAC et le jeton aussi sur l'adresse finale du
+    /// flux. Le lecteur d'Apple, qui n'envoyait que son propre agent, recevait
+    /// donc une page d'erreur du portail et affichait « Cannot Open » — alors
+    /// que la même adresse fonctionne dans VLC ou sur une box.
+    static func playbackHeaders(for source: SourceConfig, token: String) -> [String: String] {
+        var headers = StalkerService(source: source).baseHeaders
+        if !token.isEmpty {
+            headers["Authorization"] = "Bearer \(token)"
+            headers["Cookie"] = "mac=\(source.mac.trimmingCharacters(in: .whitespaces).uppercased()); stb_lang=fr; timezone=Europe/Paris; token=\(token)"
+        }
+        return headers
+    }
+
     private func call(_ action: String, token: String, endpoint: String) async throws -> [String: Any] {
         let url = "\(endpoint)?type=itv&action=\(action)&JsHttpRequest=1-xml&token=\(enc(token))"
         let body = try await Http.text(url, headers: authHeaders(token, endpoint: endpoint))
@@ -217,23 +237,118 @@ struct StalkerService {
         return rows
     }
 
+    /// Demande au portail l'adresse réelle du flux.
+    ///
+    /// Un `create_link` peut répondre vide pour trois raisons très différentes :
+    /// le portail attend le `cmd` complet (« ffmpeg http://… »), il attend
+    /// seulement l'adresse, ou la session a expiré. On essaie donc les deux
+    /// formes, deux actions (`create_link` puis `get_link`), et on refait un
+    /// handshake avant le second passage.
     func resolve(cmd: String) async throws -> String {
-        let endpoint = Self.endpointCache[source.id] ?? endpoints[0]
-        let token: String
-        if let cached = Self.tokenCache[source.id], !cached.isEmpty {
-            token = cached
-        } else {
-            token = try await handshake(endpoint: endpoint)
-        }
-        let url = "\(endpoint)?type=itv&action=create_link&cmd=\(enc(cmd))&JsHttpRequest=1-xml&token=\(enc(token))"
-        let body = try await Http.text(url, headers: authHeaders(token, endpoint: endpoint))
-        guard let json = parse(body), let js = json["js"] as? [String: Any] else {
-            throw LoadError("Impossible de résoudre le lien Stalker (create_link).")
-        }
-        let resolved = js.string("cmd").replacingOccurrences(of: "ffmpeg ", with: "")
+        let clean = cmd.replacingOccurrences(of: "ffmpeg ", with: "")
             .trimmingCharacters(in: .whitespaces)
-        guard !resolved.isEmpty else { throw LoadError("URL de lecture vide renvoyée par le portail.") }
-        return resolved
+        var trace: [String] = []
+
+        for pass in 0..<2 {
+            let endpoint = Self.endpointCache[source.id] ?? endpoints[0]
+            var token = Self.tokenCache[source.id] ?? ""
+            if pass == 1 || token.isEmpty {
+                Self.tokenCache.removeValue(forKey: source.id)
+                do {
+                    token = try await handshake(endpoint: endpoint)
+                } catch {
+                    trace.append("handshake : \((error as? LocalizedError)?.errorDescription ?? "échec")")
+                    continue
+                }
+            }
+            for form in [cmd, clean] where !form.isEmpty {
+                for action in ["create_link", "get_link"] {
+                    let reply = await ask(action: action, cmd: form, id: "", token: token, endpoint: endpoint)
+                    if !reply.url.isEmpty { return reply.url }
+                    // Le portail répond souvent par un identifiant au lieu du
+                    // lien : la box MAG redemande alors le lien AVEC cet
+                    // identifiant. Sans cette seconde demande, la réponse reste
+                    // vide alors que le flux existe.
+                    if !reply.id.isEmpty {
+                        let second = await ask(action: "get_link", cmd: "", id: reply.id,
+                                               token: token, endpoint: endpoint)
+                        if !second.url.isEmpty { return second.url }
+                        if !second.error.isEmpty { trace.append("get_link(id) : " + second.error) }
+                    }
+                    if reply.error.isEmpty {
+                        trace.append("passage \(pass + 1) · \(action) : vide")
+                    } else {
+                        trace.append("\(action) : " + reply.error)
+                    }
+                }
+            }
+        }
+        throw LoadError("le portail ne renvoie aucun lien de lecture. \(trace.prefix(3).joined(separator: " · "))")
+    }
+
+    /// Réponse d'un appel de résolution : soit un lien, soit un identifiant à
+    /// redemander, soit le motif de refus du portail.
+    private struct LinkReply {
+        var url = ""
+        var id = ""
+        var error = ""
+    }
+
+    /// Un appel de résolution, avec la forme exacte utilisée par les box MAG.
+    ///
+    /// Sans identifiant : `create_link` / `get_link` avec le `cmd` de la chaîne.
+    /// Avec identifiant : `get_link` sur cet identifiant, comme le fait une box.
+    private func ask(action: String, cmd: String, id: String, token: String, endpoint: String) async -> LinkReply {
+        var reply = LinkReply()
+        var url: String
+        if id.isEmpty {
+            url = "\(endpoint)?type=itv&action=\(action)&cmd=\(enc(cmd))"
+                + "&series=0&forced_storage=&disable_ad=0&download=0&force_ch_link_check=0"
+        } else {
+            url = "\(endpoint)?type=itv&action=\(action)&id=\(enc(id))"
+                + "&cat_id=&series=&forced_storage=&disable_ad=0&download=0&force_ch_link_check=0"
+        }
+        url += "&JsHttpRequest=1-xml&token=\(enc(token))"
+
+        guard let body = try? await Http.text(url, headers: authHeaders(token, endpoint: endpoint)),
+              let json = parse(body) else {
+            reply.error = "réponse illisible"
+            return reply
+        }
+        let js = (json["js"] as? [String: Any]) ?? json
+
+        for key in ["cmd", "link", "url"] {
+            let value = js.string(key)
+                .replacingOccurrences(of: "ffmpeg ", with: "")
+                .trimmingCharacters(in: .whitespaces)
+            if value.lowercased().hasPrefix("http") {
+                reply.url = value
+                return reply
+            }
+        }
+
+        reply.id = js.string("id")
+        if reply.id.isEmpty, let number = js["id"] as? Int { reply.id = String(number) }
+
+        // Le portail explique souvent son refus : « lien expiré », « trop de
+        // connexions », « abonnement terminé ». On garde sa phrase plutôt que
+        // d'afficher un vague « réponse vide ».
+        for key in ["error", "msg", "message", "denied"] {
+            let value = js.string(key).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !value.isEmpty {
+                reply.error = String(value.prefix(90))
+                break
+            }
+        }
+
+        if reply.error.isEmpty, reply.id.isEmpty {
+            // Parfois le lien arrive à la racine de la réponse.
+            let root = json.string("cmd")
+                .replacingOccurrences(of: "ffmpeg ", with: "")
+                .trimmingCharacters(in: .whitespaces)
+            if root.lowercased().hasPrefix("http") { reply.url = root }
+        }
+        return reply
     }
 
     // MARK: Outils
