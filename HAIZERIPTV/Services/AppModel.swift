@@ -96,9 +96,19 @@ final class AppModel: ObservableObject {
             }
 
             let filter = SettingsStore.adultKeywords
-            let visible = settings.adultFilter
+            var visible = settings.adultFilter
                 ? loaded.filter { !SettingsStore.matchesAdult($0, keywords: filter) }
                 : loaded
+
+            // Filtre de langue demandé : seules les chaînes arabes et françaises
+            // sont conservées. Les films et séries ne sont pas touchés.
+            let beforeLanguage = visible.count
+            let dropped = visible.filter { $0.kind == .live && !LiveLanguageFilter.keep($0) }
+            if !dropped.isEmpty {
+                let droppedIDs = Set(dropped.map { $0.id })
+                visible = visible.filter { !droppedIDs.contains($0.id) }
+            }
+            let droppedCount = beforeLanguage - visible.count
 
             let capped = visible.count > 30000 ? Array(visible.prefix(30000)) : visible
             items = attachMirrors(capped)
@@ -111,6 +121,10 @@ final class AppModel: ObservableObject {
             let series = capped.filter { $0.kind == .series }.count
             status = "\(live) chaînes · \(vod) films · \(series) séries"
             log?.success("SOURCE", "\(live) chaînes, \(vod) films, \(series) séries importés depuis \(source.displayName)")
+            if droppedCount > 0 {
+                let kept = live + droppedCount
+                log?.info("FILTRE", "Langue : \(live) chaînes arabes/françaises conservées sur \(kept) (\(droppedCount) retirées)")
+            }
         } catch {
             items = []
             errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
@@ -239,7 +253,20 @@ final class AppModel: ObservableObject {
             let resolved = try await StalkerService(source: source).resolve(cmd: cmd)
             return [resolved]
         }
-        return item.candidates()
+
+        var list = item.candidates()
+
+        // Films : le conteneur annoncé par le panneau est souvent faux (.mkv servi
+        // en .mp4, etc.), d'où « lecture impossible ». On ajoute les variantes
+        // courantes ; le lecteur bascule tout seul sur la première qui répond.
+        if item.kind == .vod, item.xtreamID > 0, source.kind == .xtream {
+            let base = "\(trimServer(source.server))/movie/\(enc(source.username))/\(enc(source.password))/\(item.xtreamID)"
+            for ext in ["mp4", "mkv", "avi", "ts", "m4v", "mov"] {
+                let candidate = "\(base).\(ext)"
+                if !list.contains(candidate) { list.append(candidate) }
+            }
+        }
+        return list
     }
 
     func details(for item: MediaItem) async -> MediaDetails {
