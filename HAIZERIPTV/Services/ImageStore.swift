@@ -40,7 +40,7 @@ struct RemoteImage: View {
     var contentMode: ContentMode = .fit
     var padding: CGFloat = 0
 
-    @State private var image: UIImage? = ImageStore.shared.cached(url)
+    @State private var image: UIImage? = nil
 
     var body: some View {
         Group {
@@ -52,6 +52,9 @@ struct RemoteImage: View {
             } else {
                 Color.clear
             }
+        }
+        .onAppear {
+            if image == nil { image = ImageStore.shared.cached(url) }
         }
         .task(id: url) {
             if image == nil {
