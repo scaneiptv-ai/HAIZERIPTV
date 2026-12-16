@@ -225,6 +225,11 @@ struct SeriesDetailView: View {
                                 media.kind = .vod
                                 media.plot = episode.plot
                                 media.xtreamID = 0
+                                media.seriesID = 0
+                                // Un portail Stalker ne donne pas d'adresse fixe
+                                // pour un épisode : on garde sa commande et on
+                                // l'échange contre un lien au moment du clic.
+                                media.resolveCmd = episode.cmd.isEmpty ? nil : episode.cmd
                                 media.id = item.id + "-" + episode.id
                                 onPlay(media)
                             } label: {
