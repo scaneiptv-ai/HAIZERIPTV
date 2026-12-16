@@ -103,7 +103,8 @@ final class AppModel: ObservableObject {
             case .m3u:
                 loaded = try await M3UService(source: source).load()
             case .stalker:
-                loaded = try await StalkerService(source: source).load()
+                // Direct + films + séries du portail, pas seulement les chaînes.
+                loaded = try await StalkerService(source: source).loadAll()
             }
 
             let filter = SettingsStore.adultKeywords
@@ -260,7 +261,10 @@ final class AppModel: ObservableObject {
             return item.candidates()
         }
         if item.needsResolve, source.kind == .stalker, let cmd = item.resolveCmd {
-            let resolved = try await StalkerService(source: source).resolve(cmd: cmd)
+            // create_link change de type selon le contenu : « itv » pour une
+            // chaîne, « vod » pour un film, « series » pour une série.
+            let typeStalker = item.kind == .live ? "itv" : (item.kind == .series ? "series" : "vod")
+            let resolved = try await StalkerService(source: source).resolve(cmd: cmd, type: typeStalker)
             // Beaucoup de portails MAG renvoient une adresse sans extension :
             // l'Apple TV refuse alors de démarrer. On propose les formes usuelles.
             if splitExtension(resolved) != nil {
@@ -452,7 +456,19 @@ final class AppModel: ObservableObject {
 
     func details(for item: MediaItem) async -> MediaDetails {
         let needsDetails = (item.kind == .series || item.kind == .vod)
-        guard needsDetails, item.xtreamID > 0, let source = SettingsStoreRef.source(for: item.sourceID) else {
+        guard needsDetails, let source = SettingsStoreRef.source(for: item.sourceID) else {
+            return MediaDetails(plot: item.plot, year: item.year, rating: item.rating, cast: [], episodes: [])
+        }
+        // Portail Stalker : les saisons et les épisodes se demandent en deux
+        // requêtes, l'identifiant du film étant porté par la fiche.
+        if source.kind == .stalker {
+            let movieID = item.seriesID > 0 ? String(item.seriesID) : String(item.xtreamID)
+            var details = await StalkerService(source: source).seasonsAndEpisodes(movieID: movieID)
+            if details.plot.isEmpty { details.plot = item.plot }
+            if details.backdrop.isEmpty { details.backdrop = item.logo }
+            return details
+        }
+        guard item.xtreamID > 0 else {
             return MediaDetails(plot: item.plot, year: item.year, rating: item.rating, cast: [], episodes: [])
         }
         let service = XtreamService(source: source)
