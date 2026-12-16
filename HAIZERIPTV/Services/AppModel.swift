@@ -42,9 +42,20 @@ final class AppModel: ObservableObject {
         // Fait AVANT le contrôle « chargement en cours », sinon une bascule
         // demandée pendant une synchronisation attendait la fin de celle-ci.
         if loadedSourceID != source.id {
-            if let cached = sourceCache[source.id], !cached.isEmpty {
+            // 1) mémoire vive, 2) catalogue écrit sur le disque lors de l'ajout.
+            // Le disque est ce qui rend le changement de playlist instantané
+            // même après une relance de l'application.
+            var cached = sourceCache[source.id] ?? []
+            if cached.isEmpty {
+                cached = CatalogCache.load(for: source.id)
+                if !cached.isEmpty { sourceCache[source.id] = cached }
+            }
+            if !cached.isEmpty {
                 items = cached
-                status = "\(cached.count) contenus (déjà chargés)"
+                let live = cached.filter { $0.kind == .live }.count
+                let vod = cached.filter { $0.kind == .vod }.count
+                let series = cached.filter { $0.kind == .series }.count
+                status = "\(live) chaînes · \(vod) films · \(series) séries"
             } else {
                 items = []
             }
@@ -76,7 +87,11 @@ final class AppModel: ObservableObject {
             }
         }
         errorMessage = nil
-        status = "Connexion à \(source.displayName)…"
+        // Liste déjà affichée depuis le disque : on ne recouvre pas l'écran
+        // par « Connexion… », la mise à jour se fait discrètement derrière.
+        if items.isEmpty {
+            status = "Connexion à \(source.displayName)…"
+        }
         log?.info("SOURCE", "Synchronisation de \(source.displayName) (\(source.kind.title))")
 
         do {
@@ -129,8 +144,10 @@ final class AppModel: ObservableObject {
             filterCache.removeAll()
             categoryCache.removeAll()
             loadedSourceID = source.id
-            // Mémorisé pour un retour instantané sur cette playlist.
+            // Mémorisé pour un retour instantané sur cette playlist, et écrit
+            // sur le disque pour rester instantané après une relance.
             sourceCache[source.id] = capped
+            CatalogCache.save(capped, for: source.id)
             if sourceCache.count > 3 {
                 // On vide les plus anciennes (instantané des clés : pas de
                 // modification pendant l'itération).
@@ -150,11 +167,16 @@ final class AppModel: ObservableObject {
                 log?.info("FILTRE", "Langue : \(live) chaînes arabes/françaises conservées sur \(kept) (\(droppedCount) retirées)")
             }
         } catch {
-            // Une playlist déjà en mémoire reste affichée : un simple échec
-            // réseau ne doit pas vider l'écran.
-            if sourceCache[source.id] == nil { items = [] }
-            errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-            status = "Échec du chargement"
+            // Une playlist déjà lue reste affichée : un simple échec réseau ne
+            // doit pas vider l'écran. On note seulement que la mise à jour a
+            // échoué, la liste locale reste utilisable.
+            if sourceCache[source.id] == nil { items = CatalogCache.load(for: source.id) }
+            if items.isEmpty {
+                errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                status = "Échec du chargement"
+            } else {
+                status = "\(items.count) contenus (hors ligne)"
+            }
             log?.error("SOURCE", "Échec \(source.displayName) : \(errorMessage ?? "inconnu")")
         }
 
@@ -294,11 +316,12 @@ final class AppModel: ObservableObject {
         case .live:
             exts = [announced, "m3u8", "ts"]
         case .vod, .series:
-            // Conteneurs que l'Apple TV ne décode pas : on tente le MP4 d'abord,
-            // beaucoup de panneaux savent servir le même titre en MP4.
+            // Conteneur que l'Apple TV ne décode pas : le fournisseur a annoncé
+            // lui-même un MKV, donc c'est cette adresse-là qu'il sert. Elle part
+            // en tête et libVLC la lit telle quelle (pas de conversion).
             let unreadable = ["mkv", "avi", "divx", "flv", "wmv", "rar", "iso"]
             if unreadable.contains(announced) {
-                exts = ["mp4", "m4v", "ts", announced]
+                exts = [announced, "mp4", "m4v", "ts"]
             } else {
                 exts = [announced, "mp4", "m4v", "ts"]
             }
@@ -351,6 +374,23 @@ final class AppModel: ObservableObject {
         guard !urls.isEmpty else {
             return ResolvedStream(urls: [], detail: "Aucune adresse pour ce contenu.")
         }
+
+        // Une adresse annoncée en .mkv / .avi / .wmv ne sera jamais lue par
+        // AVFoundation, quelle que soit la version de tvOS. On la confie
+        // directement à libVLC : aucune sonde à attendre, donc le film démarre
+        // tout de suite. VLC lit aussi le MP4 et le HLS, ce choix ne peut pas
+        // se tromper.
+        let vlcExtensions = ["mkv", "avi", "divx", "flv", "wmv", "iso"]
+        if let vlcAddress = urls.first(where: {
+            vlcExtensions.contains(splitExtension($0)?.ext.lowercased() ?? "")
+        }) {
+            var ordered = [vlcAddress]
+            ordered.append(contentsOf: urls.filter { $0 != vlcAddress })
+            let label = splitExtension(vlcAddress)?.ext.uppercased() ?? "MKV"
+            log?.info("LECTURE", "\(item.name) · \(label) · moteur libVLC")
+            return ResolvedStream(urls: ordered, detail: "", useVLC: true)
+        }
+
         if urls.count == 1 {
             return ResolvedStream(urls: urls, detail: "")
         }
@@ -370,13 +410,13 @@ final class AppModel: ObservableObject {
         // secours pour le lecteur, qui les essaie une par une.
         let probeTargets = live ? urls : Array(urls.prefix(1))
         var verdicts = await StreamProbe.scan(probeTargets)
-        if !live, !verdicts.contains(where: { $0.usable }) {
-            // L'adresse annoncée par le fournisseur est peut-être un MKV : une
-            // seule requête de plus suffit à le savoir, et à le dire clairement
-            // au lieu de laisser le lecteur afficher « Cannot Open ».
-            let announced = item.candidates().first ?? ""
-            if !announced.isEmpty, !probeTargets.contains(announced) {
-                verdicts += await StreamProbe.scan([announced])
+        if !live, !verdicts.contains(where: { $0.usable || $0.format == .matroska }) {
+            // Rien de clair sur la première variante : on interroge la forme
+            // brute (sans extension), que beaucoup de portails servent en
+            // réalité. Une seule requête de plus, et on saura si le fichier
+            // est un MKV déguisé.
+            if let bare = urls.last, !probeTargets.contains(bare) {
+                verdicts += await StreamProbe.scan([bare])
             }
         }
         // Trace lisible dans le journal : sans elle, impossible de savoir si le
@@ -404,13 +444,23 @@ final class AppModel: ObservableObject {
             return ResolvedStream(urls: ordered, detail: "")
         }
 
-        // Le serveur répond, mais en MKV : impossible à décoder sur Apple TV.
-        // Mieux vaut le dire clairement que laisser AVPlayer afficher « Cannot Open ».
-        if verdicts.contains(where: { $0.outcome.isPlayable && $0.format == .matroska }) {
-            return ResolvedStream(
-                urls: [],
-                detail: "Ce titre est envoyé en MKV, un format que l'Apple TV ne décode pas. Choisis une autre version, ou demande une version MP4 à ton fournisseur."
-            )
+        // Le serveur répond, mais en MKV. AVFoundation ne décode pas ce
+        // conteneur : on ne renonce pas pour autant, on confie le fichier à
+        // libVLC (TVVLCKit), embarqué dans l'application. L'adresse MKV passe
+        // donc en tête et le lecteur sait qu'il doit changer de moteur.
+        if let mkv = verdicts.first(where: { $0.outcome.isPlayable && $0.format == .matroska }) {            var ordered = [mkv.address]
+            ordered.append(contentsOf: urls.filter { $0 != mkv.address })
+            log?.info("LECTURE", "\(item.name) · MKV · moteur libVLC")
+            return ResolvedStream(urls: ordered, detail: "", useVLC: true)
+        }
+
+        // L'adresse annoncée porte une extension qu'AVFoundation ne sait pas
+        // ouvrir : même si la sonde n'a rien confirmé (serveur lent), on part
+        // directement sur libVLC plutôt que d'échouer sur un format.
+        let announcedExtension = splitExtension(item.candidates().first ?? "")?.ext.lowercased() ?? ""
+        let vlcOnly = ["mkv", "avi", "divx", "flv", "wmv", "iso", "rar"]
+        if vlcOnly.contains(announcedExtension) {
+            return ResolvedStream(urls: urls, detail: "", useVLC: true)
         }
 
         // Rien n'est confirmé : on laisse quand même le lecteur essayer toutes
@@ -501,6 +551,8 @@ struct ResolvedStream {
     var urls: [String]
     /// Vide si l'adresse a été confirmée, sinon raison lisible du doute.
     var detail: String
+    /// Vrai si le contenu doit être lu par libVLC (MKV, AVI, WMV…).
+    var useVLC: Bool = false
 }
 
 // Petit accesseur global utilisé par le modèle (rempli par RootView).
