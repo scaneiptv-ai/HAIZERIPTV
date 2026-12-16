@@ -235,9 +235,26 @@ struct LiveTVView: View {
         }
         .buttonStyle(.card)
 
-        return row.onLongPressGesture(minimumDuration: 0.6) {
-            guard menuEligible else { return }
-            withAnimation(.easeOut(duration: 0.12)) { menu = .category(value) }
+        // Appui long = menu contextuel natif de tvOS : il s'ouvre de façon fiable
+        // quand on maintient le bouton OK. Un geste SwiftUI posé sur un Button
+        // était avalé par le bouton et ne déclenchait jamais rien.
+        return row.contextMenu {
+            if menuEligible {
+                menuButtons(categoryActions(value))
+            }
+        }
+    }
+
+    /// Transforme la liste d'options en boutons de menu contextuel.
+    @ViewBuilder
+    private func menuButtons(_ actions: [TVMenuAction]) -> some View {
+        ForEach(actions) { action in
+            Button(role: action.isDestructive ? .destructive : nil) {
+                menu = nil
+                action.action()
+            } label: {
+                Label(action.title, systemImage: action.symbol)
+            }
         }
     }
 
@@ -349,9 +366,7 @@ struct LiveTVView: View {
                     LazyVStack(spacing: 8) {
                         ForEach(channels) { item in
                             channelRow(item)
-                                .onLongPressGesture(minimumDuration: 0.6) {
-                                    withAnimation(.easeOut(duration: 0.12)) { menu = .channel(item) }
-                                }
+                                .contextMenu { menuButtons(channelActions(item)) }
                                 .onFocusChange { focused in
                                     if focused { startPreview(item) }
                                 }
