@@ -2,9 +2,10 @@ import SwiftUI
 import Combine
 
 /// Accueil — reproduction de la maquette « iptv » (Android TV) :
-/// logo + chevron ambre, horloge à droite, puis une rangée de grandes
-/// vignettes (LIVE TV · VOD · SÉRIES · SOURCE · RÉGLAGE) que la télécommande
-/// parcourt horizontalement. La vignette sélectionnée reçoit un cadre blanc.
+/// logo `iptv ›` + chevron ambre, horloge à droite, puis une rangée de grandes
+/// vignettes photographiques (LIVE TV · VOD · SÉRIES · SOURCE · RÉGLAGE).
+/// Chaque vignette = photo plein cadre + bandeau sombre avec le titre.
+/// La vignette sélectionnée reçoit un cadre blanc et son titre passe en ambre.
 struct HomeHubView: View {
 
     @ObservedObject var model: AppModel
@@ -19,210 +20,213 @@ struct HomeHubView: View {
 
     private let clock = Timer.publish(every: 20, on: .main, in: .common).autoconnect()
 
-    // MARK: Modèle de vignette
+    // MARK: - Géométrie (maquette 1920 x 1080)
+
+    private let tileWidth: CGFloat = 690
+    private let artHeight: CGFloat = 460
+    private let bandHeight: CGFloat = 80
+    private let gap: CGFloat = 80
+    private let sideInset: CGFloat = 64
+
+    // MARK: - Vignettes
 
     private struct Tile: Identifiable {
         let id: String
         let title: String
-        let symbol: String
+        let art: String
         let route: Route
-        let usesArtwork: Bool
     }
 
     private var tiles: [Tile] {
         [
-            Tile(id: "live", title: "LIVE TV", symbol: "tv", route: .liveAt(""), usesArtwork: true),
-            Tile(id: "vod", title: "VOD", symbol: "play.rectangle", route: .vod, usesArtwork: true),
-            Tile(id: "series", title: "SÉRIES", symbol: "rectangle.stack", route: .series, usesArtwork: true),
-            Tile(id: "sources", title: "SOURCE", symbol: "externaldrive.connected.to.line.below",
-                 route: .sources, usesArtwork: false),
-            Tile(id: "settings", title: "RÉGLAGE", symbol: "slider.horizontal.3",
-                 route: .settings, usesArtwork: false)
+            Tile(id: "live", title: "LIVE TV",
+                 art: "https://sc02.alicdn.com/kf/Aa9e92f87af5446b8bb7e36545d23d057o.png",
+                 route: .liveAt("")),
+            Tile(id: "vod", title: "VOD",
+                 art: "https://sc02.alicdn.com/kf/A352cb8a0f9bd4b89a1ae212d9552bcf5z.png",
+                 route: .vod),
+            Tile(id: "series", title: "SÉRIES",
+                 art: "https://sc02.alicdn.com/kf/A49d27b7743a54fa791e7c910f5d990ees.png",
+                 route: .series),
+            Tile(id: "sources", title: "SOURCE",
+                 art: "https://sc02.alicdn.com/kf/A541338d2c4104a168d4ccee57424f594t.png",
+                 route: .sources),
+            Tile(id: "settings", title: "RÉGLAGE",
+                 art: "https://sc02.alicdn.com/kf/A315db2ccd3a042de9304cf60dda805ffE.png",
+                 route: .settings)
         ]
     }
 
     var body: some View {
-        ZStack {
+        ZStack(alignment: .topLeading) {
             background
 
-            VStack(alignment: .leading, spacing: 22) {
+            VStack(alignment: .leading, spacing: 0) {
                 header
-                    .frame(height: 88)
+                    .padding(.top, 34)
+                    .padding(.horizontal, sideInset + 6)
+
+                Spacer(minLength: 0).frame(height: 34)
 
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 26) {
+                    HStack(spacing: gap) {
                         ForEach(tiles) { tile in
                             tileView(tile)
                         }
                     }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 14)
+                    .padding(.horizontal, sideInset + 6)
+                    .padding(.vertical, 18)
                 }
+                .scrollClipDisabled()
+                .focusSection()
 
                 Spacer(minLength: 0)
 
-                footer
-                    .frame(height: 40)
+                statusLine
+                    .padding(.horizontal, sideInset + 6)
+                    .padding(.bottom, 26)
             }
-            .padding(.horizontal, 56)
-            .padding(.top, 38)
-            .padding(.bottom, 26)
         }
         .navigationTitle("")
         .defaultFocus($focusedTile, "live")
         .onReceive(clock) { value in now = value }
     }
 
-    // MARK: Fond
+    // MARK: - Fond
 
     private var background: some View {
         ZStack {
             LinearGradient(
                 stops: [
-                    .init(color: Color(hex: 0x2A78E8), location: 0.0),
-                    .init(color: Color(hex: 0x1150B4), location: 0.42),
-                    .init(color: Color(hex: 0x0A2F76), location: 1.0)
+                    .init(color: Color(hex: 0x2E7BE8), location: 0.0),
+                    .init(color: Color(hex: 0x1B5CC4), location: 0.38),
+                    .init(color: Color(hex: 0x0D3A8C), location: 0.72),
+                    .init(color: Color(hex: 0x082A6B), location: 1.0)
                 ],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
-            RadialGradient(colors: [Color(hex: 0x7FB6FF).opacity(0.55), .clear],
-                           center: .init(x: 0.12, y: 0.05), startRadius: 10, endRadius: 950)
-            RadialGradient(colors: [Color(hex: 0x0A2560).opacity(0.65), .clear],
-                           center: .init(x: 0.92, y: 1.0), startRadius: 20, endRadius: 900)
+            RadialGradient(colors: [Color(hex: 0x8CC2FF).opacity(0.42), .clear],
+                           center: .init(x: 0.10, y: -0.05), startRadius: 8, endRadius: 1100)
+            RadialGradient(colors: [Color(hex: 0x041B4A).opacity(0.55), .clear],
+                           center: .init(x: 0.95, y: 1.05), startRadius: 20, endRadius: 1000)
         }
         .ignoresSafeArea()
     }
 
-    // MARK: Barre haute
+    // MARK: - Barre haute
 
     private var header: some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 6) {
+        HStack(alignment: .center, spacing: 0) {
+            HStack(spacing: 10) {
                 Text("iptv")
-                    .font(.system(size: 42, weight: .semibold))
+                    .font(.system(size: 52, weight: .light))
+                    .kerning(0.5)
                     .foregroundStyle(.white)
                 Image(systemName: "chevron.right.2")
-                    .font(.system(size: 30, weight: .black))
+                    .font(.system(size: 40, weight: .black))
                     .foregroundStyle(Palette.amberBright)
             }
-            .shadow(color: .black.opacity(0.3), radius: 3, y: 2)
 
-            Spacer()
+            Spacer(minLength: 0)
 
             Text(timeText)
-                .font(.system(size: 44, weight: .semibold))
+                .font(.system(size: 52, weight: .light))
                 .monospacedDigit()
                 .foregroundStyle(.white)
         }
-        .padding(.horizontal, 8)
     }
 
-    // MARK: Vignettes
+    // MARK: - Vignette
 
     private func tileView(_ tile: Tile) -> some View {
         let isFocused = focusedTile == tile.id
         return Button {
             onNavigate(tile.route)
         } label: {
-            ZStack(alignment: .bottom) {
-                artwork(for: tile)
+            VStack(spacing: 0) {
+                artwork(tile)
+                    .frame(width: tileWidth, height: artHeight)
+                    .clipped()
 
-                LinearGradient(colors: [.clear, Color(hex: 0x02091B).opacity(0.9)],
-                               startPoint: .center, endPoint: .bottom)
+                Rectangle()
+                    .fill(Color.white.opacity(0.10))
+                    .frame(width: tileWidth, height: 1)
 
-                Text(tile.title)
-                    .font(.system(size: 34, weight: .semibold))
-                    .kerning(1.2)
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 26)
-                    .shadow(color: .black.opacity(0.55), radius: 6, y: 2)
+                ZStack {
+                    Color(hex: 0x0A1A34)
+                    Text(tile.title)
+                        .font(.system(size: 31, weight: .regular))
+                        .kerning(2)
+                        .foregroundStyle(isFocused ? Palette.amberBright : .white)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .padding(.horizontal, 10)
+                }
+                .frame(width: tileWidth, height: bandHeight)
             }
-            .frame(width: 640, height: 420)
-            .clipShape(RoundedRectangle(cornerRadius: 18))
+            .frame(width: tileWidth, height: artHeight + bandHeight + 1)
+            .clipShape(RoundedRectangle(cornerRadius: 16))
             .overlay(
-                RoundedRectangle(cornerRadius: 18)
-                    .strokeBorder(Color.white, lineWidth: isFocused ? 6 : 0)
+                RoundedRectangle(cornerRadius: 16)
+                    .strokeBorder(Color.white.opacity(isFocused ? 1.0 : 0.22),
+                                  lineWidth: isFocused ? 5 : 1)
             )
-            .shadow(color: .black.opacity(0.45), radius: 14, y: 8)
-            .scaleEffect(isFocused ? 1.03 : 1)
-            .animation(.easeOut(duration: 0.12), value: isFocused)
+            .animation(.easeOut(duration: 0.10), value: isFocused)
         }
         .buttonStyle(.plain)
         .focused($focusedTile, equals: tile.id)
     }
 
     @ViewBuilder
-    private func artwork(for tile: Tile) -> some View {
+    private func artwork(_ tile: Tile) -> some View {
         ZStack {
-            LinearGradient(colors: [Color(hex: 0x1E6BF1), Color(hex: 0x061B47)],
+            LinearGradient(colors: [Color(hex: 0x1B63D6), Color(hex: 0x061530)],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
 
-            if tile.usesArtwork, let url = artworkURL(for: tile.id), !url.isEmpty {
-                RemoteImage(url: url, contentMode: .fill)
-                    .opacity(0.95)
-            } else {
-                Image(systemName: tile.symbol)
-                    .font(.system(size: 92, weight: .light))
-                    .foregroundStyle(Color.white.opacity(0.92))
-            }
+            RemoteImage(url: tile.art, contentMode: .fill)
         }
     }
 
-    private func artworkURL(for key: String) -> String? {
-        switch key {
-        case "live":
-            return model.filtered(kind: .live,
-                                  sort: settings.settings.sortMode,
-                                  radio: settings.settings.tvRadio).first?.logo
-        case "vod":
-            return model.filtered(kind: .vod).first?.logo
-        case "series":
-            return model.filtered(kind: .series).first?.logo
-        default:
-            return nil
-        }
-    }
+    // MARK: - Ligne d'état
 
-    // MARK: Pied
-
-    private var footer: some View {
-        HStack {
-            if settings.activeSource == nil {
-                Text("Ajoute une source : OK sur SOURCE")
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(Palette.amberBright)
-            } else if model.isLoading {
-                HStack(spacing: 10) {
-                    ProgressView().scaleEffect(0.9)
-                    Text("Synchronisation…")
-                        .font(.system(size: 20))
-                        .foregroundStyle(.white.opacity(0.9))
-                }
-            } else if let error = model.errorMessage {
-                Text(error)
+    @ViewBuilder
+    private var statusLine: some View {
+        if settings.activeSource == nil {
+            Text("Ajoute une source : ouvre SOURCE")
+                .font(.system(size: 19, weight: .semibold))
+                .foregroundStyle(Palette.amberBright)
+        } else if model.isLoading {
+            HStack(spacing: 10) {
+                ProgressView().scaleEffect(0.9)
+                Text(model.status.isEmpty ? "Synchronisation…" : model.status)
                     .font(.system(size: 19))
-                    .foregroundStyle(Palette.rose)
+                    .foregroundStyle(.white.opacity(0.9))
+            }
+        } else if let error = model.errorMessage {
+            HStack(spacing: 10) {
+                Text(error)
+                    .font(.system(size: 18))
+                    .foregroundStyle(Color(hex: 0xFF9BA6))
                     .lineLimit(1)
-            } else {
+                Text("· \(settings.activeSource?.displayName ?? "")")
+                    .font(.system(size: 18))
+                    .foregroundStyle(.white.opacity(0.65))
+            }
+        } else {
+            HStack(spacing: 12) {
                 Text(settings.activeSource?.displayName ?? "")
                     .font(.system(size: 19, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.9))
+                    .foregroundStyle(.white.opacity(0.92))
                     .lineLimit(1)
+                Text("· \(liveCount) chaînes · \(filmCount) films · \(seriesCount) séries")
+                    .font(.system(size: 19))
+                    .foregroundStyle(.white.opacity(0.72))
             }
-
-            Spacer()
-
-            Text("\(liveCount) chaînes · \(filmCount) films · \(seriesCount) séries")
-                .font(.system(size: 20, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.95))
         }
     }
 
-    // MARK: Compteurs et horloge
+    // MARK: - Compteurs et horloge
 
     private var liveCount: Int {
         model.filtered(kind: .live, sort: settings.settings.sortMode, radio: settings.settings.tvRadio).count
