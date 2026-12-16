@@ -57,6 +57,10 @@ final class PlayerModel: ObservableObject {
     private var autoFailover = true
     private var started = false
     private var token = 0
+    /// Change à chaque demande de contenu (zapping, ouverture, fermeture).
+    /// La relance automatique s'arrête dès que ce numéro change.
+    private var generation = 0
+    private var retryTask: Task<Void, Never>?
     private var timeObserverPrimary: Any?
     private var timeObserverSecondary: Any?
     private var readinessTask: Task<Void, Never>?
@@ -68,6 +72,15 @@ final class PlayerModel: ObservableObject {
     var onContentEnded: (() -> Void)?
     /// Journal technique : on garde la trace de l'adresse réellement refusée.
     weak var log: LogStore?
+    /// Redemande au modèle applicatif une liste d'adresses fraîche pour le
+    /// contenu courant (utilisé par la relance automatique du direct).
+    var resolveFresh: (() async -> [String])?
+
+    /// En-têtes envoyés au serveur, identiques à ceux de la sonde.
+    ///
+    /// Beaucoup de panneaux IPTV refusent un lecteur qui n'envoie pas d'agent
+    /// « VLC » : la sonde passait, puis le lecteur échouait avec « Cannot Open ».
+    static let streamHeaders: [String: String] = StreamProbe.headers
 
     init() {
         for player in [primary, secondary] {
@@ -95,6 +108,10 @@ final class PlayerModel: ObservableObject {
     // MARK: Lecture
 
     func load(title: String, subtitle: String, urls: [String], resumeAt: Double, isLive: Bool, autoFailover: Bool, aspect: VideoAspectMode) {
+        // Nouveau contenu demandé : la relance en cours sur l'ancien s'arrête ici.
+        generation += 1
+        retryTask?.cancel()
+        retryTask = nil
         self.title = title
         self.subtitle = subtitle
         self.candidates = urls.filter { !$0.isEmpty }
@@ -127,7 +144,12 @@ final class PlayerModel: ObservableObject {
         let target = targetSlot == 0 ? primary : secondary
         let previous = targetSlot == 0 ? secondary : primary
 
-        let asset = AVURLAsset(url: url)
+        // L'agent « VLC » est envoyé ici aussi : un serveur qui refuse le
+        // lecteur d'Apple renvoie sinon « Cannot Open » sur les films.
+        let asset = AVURLAsset(url: url, options: [
+            "AVURLAssetHTTPHeaderFieldsKey": PlayerModel.streamHeaders,
+            AVURLAssetPreferPreciseDurationAndTimingKey: true
+        ])
         let item = AVPlayerItem(asset: asset)
 
         // Qualité d'image maximale : on autorise l'UHD et on ne plafonne pas le
@@ -199,6 +221,9 @@ final class PlayerModel: ObservableObject {
     private func activate(slot: Int, previous: AVPlayer, token currentToken: Int) {
         guard currentToken == token else { return }
         readyWatchdog?.cancel()
+        // Ça joue : plus besoin de relancer.
+        retryTask?.cancel()
+        retryTask = nil
         started = true
 
         let target = slot == 0 ? primary : secondary
@@ -343,32 +368,78 @@ final class PlayerModel: ObservableObject {
     }
 
     private func handleFailure(_ message: String) {
+        let readable = friendly(message)
         let failed = candidates.indices.contains(activeIndex) ? candidates[activeIndex] : ""
-        log?.error("LECTURE", "\(title) : \(friendly(message)) [\(shortAddress(failed))]")
+        log?.error("LECTURE", "\(title) : \(readable) [\(shortAddress(failed))]")
 
+        // On épuise d'abord les adresses connues, sans rien changer à l'écran.
         if autoFailover, candidates.count > 1, activeIndex < candidates.count - 1 {
             activeIndex += 1
             if let url = URL(string: candidates[activeIndex]) {
-                lastEvent = "Nouvelle tentative…"
+                lastEvent = "Essai \(activeIndex + 1)/\(candidates.count)"
                 start(url: url, resumeAt: position)
                 return
             }
         }
+
+        if isLive {
+            // En direct, l'utilisateur a demandé CETTE chaîne : on l'affiche,
+            // même sans image, et on la relance tant qu'il ne change pas.
+            startChannelRetry(reason: readable)
+            return
+        }
+
         readyWatchdog?.cancel()
         stallWatchdog?.cancel()
         isBuffering = false
         isSwitching = false
-        let readable = friendly(message)
-        if started {
-            // Une chaîne joue déjà : on la garde et on signale simplement l'échec.
-            notice = "Chaîne indisponible : \(readable)"
-            showOSD = true
-            scheduleOSDHide()
-        } else {
-            isPlaying = false
-            errorText = readable
-        }
+        isPlaying = false
+        errorText = readable
         lastEvent = "Erreur"
+    }
+
+    /// Affiche la chaîne demandée avec la raison de l'échec, puis retente la
+    /// même chaîne toute les secondes jusqu'à ce qu'elle réponde ou que
+    /// l'utilisateur zappe.
+    private func startChannelRetry(reason: String) {
+        readyWatchdog?.cancel()
+        stallWatchdog?.cancel()
+        retryTask?.cancel()
+        // On quitte franchement l'ancienne chaîne : rester dessus donnait
+        // l'impression que le zapping n'avait pas eu lieu.
+        for player in [primary, secondary] {
+            player.pause()
+            player.replaceCurrentItem(with: nil)
+        }
+        started = false
+        activeSlot = 0
+        isBuffering = true
+        isSwitching = false
+        isPlaying = false
+        errorText = "\(reason)\nNouvelle tentative toutes les secondes…"
+        lastEvent = "Nouvelle tentative"
+        showOSD = false
+
+        let currentGeneration = generation
+        retryTask = Task { [weak self] in
+            var attempt = 0
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard let self, !Task.isCancelled, currentGeneration == self.generation else { return }
+                attempt += 1
+                // Une adresse fraîche toutes les 5 secondes : le fournisseur a pu
+                // changer de serveur, mais sonder à chaque essai saturerait le réseau.
+                if attempt % 5 == 1, let provider = self.resolveFresh {
+                    let fresh = await provider()
+                    guard !Task.isCancelled, currentGeneration == self.generation else { return }
+                    if !fresh.isEmpty { self.candidates = fresh }
+                }
+                guard currentGeneration == self.generation,
+                      self.candidates.indices.contains(self.activeIndex),
+                      let url = URL(string: self.candidates[self.activeIndex]) else { return }
+                self.start(url: url, resumeAt: self.position)
+            }
+        }
     }
 
     /// Traduit les messages d'AVFoundation en une phrase compréhensible.
@@ -523,6 +594,9 @@ final class PlayerModel: ObservableObject {
         // Invalide toute préparation encore en vol : sans cela une bascule
         // lancée juste avant la fermeture continuait en arrière-plan.
         token += 1
+        generation += 1
+        retryTask?.cancel()
+        retryTask = nil
         stallWatchdog?.cancel()
         readyWatchdog?.cancel()
         osdTask?.cancel()
