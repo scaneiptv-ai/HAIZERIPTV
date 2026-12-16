@@ -14,21 +14,47 @@ struct XtreamService {
     // MARK: Chargement complet
 
     func loadAll() async throws -> [MediaItem] {
-        var items: [MediaItem] = []
-        items += (try? await loadLive()) ?? []
-        items += (try? await loadVOD()) ?? []
-        items += (try? await loadSeries()) ?? []
+        // Les trois appels partent ensemble : la synchronisation dure le temps du
+        // plus long au lieu de la somme des trois (import « instantané »).
+        async let live = safeLive()
+        async let vod = safeVOD()
+        async let series = safeSeries()
+        let liveItems = await live
+        let vodItems = await vod
+        let seriesItems = await series
+        let items = liveItems + vodItems + seriesItems
         if items.isEmpty {
             throw LoadError("Aucun contenu reçu. Vérifie le serveur, l'identifiant et le mot de passe.")
         }
         return items
     }
 
+    private func safeLive() async -> [MediaItem] { (try? await loadLive()) ?? [] }
+    private func safeVOD() async -> [MediaItem] { (try? await loadVOD()) ?? [] }
+    private func safeSeries() async -> [MediaItem] { (try? await loadSeries()) ?? [] }
+
+    // MARK: Sonde de connexion (import instantané)
+
+    /// Vérifie en une requête que le serveur répond et que les identifiants sont bons.
+    func probe() async -> Bool {
+        guard !source.username.isEmpty, !source.password.isEmpty else { return false }
+        guard let raw = try? await Http.json(authBase) as? [String: Any] else { return false }
+        if let user = raw["user_info"] as? [String: Any] {
+            if let auth = user["auth"] as? Int { return auth == 1 }
+            if let authText = user["auth"] as? String { return authText == "1" }
+            return !(user["status"] as? String ?? "").lowercased().contains("disabled")
+        }
+        // Certains panneaux renvoient directement les catégories.
+        return !raw.isEmpty
+    }
+
     // MARK: Live
 
     private func loadLive() async throws -> [MediaItem] {
-        let categoryNames = try await categories("get_live_categories")
-        let raw = try await Http.json("\(authBase)&action=get_live_streams")
+        async let categoriesTask = categories("get_live_categories")
+        async let streamsTask = Http.json("\(authBase)&action=get_live_streams")
+        let categoryNames = (try? await categoriesTask) ?? [:]
+        let raw = try await streamsTask
         var result: [MediaItem] = []
         for entry in dictList(raw) {
             let streamID = entry.int("stream_id")
@@ -61,8 +87,10 @@ struct XtreamService {
     // MARK: VOD
 
     private func loadVOD() async throws -> [MediaItem] {
-        let categoryNames = try await categories("get_vod_categories")
-        let raw = try await Http.json("\(authBase)&action=get_vod_streams")
+        async let categoriesTask = categories("get_vod_categories")
+        async let streamsTask = Http.json("\(authBase)&action=get_vod_streams")
+        let categoryNames = (try? await categoriesTask) ?? [:]
+        let raw = try await streamsTask
         var result: [MediaItem] = []
         for entry in dictList(raw) {
             let streamID = entry.int("stream_id")
@@ -92,8 +120,10 @@ struct XtreamService {
     // MARK: Séries
 
     private func loadSeries() async throws -> [MediaItem] {
-        let categoryNames = try await categories("get_series_categories")
-        let raw = try await Http.json("\(authBase)&action=get_series")
+        async let categoriesTask = categories("get_series_categories")
+        async let streamsTask = Http.json("\(authBase)&action=get_series")
+        let categoryNames = (try? await categoriesTask) ?? [:]
+        let raw = try await streamsTask
         var result: [MediaItem] = []
         for entry in dictList(raw) {
             let seriesID = entry.int("series_id")
