@@ -13,7 +13,7 @@ on:
 jobs:
   ipa:
     runs-on: ${{ inputs.runner || 'macos-latest' }}
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -29,11 +29,30 @@ jobs:
       - name: Generate Xcode project
         run: xcodegen generate
 
+      # libVLC (TVVLCKit) apporte les décodeurs que l'Apple TV n'a pas :
+      # Matroska (.mkv), AVI, WMV, FLV. Sans lui, ces films restent noirs.
+      # L'étape ne bloque pas la compilation : si le paquet libVLC ne peut pas
+      # être récupéré, l'application se compile quand même en AVPlayer seul et
+      # l'IPA est produite (le reste des correctifs est conservé).
+      - name: Install CocoaPods dependencies (libVLC)
+        id: pods
+        continue-on-error: true
+        run: |
+          pod --version
+          pod install --repo-update || pod install
+          ls -la
+
       - name: Build (unsigned, tvOS arm64)
         run: |
           set -o pipefail
-          xcodebuild \
-            -project HAIZERIPTV.xcodeproj \
+          if [ -d HAIZERIPTV.xcworkspace ]; then
+            echo "libVLC inclus : compilation du workspace"
+            TARGET="-workspace HAIZERIPTV.xcworkspace"
+          else
+            echo "libVLC absent : compilation du projet seul (AVPlayer)"
+            TARGET="-project HAIZERIPTV.xcodeproj"
+          fi
+          xcodebuild $TARGET \
             -scheme HAIZERIPTV \
             -sdk appletvos \
             -configuration Release \
