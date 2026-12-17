@@ -579,6 +579,12 @@ struct StalkerService {
 
     /// Certains portails encadrent leur JSON de parenthèses (JSONP).
     private func parse(_ body: String) -> [String: Any]? {
+        Self.object(from: body)
+    }
+
+    /// Décodage JSON pur, sans accès à l'état de la session : il part sur un
+    /// thread « utility » pour ne jamais bloquer l'interface.
+    nonisolated static func object(from body: String) -> [String: Any]? {
         var text = body.trimmingCharacters(in: .whitespacesAndNewlines)
         if text.hasPrefix("(") { text.removeFirst() }
         if text.hasSuffix(")") { text.removeLast() }
@@ -1295,5 +1301,122 @@ struct StalkerService {
         item.extensionHint = entry.string("container_extension")
         item.xtreamID = Int(movieID) ?? 0
         return item
+    }
+
+    // MARK: - Direct en une requête, mesuré et groupé (2.37)
+
+    /// Mesures du chargement du direct, telles qu'affichées à l'écran.
+    struct LiveLoad {
+        var items: [MediaItem] = []
+        /// tv_genre_id -> chaînes. Un seul passage, jamais un filtre global.
+        var groups: [String: [MediaItem]] = [:]
+        var genreNames: [String: String] = [:]
+        var networkMs: Double = 0
+        var decodeMs: Double = 0
+        var groupMs: Double = 0
+        var bytes: Int = 0
+        var gzip = false
+        var totalAnnounced = 0
+    }
+
+    /// get_all_channels en une seule requête (≈ 545 Ko gzip, ≈ 1 s), puis
+    /// décodage sur un thread « utility » et groupement par 	v_genre_id.
+    func liveFast() async -> LiveLoad {
+        var load = LiveLoad()
+        guard let (token, endpoint) = await session() else { return load }
+        let headers = authHeaders(token, endpoint: endpoint)
+        // Les genres du direct partent EN PARALLÈLE de la liste des chaînes :
+        // jamais l'un après l'autre.
+        async let genresTask = liveGenres(token: token, endpoint: endpoint)
+        let url = "\(endpoint)?type=itv&action=get_all_channels&force_ch_link_check=&JsHttpRequest=1-xml&token=\(enc(token))"
+        let probe = try? await Http.probe(fresh(url), headers: headers)
+        let noms = await genresTask
+        guard let probe else { return load }
+        load.bytes = probe.data.count
+        load.gzip = probe.gzip
+        load.networkMs = probe.ms
+        let body = String(data: probe.data, encoding: .utf8) ?? String(decoding: probe.data, as: UTF8.self)
+        let t0 = Date()
+        let json = await Task.detached(priority: .utility) { StalkerService.object(from: body) }.value
+        load.decodeMs = Date().timeIntervalSince(t0) * 1000
+        guard let json else { return load }
+        let conteneur = (json["js"] as? [String: Any]) ?? json
+        let rows = (conteneur["data"] as? [[String: Any]])
+            ?? (conteneur["js"] as? [[String: Any]])
+            ?? []
+        load.totalAnnounced = conteneur.int("total_items")
+        guard !rows.isEmpty else { return load }
+
+        let t1 = Date()
+        var vus = Set<String>()
+        for (index, entry) in rows.enumerated() {
+            let cmd = entry.string("cmd")
+            guard !cmd.isEmpty else { continue }
+            let channelID = entry.string("id").isEmpty ? String(index + 1) : entry.string("id")
+            let name = cleanName(entry.string("name"))
+            let gid = entry.string("tv_genre_id")
+            let genre = noms[gid] ?? "LIVE"
+            var item = MediaItem(
+                id: "stk-\(channelID)",
+                sourceID: source.id,
+                kind: .live,
+                name: name.isEmpty ? "Chaîne \(channelID)" : name,
+                category: genre,
+                logo: artwork(entry),
+                url: cmd.replacingOccurrences(of: "ffmpeg ", with: "").trimmingCharacters(in: .whitespaces)
+            )
+            let number = entry.int("number")
+            if number > 0 { item.number = number }
+            item.resolveCmd = cmd
+            guard vus.insert(item.id).inserted else { continue }
+            load.items.append(item)
+            load.groups[gid, default: []].append(item)
+        }
+        load.groupMs = Date().timeIntervalSince(t1) * 1000
+        load.genreNames = noms
+        return load
+    }
+
+    private func liveGenres(token: String, endpoint: String) async -> [String: String] {
+        var noms: [String: String] = [:]
+        if let js = try? await call("get_genres", token: token, endpoint: endpoint) {
+            let list = (js["js"] as? [[String: Any]]) ?? (js as? [[String: Any]]) ?? []
+            for entry in list {
+                let id = entry.string("id")
+                let title = entry.string("title")
+                if !id.isEmpty, !title.isEmpty { noms[id] = cleanName(title).uppercased() }
+            }
+        }
+        return noms
+    }
+
+    /// Les trois requêtes d'accompagnement d'une catégorie VOD/séries,
+    /// lancées **en parallèle** de la page 1 : années, lettres (abc) et
+    /// genres par alias. Elles ne bloquent jamais l'affichage de la liste.
+    func categoryAux(type: String, genre: String, genreName: String) async -> (years: Double, abc: Double, alias: Double, yearsCount: Int, abcCount: Int) {
+        guard let (token, endpoint) = await session() else { return (0, 0, 0, 0, 0) }
+        let headers = authHeaders(token, endpoint: endpoint)
+        async let anneesTask = mesure("\(endpoint)?type=\(type)&action=get_years&category=\(enc(genre))&JsHttpRequest=1-xml&token=\(enc(token))", headers: headers)
+        async let abcTask = mesure("\(endpoint)?type=\(type)&action=get_abc&JsHttpRequest=1-xml&token=\(enc(token))", headers: headers)
+        async let aliasTask = mesure("\(endpoint)?type=\(type)&action=get_genres_by_category_alias&cat_alias=\(enc(genreName))&JsHttpRequest=1-xml&token=\(enc(token))", headers: headers)
+        let annees = await anneesTask
+        let abc = await abcTask
+        let alias = await aliasTask
+        return (annees.ms, abc.ms, alias.ms, annees.count, abc.count)
+    }
+
+    private func mesure(_ url: String, headers: [String: String]) async -> (ms: Double, count: Int) {
+        let depart = Date()
+        guard let body = try? await Http.text(fresh(url), headers: headers) else {
+            return (Date().timeIntervalSince(depart) * 1000, 0)
+        }
+        let ms = Date().timeIntervalSince(depart) * 1000
+        guard let json = StalkerService.object(from: body) else { return (ms, 0) }
+        let conteneur = (json["js"] as? [String: Any]) ?? json
+        let liste = (conteneur["js"] as? [[String: Any]])
+            ?? (conteneur["data"] as? [[String: Any]])
+            ?? (json["js"] as? [[String: Any]])
+            ?? []
+        return (ms, liste.count)
     }
 }
