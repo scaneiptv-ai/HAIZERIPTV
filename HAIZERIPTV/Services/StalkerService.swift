@@ -1173,4 +1173,127 @@ struct StalkerService {
         await orderedPage(type: type, genre: genre, page: page,
                           token: token, endpoint: endpoint, extra: extra).rows
     }
+
+    // MARK: - Pagination à la demande (2.34)
+
+    /// Résultat d'une page, avec les mesures affichées à l'écran.
+    struct PageResult {
+        var items: [MediaItem] = []
+        var total: Int = 0
+        var perPage: Int = 0
+        var ms: Double = 0
+        var bytes: Int = 0
+        var failed: Bool = false
+    }
+
+    /// Session utilisable tout de suite : le jeton déjà connu évite un
+    /// handshake supplémentaire à chaque page.
+    func session() async -> (token: String, endpoint: String)? {
+        let endpoint = Self.endpointCache[source.id] ?? endpoints[0]
+        var token = Self.tokenCache[source.id] ?? ""
+        if token.isEmpty {
+            token = (try? await handshake(endpoint: endpoint)) ?? ""
+        }
+        guard !token.isEmpty else { return nil }
+        Self.endpointCache[source.id] = endpoint
+        return (token, endpoint)
+    }
+
+    /// Identifiants et noms des genres d'un type (`get_categories`), dans
+    /// l'ordre du portail. 50 genres = une seule requête de quelques Ko.
+    func genreList(type: String) async -> [(id: String, name: String)] {
+        guard let (token, endpoint) = await session() else { return [] }
+        let url = "\(endpoint)?type=\(type)&action=get_categories&JsHttpRequest=1-xml&token=\(enc(token))"
+        guard let body = try? await Http.text(fresh(url), headers: authHeaders(token, endpoint: endpoint)),
+              let json = parse(body) else { return [] }
+        let conteneur = (json["js"] as? [String: Any]) ?? json
+        let liste = (conteneur["js"] as? [[String: Any]])
+            ?? (conteneur["data"] as? [[String: Any]])
+            ?? []
+        var out: [(id: String, name: String)] = []
+        var vus = Set<String>()
+        for entry in liste {
+            let id = entry.string("id")
+            let titre = entry.string("title")
+            guard !id.isEmpty, !titre.isEmpty, !vus.contains(id) else { continue }
+            vus.insert(id)
+            out.append((id, cleanName(titre).uppercased()))
+        }
+        return out
+    }
+
+    /// Une page de `get_ordered_list`, exactement comme STBEmu : `p=1` pour la
+    /// première, `sortby=added`, et les compteurs `total_items` /
+    /// `max_page_items` renvoyés par le portail.
+    ///
+    /// Seuls id, nom et affiche sont conservés : la description de chaque titre
+    /// pèse l'essentiel de la réponse et n'est lue qu'à l'ouverture de la fiche.
+    func page(type: String, genre: String, page: Int, genreName: String) async -> PageResult {
+        var result = PageResult()
+        let depart = Date()
+        guard let (token, endpoint) = await session() else {
+            result.failed = true
+            return result
+        }
+        var url = "\(endpoint)?type=\(type)&action=get_ordered_list&p=\(page)&sortby=added"
+        if !genre.isEmpty { url += "&genre=\(enc(genre))" }
+        url += "&JsHttpRequest=1-xml&token=\(enc(token))"
+        guard let raw = try? await Http.data(fresh(url), headers: authHeaders(token, endpoint: endpoint)) else {
+            result.failed = true
+            return result
+        }
+        result.bytes = raw.count
+        result.ms = Date().timeIntervalSince(depart) * 1000
+        let body = String(data: raw, encoding: .utf8) ?? String(decoding: raw, as: UTF8.self)
+        guard let json = parse(body) else {
+            result.failed = true
+            return result
+        }
+        let conteneur = (json["js"] as? [String: Any]) ?? json
+        var rows: [[String: Any]] = []
+        if let liste = json["js"] as? [[String: Any]] {
+            rows = liste
+        } else if let data = conteneur["data"] as? [[String: Any]] {
+            rows = data
+        } else if let data = conteneur["js"] as? [[String: Any]] {
+            rows = data
+        }
+        result.total = conteneur.int("total_items")
+        result.perPage = conteneur.int("max_page_items")
+        for entry in rows {
+            // Un portail mélange souvent séries et films dans la liste VOD.
+            if type == "vod", entry.int("is_series") == 1 { continue }
+            if let item = shortItem(entry: entry, type: type, genreName: genreName) {
+                result.items.append(item)
+            }
+        }
+        return result
+    }
+
+    /// Fiche courte d'un titre : de quoi l'afficher et lancer la lecture.
+    private func shortItem(entry: [String: Any], type: String, genreName: String) -> MediaItem? {
+        let name = cleanName(entry.string("name"))
+        guard !name.isEmpty else { return nil }
+        let movieID = entry.string("id")
+        if type == "series" {
+            guard !movieID.isEmpty else { return nil }
+            var item = MediaItem(id: "stk-ser-\(movieID)", sourceID: source.id, kind: .series,
+                                 name: name, category: genreName, logo: artwork(entry), url: "")
+            item.year = entry.string("year")
+            item.seriesID = Int(movieID) ?? 0
+            item.xtreamID = Int(movieID) ?? 0
+            return item
+        }
+        let cmd = entry.string("cmd")
+            .replacingOccurrences(of: "ffmpeg ", with: "")
+            .trimmingCharacters(in: .whitespaces)
+        var item = MediaItem(id: "stk-vod-\(movieID.isEmpty ? name : movieID)", sourceID: source.id,
+                             kind: .vod, name: name, category: genreName, logo: artwork(entry), url: "")
+        item.resolveCmd = cmd.isEmpty ? "/media/\(movieID).mpg" : cmd
+        item.year = entry.string("year")
+        item.durationLabel = entry.string("time")
+        item.extensionHint = entry.string("container_extension")
+        item.xtreamID = Int(movieID) ?? 0
+        return item
+    }
 }
