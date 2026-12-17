@@ -247,7 +247,7 @@ struct StalkerService {
                 kind: .live,
                 name: name.isEmpty ? "Chaîne \(channelID)" : name,
                 category: genre,
-                logo: entry.string("logo"),
+                logo: artwork(entry),
                 url: cmd.replacingOccurrences(of: "ffmpeg ", with: "").trimmingCharacters(in: .whitespaces)
             )
             let number = entry.int("number")
@@ -435,9 +435,13 @@ struct StalkerService {
                 let chaines = try await channels(token: token, endpoint: endpoint)
                 if !chaines.isEmpty {
                     Self.endpointCache[source.id] = endpoint
-                    let films = await vodItems(token: token, endpoint: endpoint)
-                    let series = await seriesItems(token: token, endpoint: endpoint)
-                    return chaines + films + series
+                    // Films et séries partent ensemble : l'import dure le temps
+                    // du plus long des deux au lieu de leur somme. Avec un gros
+                    // catalogue, c'est la moitié du temps d'attente en moins.
+                    async let films = vodItems(token: token, endpoint: endpoint)
+                    async let series = seriesItems(token: token, endpoint: endpoint)
+                    let (filmsCharges, seriesChargees) = await (films, series)
+                    return chaines + filmsCharges + seriesChargees
                 }
                 failures.append("\(endpoint) : aucune chaîne")
             } catch {
@@ -452,7 +456,11 @@ struct StalkerService {
     private func listOf(_ type: String, token: String, endpoint: String) async -> [[String: Any]] {
         var rows: [[String: Any]] = []
         var vus = Set<String>()
-        var pages = 40          // valeur de départ, corrigée par le portail
+        // On va au bout du catalogue : le portail corrige ce nombre dès la
+        // première page (total_items / max_page_items), et sans compteur on
+        // s'arrête quand une page revient vide. L'ancien plafond de 40 pages
+        // tronquait la liste des gros portails (films et séries manquants).
+        var pages = 5000
         var page = 1
         while page <= pages {
             let reponse = await orderedPage(type: type, genre: "*", page: page,
@@ -471,11 +479,49 @@ struct StalkerService {
             // au lieu de deviner, avec un plafond pour ne pas boucler.
             if reponse.total > 0 && reponse.perPage > 0 {
                 let necessaires = Int((Double(reponse.total) / Double(reponse.perPage)).rounded(.up))
-                pages = min(max(necessaires, 1), 200)
+                pages = min(max(necessaires, 1), 5000)
             }
             page += 1
         }
         return rows
+    }
+
+    /// Affiche (jaquette) d'un film ou d'une série.
+    ///
+    /// Le portail ne publie jamais le même champ : selon la version de Ministra
+    /// c'est `screenshot`, `screenshot_uri`, `cover`, `cover_big`, `poster`,
+    /// `movie_image`… Et la valeur est souvent un chemin relatif
+    /// (« media/123.png », « screenshots/123.jpg ») ou échappé
+    /// (« http:\/\/… »). Tant qu'elle n'est pas complétée par l'adresse du
+    /// portail, l'image ne se charge jamais : c'est la raison des films et des
+    /// séries affichés sans jaquette.
+    private func artwork(_ entry: [String: Any]) -> String {
+        let keys = ["screenshot", "screenshot_uri", "screenshot_big", "cover", "cover_big",
+                    "cover_big_uri", "poster", "poster_path", "movie_image", "pic", "logo",
+                    "icon", "image"]
+        for key in keys {
+            if let done = absoluteImage(entry.string(key)) { return done }
+        }
+        // Certains portails ne renseignent la jaquette que sur les saisons.
+        if let saisons = entry["seasons"] as? [[String: Any]] {
+            for saison in saisons {
+                for key in keys {
+                    if let done = absoluteImage(saison.string(key)) { return done }
+                }
+            }
+        }
+        return ""
+    }
+
+    /// Complète une adresse d'image relative avec la base du portail.
+    private func absoluteImage(_ raw: String) -> String? {
+        var value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if value.isEmpty { return nil }
+        value = value.replacingOccurrences(of: "\\/", with: "/")
+        if value.lowercased().hasPrefix("http") { return value }
+        if value.hasPrefix("//") { return "http:" + value }
+        if value.hasPrefix("/") { return base + value }
+        return base + "/" + value
     }
 
     private func vodItems(token: String, endpoint: String) async -> [MediaItem] {
@@ -499,7 +545,7 @@ struct StalkerService {
                 kind: .vod,
                 name: name,
                 category: genres[entry.string("category_id")] ?? "FILMS",
-                logo: entry.string("screenshot"),
+                logo: artwork(entry),
                 url: ""
             )
             // Un film MAG se demande par sa commande « /media/<id>.mpg ». Quand
@@ -517,8 +563,16 @@ struct StalkerService {
     }
 
     private func seriesItems(token: String, endpoint: String) async -> [MediaItem] {
-        let genres = await categories(type: "series", token: token, endpoint: endpoint)
-        let rows = await listOf("series", token: token, endpoint: endpoint)
+        var genres = await categories(type: "series", token: token, endpoint: endpoint)
+        var rows = await listOf("series", token: token, endpoint: endpoint)
+        if rows.isEmpty {
+            // Ce portail ne sert pas `type=series` : ses séries sont rangées
+            // dans la liste VOD avec la marque `is_series`. On les récupère là
+            // plutôt que d'afficher un onglet Séries vide.
+            genres = await categories(type: "vod", token: token, endpoint: endpoint)
+            rows = await listOf("vod", token: token, endpoint: endpoint)
+                .filter { $0.int("is_series") == 1 }
+        }
         var result: [MediaItem] = []
         for entry in rows {
             let name = cleanName(entry.string("name"))
@@ -530,7 +584,7 @@ struct StalkerService {
                 kind: .series,
                 name: name,
                 category: genres[entry.string("category_id")] ?? "SÉRIES",
-                logo: entry.string("screenshot"),
+                logo: artwork(entry),
                 url: ""
             )
             item.plot = entry.string("description")
@@ -615,7 +669,7 @@ struct StalkerService {
         }
         details.episodes = episodes.sorted { ($0.season, $0.episode) < ($1.season, $1.episode) }
         details.plot = saisons.first?.string("description") ?? ""
-        details.backdrop = saisons.first?.string("screenshot") ?? ""
+        details.backdrop = saisons.first.map { artwork($0) } ?? ""
         return details
     }
 
