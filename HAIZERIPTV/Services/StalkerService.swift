@@ -820,11 +820,25 @@ struct StalkerService {
             pageCount = min(max(necessaires, 1), 5000)
         }
         var page = 2
+        // Fenêtre adaptative. Mesuré sur le portail réel : une page de films
+        // coûte 0,5 s et le panneau ne rend que 14 lignes par page, soit
+        // 1 939 pages pour 27 148 films. Huit requêtes simultanées tiennent
+        // (0,5 s chacune) tant que le portail n'est pas saturé ; après une
+        // rafale il s'effondre et chaque page met alors 57 s. On réduit donc la
+        // fenêtre dès qu'un paquet traîne, au lieu de subir ce mur.
+        var fenetre = 8
         while page <= pageCount {
             if Task.isCancelled { break }
-            let derniere = min(page + 7, pageCount)
+            let derniere = min(page + fenetre - 1, pageCount)
+            let debutPaquet = Date()
             let paquet = await pagesInParallel(type: type, numbers: Array(page...derniere),
                                                 token: token, endpoint: endpoint, genre: genre)
+            let dureePaquet = Date().timeIntervalSince(debutPaquet)
+            if dureePaquet > 6 {
+                fenetre = max(1, fenetre / 2)
+            } else if dureePaquet < 1.5, fenetre < 8 {
+                fenetre += 1
+            }
             if paquet.allSatisfy({ $0.rows.isEmpty }) { break }
             var ajoutes = 0
             for resultat in paquet.sorted(by: { $0.page < $1.page }) {
@@ -847,8 +861,12 @@ struct StalkerService {
             if genre == "*" {
                 let lues = rows.count
                 let courante = min(page - 1, pageCount)
+                let parall = fenetre
+                let secondeParPage = dureePaquet / Double(max(1, derniere - page + 1))
+                let restant = Double(max(0, pageCount - courante)) * secondeParPage
                 await MainActor.run {
-                    Diagnostics.shared.vod("\(type) : \(lues) lignes · page \(courante)/\(pageCount)")
+                    Diagnostics.shared.vod(String(format: "%@ : %d lignes · page %d/%d · x%d · reste %.0fs",
+                                                 type, lues, courante, pageCount, parall, restant))
                 }
             }
         }
