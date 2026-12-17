@@ -536,6 +536,11 @@ final class PlayerModel: ObservableObject {
         }
         started = false
         activeSlot = 0
+        // Reprendre au meilleur candidat, pas sur le dernier essayé : après
+        // une série d'échecs `activeIndex` pointait sur la variante la moins
+        // sûre (souvent un `.ts` ajouté qui répond vide) et chaque nouvelle
+        // tentative restait bloquée dessus, même après une résolution fraîche.
+        activeIndex = 0
         isBuffering = true
         isSwitching = false
         isPlaying = false
@@ -555,11 +560,16 @@ final class PlayerModel: ObservableObject {
                 if attempt % 5 == 1, let provider = self.resolveFresh {
                     let fresh = await provider()
                     guard !Task.isCancelled, currentGeneration == self.generation else { return }
-                    if !fresh.isEmpty { self.candidates = fresh }
+                    if !fresh.isEmpty {
+                        self.candidates = fresh
+                        self.candidateCount = fresh.count
+                        self.activeIndex = 0
+                    }
                 }
-                guard currentGeneration == self.generation,
-                      self.candidates.indices.contains(self.activeIndex),
-                      let url = URL(string: self.candidates[self.activeIndex]) else { return }
+                guard currentGeneration == self.generation else { return }
+                if !self.candidates.indices.contains(self.activeIndex) { self.activeIndex = 0 }
+                guard self.candidates.indices.contains(self.activeIndex),
+                      let url = URL(string: self.candidates[self.activeIndex]) else { continue }
                 self.start(url: url, resumeAt: self.position)
             }
         }
