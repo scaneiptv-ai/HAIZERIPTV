@@ -99,7 +99,7 @@ enum CatalogCache {
 
     /// Version du format. La changer fait ignorer les catalogues écrits par une
     /// version précédente ; les anciens formats restent lus en secours.
-    private static let version = "v5"
+    private static let version = "v6"
 
     private static func name(_ kind: ContentKind) -> String {
         switch kind {
@@ -187,18 +187,39 @@ enum CatalogCache {
     /// décodage de l'autre. Les deux n'ont pas le même remède (format de
     /// fichier contre structure à décoder), et l'écran de diagnostic les
     /// affiche distinctement.
-    private(set) static var lastReadMs: Double = 0
-    private(set) static var lastDecodeMs: Double = 0
+    private static let timingLock = NSLock()
+    private static var readMsTotal: Double = 0
+    private static var decodeMsTotal: Double = 0
+
+    static var lastReadMs: Double {
+        timingLock.lock(); defer { timingLock.unlock() }
+        return readMsTotal
+    }
+
+    static var lastDecodeMs: Double {
+        timingLock.lock(); defer { timingLock.unlock() }
+        return decodeMsTotal
+    }
+
+    /// Les compteurs sont écrits depuis les tâches de fond : sans verrou, la
+    /// lecture sur le thread principal affichait « 0 » alors que le disque
+    /// avait bien travaillé.
+    static func addTiming(read: Double, decode: Double) {
+        timingLock.lock()
+        readMsTotal += read
+        decodeMsTotal += decode
+        timingLock.unlock()
+    }
 
     private static func section(_ id: UUID, _ kind: ContentKind) -> [MediaItem] {
         if let url = sectionFile(id, kind) {
             let t0 = Date()
             let data = try? Data(contentsOf: url)
             let t1 = Date()
-            lastReadMs += t1.timeIntervalSince(t0) * 1000
+            Self.addTiming(read: t1.timeIntervalSince(t0) * 1000, decode: 0)
             if let data {
                 let items = try? PropertyListDecoder().decode([MediaItem].self, from: data)
-                lastDecodeMs += Date().timeIntervalSince(t1) * 1000
+                Self.addTiming(read: 0, decode: Date().timeIntervalSince(t1) * 1000)
                 if let items { return items }
             }
         }
@@ -282,9 +303,9 @@ enum CatalogCache {
             let t0 = Date()
             guard let data = try? Data(contentsOf: url) else { return nil }
             let t1 = Date()
-            lastReadMs += t1.timeIntervalSince(t0) * 1000
+            Self.addTiming(read: t1.timeIntervalSince(t0) * 1000, decode: 0)
             let items = try? PropertyListDecoder().decode([MediaItem].self, from: data)
-            lastDecodeMs += Date().timeIntervalSince(t1) * 1000
+            Self.addTiming(read: 0, decode: Date().timeIntervalSince(t1) * 1000)
             guard let items, !items.isEmpty else { return nil }
             return items
         }.value
@@ -413,6 +434,15 @@ enum CatalogCache {
         if let url = metaURL(for: id) { urls.append(url) }
         urls.append(contentsOf: legacyFiles(for: id))
         for url in urls { try? FileManager.default.removeItem(at: url) }
+    }
+
+    /// Dossier des pages de catalogue (2.34), dans le même dossier que le
+    /// reste : c'est celui dont l'écriture a été testée au démarrage.
+    static func pagesFolder() -> URL? {
+        guard let base = folder else { return nil }
+        let dir = base.appendingPathComponent("pages", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
     }
 }
 
