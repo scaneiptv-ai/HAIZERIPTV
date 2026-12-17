@@ -52,11 +52,14 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     // MARK: Ouverture
 
     func open(url: String, headers: [String: String], startAt: Double) {
-        guard let address = URL(string: url) else {
+        // libVLC lit http(s), udp, rtsp et rtmp : le nettoyage suffit, il ne
+        // faut surtout pas restreindre aux schémas d'AVPlayer.
+        let propre = StreamAddress.normalize(url) ?? url
+        guard let address = URL(string: propre) else {
             failure = "Adresse de flux invalide."
             return
         }
-        currentAddress = url
+        currentAddress = propre
         currentHeaders = headers
         self.startAt = max(0, startAt)
         started = false
