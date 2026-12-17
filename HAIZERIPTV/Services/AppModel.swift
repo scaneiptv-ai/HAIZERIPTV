@@ -301,7 +301,7 @@ final class AppModel: ObservableObject {
         log?.success("SOURCE", "\(live) chaînes, \(vod) films, \(series) séries importés depuis \(source.displayName)")
         let dropped = loaded.count - visible.count
         if dropped > 0 {
-            log?.info("FILTRE", "\(visible.count) contenus France/monde arabe conservés sur \(loaded.count) (\(dropped) retirés)")
+            log?.info("FILTRE", "\(visible.count) contenus conservés sur \(loaded.count) (\(dropped) retirés : filtre de zone du direct et filtre adulte)")
         }
     }
 
@@ -341,9 +341,15 @@ final class AppModel: ObservableObject {
                     return !keywords.contains { haystack.contains($0) }
                 }
             }
-            // Seuls le contenu français (France) et le monde arabe restent, pour
-            // le direct comme pour les films et les séries.
-            return list.filter { LiveLanguageFilter.keep($0) }
+            // Le filtre de zone (France + monde arabe) ne concerne QUE le
+            // direct : c'est une liste de bouquets. Sur les films et les
+            // séries il écartait des titres entiers à cause du nom de leur
+            // catégorie (« VOD ITALIE », « US MOVIES »…), ce qui vidaient les
+            // onglets Films et Séries. Toute la VOD est donc gardée, sans
+            // limite, comme demandé.
+            return list.filter { item in
+                item.kind == .live ? LiveLanguageFilter.keep(item) : true
+            }
         }.value
     }
 
