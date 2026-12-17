@@ -34,12 +34,18 @@ jobs:
           mkdir -p "$HS/Back.imagestacklayer/Content.imageset" \
                    "$HS/Middle.imagestacklayer/Content.imageset" \
                    "$HS/Front.imagestacklayer/Content.imageset" \
-                   "$AS/AppStore.imagestacklayer/Content.imageset"
+                   "$AS/AppStore.imagestacklayer/Content.imageset" \
+                   "$AS/AppStoreBack.imagestacklayer/Content.imageset"
           for L in Back Middle Front; do
             cp "$SRC/App Icon - Home Screen - 800x480.png" "$HS/$L.imagestacklayer/Content.imageset/$L@2x.png"
           done
           cp "$SRC/App Icon - App Store - 1280x768.png"  "$AS/AppStore.imagestacklayer/Content.imageset/AppStore-1280x768.png"
           cp "$SRC/App Icon - App Store - 2560x1536.png" "$AS/AppStore.imagestacklayer/Content.imageset/AppStore-2560x1536.png"
+          # Deuxieme couche obligatoire de l'imagestack AppStore : les tailles
+          # doivent correspondre a celles declarees dans Content.imageset, sinon
+          # actool refuse le jeu d'images.
+          cp "$SRC/App Icon - App Store - 1280x768.png"  "$AS/AppStoreBack.imagestacklayer/Content.imageset/AppStoreBack-1280x768.png"
+          cp "$SRC/App Icon - App Store - 2560x1536.png" "$AS/AppStoreBack.imagestacklayer/Content.imageset/AppStoreBack-2560x1536.png"
           find "$BA" -type f | sort
 
       - name: Show toolchain
