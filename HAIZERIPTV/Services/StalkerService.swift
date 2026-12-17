@@ -836,7 +836,7 @@ struct StalkerService {
                     group.addTask {
                         var paquet = GenreRows()
                         paquet.genre = genre
-                        paquet.rows = await self.listOfParallel(type: type, token: token,
+                        paquet.rows = await self.listOfParallel(type, token: token,
                                                                 endpoint: endpoint, genre: genre)
                         return paquet
                     }
