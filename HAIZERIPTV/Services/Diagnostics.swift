@@ -21,7 +21,7 @@ final class Diagnostics: ObservableObject {
     /// Toutes les lignes affichées, dans l'ordre.
     @Published private(set) var lines: [String] = []
 
-    let version = "2.32-diag"
+    let version = "2.34-diag"
 
     private var launch = Date()
     private var zapStart: Date?
@@ -40,6 +40,8 @@ final class Diagnostics: ObservableObject {
     private var catalogLine = "catalogue : —"
     private var syncLine = "sync : —"
     private var vodLine = "vod : —"
+    /// Dernière page reçue (2.34) : numéro, temps, taille, titres, total.
+    private var pageLine = "page : —"
     private var zapLine = "zap : —"
     private var playLine = "lecture : —"
     /// État du fichier de catalogue sur le disque : taille, âge, et surtout la
@@ -115,6 +117,11 @@ final class Diagnostics: ObservableObject {
         rebuild()
     }
 
+    func page(_ text: String) {
+        pageLine = "page : " + text
+        rebuild()
+    }
+
     func vod(_ text: String) {
         vodLine = "vod : " + text
         rebuild()
@@ -179,6 +186,7 @@ final class Diagnostics: ObservableObject {
         out.append(syncLine)
         out.append(diskLine)
         out.append(vodLine)
+        out.append(pageLine)
         out.append(zapLine)
         out.append(playLine)
         lines = out
