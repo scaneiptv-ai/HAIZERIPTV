@@ -21,7 +21,7 @@ final class Diagnostics: ObservableObject {
     /// Toutes les lignes affichées, dans l'ordre.
     @Published private(set) var lines: [String] = []
 
-    let version = "2.30-diag"
+    let version = "2.31-diag"
 
     private var launch = Date()
     private var zapStart: Date?
@@ -30,6 +30,8 @@ final class Diagnostics: ObservableObject {
     private var zapNumber = 0
     private var bufferEvents = 0
     private var lastBufferAt: Date?
+    /// Vrai quand le dernier zap a utilisé un lien préchargé.
+    private var lienPrecharge = false
 
     private var portalLine = "portail : —"
     private var bootLine = "demarrage : —"
@@ -63,13 +65,27 @@ final class Diagnostics: ObservableObject {
     }
 
     func cache(ms duration: Double, count: Int) {
-        cacheLine = String(format: "cache local : %.0f ms · %d contenus", duration, count)
+        let lecture = CatalogCache.lastReadMs
+        let decodage = CatalogCache.lastDecodeMs
+        cacheLine = String(format: "cache local : %.0f ms (lecture %.0f · decodage %.0f) · %d contenus",
+                           duration, lecture, decodage, count)
         rebuild()
     }
 
     func filters(ms duration: Double, kept: Int, total: Int) {
         filterLine = String(format: "filtres : %.0f ms · %d/%d gardes", duration, kept, total)
         rebuild()
+    }
+
+    /// Filtrage évité : le résultat de la session précédente a été relu.
+    func filtersCached(_ count: Int) {
+        filterLine = "filtres : 0 ms (resultat deja filtre · \(count) contenus)"
+        rebuild()
+    }
+
+    /// Le lien de la chaîne venait du préchargement (aucun `create_link`).
+    func zapPrefetched(_ oui: Bool) {
+        lienPrecharge = oui
     }
 
     func catalog(live: Int, vod: Int, series: Int, source: String) {
@@ -129,8 +145,10 @@ final class Diagnostics: ObservableObject {
         zapNumber += 1
         let total = Date().timeIntervalSince(start)
         let resolve = zapResolvedAt.map { Date().timeIntervalSince($0) } ?? 0
-        zapLine = String(format: "zap #%d : image %.2fs (lien %.2fs + flux %.2fs)",
-                         zapNumber, total, total - resolve, resolve)
+        let origine = lienPrecharge ? "lien precharge" : "lien portail"
+        lienPrecharge = false
+        zapLine = String(format: "zap #%d : image %.2fs (lien %.2fs + flux %.2fs) · %@",
+                         zapNumber, total, total - resolve, resolve, origine)
         rebuild()
     }
 
@@ -140,12 +158,12 @@ final class Diagnostics: ObservableObject {
         if let last = lastBufferAt, now.timeIntervalSince(last) < 1.5 { return }
         lastBufferAt = now
         bufferEvents += 1
-        playLine = "lecture : \(bufferEvents) mise(s) en tampon · cache VLC 700 ms"
+        playLine = "lecture : \(bufferEvents) mise(s) en tampon · cache VLC 450 ms"
         rebuild()
     }
 
     func playing() {
-        playLine = "lecture : stable · \(bufferEvents) mise(s) en tampon · cache VLC 700 ms"
+        playLine = "lecture : stable · \(bufferEvents) mise(s) en tampon · cache VLC 450 ms"
         rebuild()
     }
 
@@ -166,6 +184,9 @@ final class Diagnostics: ObservableObject {
         lines = out
     }
 }
+
+
+
 
 
 
