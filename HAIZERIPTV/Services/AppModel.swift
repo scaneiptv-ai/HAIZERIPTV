@@ -69,8 +69,15 @@ final class AppModel: ObservableObject {
             if let warm = sourceCache[source.id], !warm.isEmpty {
                 publish(warm, source: source)
             } else {
+                let cacheStart = Date()
                 let raw = await CatalogCache.loadAsync(for: source.id)
+                let cacheDone = Date()
                 let cached = raw.isEmpty ? [] : await Self.applyFilters(raw, adult: adult, keywords: keywords)
+                Diagnostics.shared.cache(ms: cacheDone.timeIntervalSince(cacheStart) * 1000, count: raw.count)
+                if !raw.isEmpty {
+                    Diagnostics.shared.filters(ms: Date().timeIntervalSince(cacheDone) * 1000,
+                                               kept: cached.count, total: raw.count)
+                }
                 if cached.isEmpty {
                     clearDisplay()
                 } else {
@@ -88,6 +95,7 @@ final class AppModel: ObservableObject {
         if !force, !items.isEmpty, CatalogCache.isFresh(source.id) {
             loadedSourceID = source.id
             log?.info("SOURCE", "Catalogue local à jour : portail non interrogé")
+            Diagnostics.shared.sync("aucune requete portail (cache local a jour)")
             return
         }
 
@@ -97,6 +105,7 @@ final class AppModel: ObservableObject {
         if !force, !items.isEmpty, !CatalogCache.shouldRetry(source.id) {
             loadedSourceID = source.id
             log?.info("SOURCE", "Synchronisation reportée (échec récent du portail)")
+            Diagnostics.shared.sync("reportee (echec recent du portail)")
             return
         }
 
@@ -115,6 +124,7 @@ final class AppModel: ObservableObject {
         }
         log?.info("SOURCE", "Synchronisation de \(source.displayName) (\(source.kind.title))")
         CatalogCache.noteAttempt(source.id)
+        let syncStart = Date()
 
         do {
             var loaded: [MediaItem] = []
@@ -150,7 +160,11 @@ final class AppModel: ObservableObject {
                 //    énorme. 2) Les films et les séries suivent derrière et
                 //    remplacent la liste une fois complets.
                 let service = StalkerService(source: source)
+                let liveStart = Date()
                 let chaines = try await service.liveCatalog()
+                let liveDone = Date()
+                Diagnostics.shared.sync(String(format: "live %.1fs (%d) · vod et series en cours...",
+                                               liveDone.timeIntervalSince(liveStart), chaines.count))
                 guard myGeneration == generation else { return }
                 loaded = chaines
                 if !chaines.isEmpty {
@@ -175,6 +189,10 @@ final class AppModel: ObservableObject {
                 async let seriesTask = service.seriesCatalog()
 
                 let films = await filmsTask
+                let filmsDone = Date()
+                Diagnostics.shared.sync(String(format: "live %.1fs (%d) · vod %.1fs (%d) · ser en cours...",
+                                               liveDone.timeIntervalSince(liveStart), chaines.count,
+                                               filmsDone.timeIntervalSince(liveDone), films.count))
                 guard myGeneration == generation else { return }
                 if !films.isEmpty {
                     loaded = chaines + films
@@ -187,6 +205,10 @@ final class AppModel: ObservableObject {
                 }
 
                 let series = await seriesTask
+                Diagnostics.shared.sync(String(format: "live %.1fs (%d) · vod %.1fs (%d) · ser %.1fs (%d)",
+                                               liveDone.timeIntervalSince(liveStart), chaines.count,
+                                               filmsDone.timeIntervalSince(liveDone), films.count,
+                                               Date().timeIntervalSince(filmsDone), series.count))
                 guard myGeneration == generation else { return }
                 let catalogue = films + series
                 if !catalogue.isEmpty { loaded = chaines + catalogue }
@@ -206,6 +228,10 @@ final class AppModel: ObservableObject {
             // Une playlist plus récente a été demandée entre-temps : cette
             // synchronisation n'écrase plus ce qui est affiché.
             guard myGeneration == generation else { return }
+            if source.kind != .stalker {
+                Diagnostics.shared.sync(String(format: "import %.1fs (%d contenus)",
+                                               Date().timeIntervalSince(syncStart), loaded.count))
+            }
             await commit(loaded, source: source, settings: settings,
                          persist: persist, complete: persist)
         } catch {
@@ -292,6 +318,7 @@ final class AppModel: ObservableObject {
         let vod = visible.lazy.filter { $0.kind == .vod }.count
         let series = visible.lazy.filter { $0.kind == .series }.count
         status = "\(live) chaînes · \(vod) films · \(series) séries"
+        Diagnostics.shared.catalog(live: live, vod: vod, series: series, source: source.displayName)
     }
 
     private func clearDisplay() {
