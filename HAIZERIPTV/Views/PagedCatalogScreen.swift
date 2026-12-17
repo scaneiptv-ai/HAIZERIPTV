@@ -23,6 +23,8 @@ struct PagedCatalogScreen: View {
     @State private var selection: PortalGenre? = nil
     @State private var catalog: PagedCatalog? = nil
     @State private var openedKey = ""
+    @State private var searchText = ""
+    @State private var appliedSearch = ""
 
     private var source: SourceConfig? { settings.activeSource }
 
@@ -39,7 +41,7 @@ struct PagedCatalogScreen: View {
 
     private var key: String {
         guard let source else { return "none" }
-        return "\(source.id.uuidString)|\(selection?.id ?? "all")"
+        return "\(source.id.uuidString)|\(selection?.id ?? "all")|\(appliedSearch)"
     }
 
     var body: some View {
@@ -160,6 +162,31 @@ struct PagedCatalogScreen: View {
 
             Spacer(minLength: 0)
 
+            // Recherche envoyée au portail (search=), jamais un filtrage
+            // local de tout le catalogue.
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Palette.textSecondary)
+                TextField("Rechercher…", text: $searchText)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 18))
+                    .frame(width: 260)
+                    .onSubmit { appliedSearch = searchText.trimmingCharacters(in: .whitespaces) }
+            }
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .background(Palette.glassElevated, in: Capsule())
+
+            if !appliedSearch.isEmpty {
+                Button("Effacer") {
+                    searchText = ""
+                    appliedSearch = ""
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Palette.textSecondary)
+            }
+
             if let catalog, catalog.total > 0 {
                 Text("\(catalog.total) \(kind == .vod ? "titres" : "séries")")
                     .font(.system(size: 22, weight: .medium))
@@ -200,7 +227,8 @@ struct PagedCatalogScreen: View {
         catalog = nil
         let paged = PagedCatalog(source: source, kind: kind,
                                  genreID: selection?.id ?? "",
-                                 genreName: selection?.name ?? "")
+                                 genreName: selection?.name ?? "",
+                                 search: appliedSearch)
         catalog = paged
         await paged.start()
     }
