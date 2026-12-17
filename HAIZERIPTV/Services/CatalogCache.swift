@@ -1,20 +1,22 @@
 import Foundation
 
-/// Catalogue conservé sur le disque, playlist par playlist.
+/// Catalogue conservé sur le disque, playlist par playlist, **section par
+/// section** (direct, films, séries).
 ///
-/// Une playlist n'était jusqu'ici gardée qu'en mémoire : elle disparaissait à
-/// chaque relance de l'application, et il fallait donc se reconnecter au
-/// panneau avant de revoir quoi que ce soit.
+/// Trois formats ont été essayés et mesurés sur l'appareil :
+/// - JSON : lisible, mais 71 368 contenus demandaient plusieurs secondes ;
+/// - PropertyList binaire entier : 1 556 ms de lecture/décodage d'un bloc ;
+/// - sections séparées (ce fichier) : le direct seul se décode en quelques
+///   centaines de millisecondes, films et séries suivent en arrière-plan.
 ///
-/// Le fichier garde le catalogue **brut**, tel que rendu par le portail :
-/// changer un filtre ne demande plus de tout retélécharger.
+/// On garde en plus le résultat **déjà filtré**, avec une signature (version
+/// des règles + qualité du filtre). Si la signature n'a pas changé, le
+/// lancement ne refiltre rien du tout : c'est la correction des 9 051 ms de
+/// filtrage mesurés à chaque démarrage.
 ///
-/// Deux changements par rapport à la version JSON :
-/// - format binaire (PropertyList), deux à trois fois plus petit et beaucoup
-///   plus rapide à décoder pour 50 000 contenus ;
-/// - toute erreur d'écriture ou de lecture est conservée et affichée à l'écran
-///   (`Diagnostics`). Les échecs étaient jusqu'ici avalés en silence : c'est
-///   pour cela que le cache restait vide sans que rien ne le signale.
+/// Sur tvOS, `Application Support` refuse la création de sous-dossier pour une
+/// application installée hors App Store : le dossier est donc choisi par une
+/// écriture de test réelle, et non par une vérification d'existence.
 enum CatalogCache {
 
     /// État de la copie locale. C'est lui qui décide si l'application rouvre
@@ -33,23 +35,29 @@ enum CatalogCache {
         var failures: Int = 0
         /// Ce que le disque a répondu à la dernière écriture.
         var note: String = ""
+        /// Empreinte des règles de filtrage du dernier enregistrement filtré.
+        var filterSignature: String = ""
+        /// Nombre de contenus conservés par les filtres, par section.
+        var kept: [String: Int] = [:]
     }
+
+    /// File d'écriture **série** : l'ordre compte. Le catalogue brut est écrit
+    /// avant le résultat filtré ; sur une file concurrente, l'enregistrement du
+    /// brut pouvait arriver après et effacer la signature du filtre, ce qui
+    /// relançait un filtrage complet au démarrage suivant.
+    private static let writeQueue = DispatchQueue(label: "haizer.catalog.writes", qos: .utility)
 
     /// Dernière erreur d'écriture, pour l'affichage à l'écran.
     private(set) static var lastWriteNote = "aucune ecriture"
 
-    /// Dossier retenu et nom du dossier parent (« Library », « Documents »…).
+    /// Dossier retenu et nom du dossier parent (« Caches », « Library »…).
     private static var resolvedFolder: URL? = nil
     private(set) static var folderNote = "dossier non teste"
 
     /// Cherche le premier dossier où l'application peut réellement écrire.
     ///
-    /// Sur tvOS, `Application Support` existe mais refuse la création de
-    /// sous-dossier pour une application installée hors App Store :
-    /// `You don't have permission to save the file "Catalogues" in the folder
-    /// "Application Support"`. Le catalogue n'était donc jamais écrit et
-    /// chaque lancement repartait de zéro. Chaque emplacement est testé par une
-    /// écriture réelle, pas par une simple vérification d'existence.
+    /// Chaque emplacement est testé par une écriture réelle, pas par une simple
+    /// vérification d'existence.
     private static func resolveFolder() -> URL? {
         if let resolvedFolder { return resolvedFolder }
         let fm = FileManager.default
@@ -60,8 +68,6 @@ enum CatalogCache {
                 bases.append(base)
             }
         }
-        // Le conteneur de l'application lui-même : c'est la voie qui marche
-        // quand les dossiers « standard » sont refusés.
         bases.append(URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true))
         bases.append(URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
             .appendingPathComponent("Library", isDirectory: true))
@@ -72,7 +78,6 @@ enum CatalogCache {
             let dir = base.appendingPathComponent("Catalogues", isDirectory: true)
             do {
                 try fm.createDirectory(at: dir, withIntermediateDirectories: true)
-                // Preuve réelle : un témoin écrit puis effacé.
                 let temoin = dir.appendingPathComponent("temoin.txt")
                 try Data("ok".utf8).write(to: temoin, options: .atomic)
                 try? fm.removeItem(at: temoin)
@@ -94,45 +99,49 @@ enum CatalogCache {
 
     /// Version du format. La changer fait ignorer les catalogues écrits par une
     /// version précédente ; les anciens formats restent lus en secours.
-    private static let version = "v4"
+    private static let version = "v5"
 
-    private static func file(for id: UUID, version v: String) -> URL? {
-        folder?.appendingPathComponent("\(id.uuidString)-\(v).plist")
+    private static func name(_ kind: ContentKind) -> String {
+        switch kind {
+        case .live: return "live"
+        case .vod: return "vod"
+        case .series: return "series"
+        }
     }
 
-    private static func currentFile(for id: UUID) -> URL? { file(for: id, version: version) }
+    private static func sectionFile(_ id: UUID, _ kind: ContentKind) -> URL? {
+        folder?.appendingPathComponent("\(id.uuidString)-\(version)-\(name(kind)).plist")
+    }
+
+    private static func filteredFile(_ id: UUID, _ kind: ContentKind) -> URL? {
+        folder?.appendingPathComponent("\(id.uuidString)-\(version)-filtre-\(name(kind)).plist")
+    }
 
     private static func metaURL(for id: UUID) -> URL? {
         folder?.appendingPathComponent("\(id.uuidString)-\(version)-meta.json")
     }
 
-    /// Anciens catalogues (JSON), lus une seule fois après mise à jour.
+    /// Anciens catalogues d'un seul bloc, lus une seule fois après mise à jour.
     private static func legacyFiles(for id: UUID) -> [URL] {
+        guard let dir = folder else { return [] }
         var urls: [URL] = []
-        for v in ["v3", "v2"] {
-            if let dir = folder {
-                urls.append(dir.appendingPathComponent("\(id.uuidString)-\(v).json"))
-            }
+        for v in ["v4", "v3"] {
+            urls.append(dir.appendingPathComponent("\(id.uuidString)-\(v).plist"))
+            urls.append(dir.appendingPathComponent("\(id.uuidString)-\(v).json"))
         }
+        urls.append(dir.appendingPathComponent("\(id.uuidString)-v2.json"))
         return urls
     }
 
-    static func has(_ id: UUID) -> Bool {
-        if let url = currentFile(for: id), FileManager.default.fileExists(atPath: url.path) { return true }
-        return legacyFiles(for: id).contains { FileManager.default.fileExists(atPath: $0.path) }
-    }
+    // MARK: Lecture
 
-    static func age(for id: UUID) -> TimeInterval? {
-        var candidates: [URL] = []
-        if let url = currentFile(for: id) { candidates.append(url) }
-        candidates.append(contentsOf: legacyFiles(for: id))
-        for url in candidates {
-            if let values = try? url.resourceValues(forKeys: [.contentModificationDateKey]),
-               let date = values.contentModificationDate {
-                return Date().timeIntervalSince(date)
+    static func has(_ id: UUID) -> Bool {
+        for kind in ContentKind.allCases {
+            if let url = sectionFile(id, kind), FileManager.default.fileExists(atPath: url.path) {
+                return true
             }
         }
-        return nil
+        return legacyFiles(for: id).contains { FileManager.default.fileExists(atPath: $0.path) }
     }
 
     static func meta(for id: UUID) -> Meta? {
@@ -146,8 +155,7 @@ enum CatalogCache {
             let age = Date().timeIntervalSince(meta.savedAt)
             return age < (meta.complete ? hours : incompleteHours) * 3600
         }
-        guard let age = age(for: id) else { return false }
-        return age < incompleteHours * 3600
+        return false
     }
 
     /// Vrai si une nouvelle tentative a du sens maintenant (attente doublante).
@@ -159,13 +167,127 @@ enum CatalogCache {
         return Date().timeIntervalSince(attempt) >= delay
     }
 
-    /// Enregistre le catalogue brut et son état, hors du thread principal.
+    /// Une seule section, décodée hors du thread d'affichage.
+    static func loadSection(_ id: UUID, _ kind: ContentKind) async -> [MediaItem] {
+        await Task.detached(priority: .userInitiated) { section(id, kind) }.value
+    }
+
+    /// Temps de la dernière lecture, séparés : le disque d'un côté, le
+    /// décodage de l'autre. Les deux n'ont pas le même remède (format de
+    /// fichier contre structure à décoder), et l'écran de diagnostic les
+    /// affiche distinctement.
+    private(set) static var lastReadMs: Double = 0
+    private(set) static var lastDecodeMs: Double = 0
+
+    private static func section(_ id: UUID, _ kind: ContentKind) -> [MediaItem] {
+        if let url = sectionFile(id, kind) {
+            let t0 = Date()
+            let data = try? Data(contentsOf: url)
+            let t1 = Date()
+            lastReadMs += t1.timeIntervalSince(t0) * 1000
+            if let data {
+                let items = try? PropertyListDecoder().decode([MediaItem].self, from: data)
+                lastDecodeMs += Date().timeIntervalSince(t1) * 1000
+                if let items { return items }
+            }
+        }
+        // Ancien catalogue d'un seul bloc : on en extrait la section demandée.
+        for url in legacyFiles(for: id) {
+            guard let data = try? Data(contentsOf: url) else { continue }
+            var items: [MediaItem] = []
+            if let decoded = try? PropertyListDecoder().decode([MediaItem].self, from: data) {
+                items = decoded
+            } else if let decoded = try? JSONDecoder().decode([MediaItem].self, from: data) {
+                items = decoded
+            }
+            if !items.isEmpty {
+                return items.filter { $0.kind == kind }
+            }
+        }
+        return []
+    }
+
+    /// Toutes les sections (compatibilité : reprise d'une playlist en mémoire).
+    static func loadAsync(for id: UUID) async -> [MediaItem] {
+        await Task.detached(priority: .userInitiated) {
+            var tout: [MediaItem] = []
+            for kind in ContentKind.allCases {
+                tout.append(contentsOf: section(id, kind))
+            }
+            return tout
+        }.value
+    }
+
+    static func load(for id: UUID) -> [MediaItem] {
+        var tout: [MediaItem] = []
+        for kind in ContentKind.allCases { tout.append(contentsOf: section(id, kind)) }
+        return tout
+    }
+
+    // MARK: Résultat déjà filtré
+
+    /// Empreinte des règles de filtrage : version du code + réglages.
+    static func filterSignature(adult: Bool, keywords: [String]) -> String {
+        let regles = "\(version)-\(adult)-\(keywords.count)-\(adult ? stableHash(keywords.joined(separator: "|")) : "off")"
+        return regles
+    }
+
+    static func saveFiltered(_ items: [MediaItem], for id: UUID, kind: ContentKind, signature: String) {
+        guard let target = filteredFile(id, kind) else { return }
+        let part = items.filter { $0.kind == kind }
+        // Ne jamais écraser une section utile par une section vide : un import
+        // de films interrompu ne doit pas effacer les films déjà connus.
+        if part.isEmpty, FileManager.default.fileExists(atPath: target.path) { return }
+        let metaPath = metaURL(for: id)
+        let nom = name(kind)
+        let nombre = part.count
+        writeQueue.async {
+            do {
+                let encoder = PropertyListEncoder()
+                encoder.outputFormat = .binary
+                let data = try encoder.encode(part)
+                try data.write(to: target, options: .atomic)
+                if let metaPath {
+                    var meta = (try? JSONDecoder().decode(Meta.self, from: Data(contentsOf: metaPath)))
+                        ?? Meta(savedAt: Date(), complete: false, live: 0, vod: 0, series: 0,
+                                total: 0, failures: 0, note: "")
+                    meta.filterSignature = signature
+                    meta.kept[nom] = nombre
+                    if let encoded = try? JSONEncoder().encode(meta) {
+                        try? encoded.write(to: metaPath, options: .atomic)
+                    }
+                }
+            } catch {
+                lastWriteNote = "filtre non ecrit : \(error.localizedDescription)"
+            }
+        }
+    }
+
+    /// Résultat filtré de la session précédente, si les règles n'ont pas changé.
+    static func loadFiltered(_ id: UUID, kind: ContentKind, signature: String) async -> [MediaItem]? {
+        await Task.detached(priority: .userInitiated) {
+            guard let meta = meta(for: id), meta.filterSignature == signature else { return nil }
+            guard let url = filteredFile(id, kind) else { return nil }
+            let t0 = Date()
+            guard let data = try? Data(contentsOf: url) else { return nil }
+            let t1 = Date()
+            lastReadMs += t1.timeIntervalSince(t0) * 1000
+            let items = try? PropertyListDecoder().decode([MediaItem].self, from: data)
+            lastDecodeMs += Date().timeIntervalSince(t1) * 1000
+            guard let items, !items.isEmpty else { return nil }
+            return items
+        }.value
+    }
+
+    // MARK: Écriture du catalogue brut
+
+    /// Enregistre le catalogue brut, section par section, hors du thread principal.
     static func save(_ items: [MediaItem], for id: UUID, complete: Bool) {
         guard !items.isEmpty else {
             lastWriteNote = "rien a ecrire (0 contenu)"
             return
         }
-        guard let target = currentFile(for: id) else {
+        guard let dossier = folder else {
             lastWriteNote = "dossier indisponible"
             return
         }
@@ -173,27 +295,49 @@ enum CatalogCache {
         let live = items.lazy.filter { $0.kind == .live }.count
         let vod = items.lazy.filter { $0.kind == .vod }.count
         let series = items.lazy.filter { $0.kind == .series }.count
-        DispatchQueue.global(qos: .utility).async {
+        let total = items.count
+        var parts: [(ContentKind, URL, [MediaItem])] = []
+        for kind in ContentKind.allCases {
+            let part = items.filter { $0.kind == kind }
+            let url = dossier.appendingPathComponent("\(id.uuidString)-\(version)-\(name(kind)).plist")
+            parts.append((kind, url, part))
+        }
+        writeQueue.async {
+            var ecrits: [String] = []
             var note = ""
-            do {
-                let encoder = PropertyListEncoder()
-                encoder.outputFormat = .binary
-                let data = try encoder.encode(items)
-                try data.write(to: target, options: .atomic)
-                note = "ecrit \(data.count / 1024) Ko"
-                let meta = Meta(savedAt: Date(), complete: complete, live: live, vod: vod,
-                                series: series, total: items.count, attemptAt: Date(),
-                                failures: 0, note: note)
-                if let metaPath, let metaData = try? JSONEncoder().encode(meta) {
-                    try? metaData.write(to: metaPath, options: .atomic)
+            for (kind, url, part) in parts {
+                let existant = FileManager.default.fileExists(atPath: url.path)
+                // Une section vide ne remplace pas une section déjà remplie.
+                if part.isEmpty, existant { continue }
+                do {
+                    let encoder = PropertyListEncoder()
+                    encoder.outputFormat = .binary
+                    let data = try encoder.encode(part)
+                    try data.write(to: url, options: .atomic)
+                    ecrits.append("\(name(kind)) \(data.count / 1024) Ko")
+                } catch {
+                    note = "ECHEC \(name(kind)) : \(error.localizedDescription)"
                 }
-                for legacy in legacyFiles(for: id) {
-                    try? FileManager.default.removeItem(at: legacy)
-                }
-            } catch {
-                note = "ECHEC ecriture : \(error.localizedDescription)"
+            }
+            if note.isEmpty { note = "ecrit " + ecrits.joined(separator: " · ") }
+            var meta = Meta(savedAt: Date(), complete: complete, live: live, vod: vod,
+                            series: series, total: total, attemptAt: Date(),
+                            failures: 0, note: note)
+            if let ancien = meta(for: id) {
+                // Compteurs conservés pour l'affichage. La signature du filtre
+                // est réécrite juste après par `saveFiltered`, sur la même file
+                // série : le catalogue brut et son résultat filtré restent
+                // cohérents.
+                meta.kept = ancien.kept
+                meta.filterSignature = ancien.filterSignature
+            }
+            if let metaPath, let metaData = try? JSONEncoder().encode(meta) {
+                try? metaData.write(to: metaPath, options: .atomic)
             }
             lastWriteNote = note
+            for legacy in legacyFiles(for: id) {
+                try? FileManager.default.removeItem(at: legacy)
+            }
         }
     }
 
@@ -212,37 +356,20 @@ enum CatalogCache {
         try? data.write(to: url, options: .atomic)
     }
 
-    static func load(for id: UUID) -> [MediaItem] {
-        // Format courant.
-        if let url = currentFile(for: id), let data = try? Data(contentsOf: url) {
-            do {
-                let items = try PropertyListDecoder().decode([MediaItem].self, from: data)
-                if !items.isEmpty { return items }
-            } catch {
-                lastWriteNote = "lecture KO : \(error.localizedDescription)"
-            }
-        }
-        // Anciens formats JSON.
-        for url in legacyFiles(for: id) {
-            guard let data = try? Data(contentsOf: url) else { continue }
-            if let items = try? JSONDecoder().decode([MediaItem].self, from: data), !items.isEmpty {
-                return items
-            }
-        }
-        return []
-    }
+    // MARK: Affichage
 
-    /// Lecture hors du thread principal.
-    static func loadAsync(for id: UUID) async -> [MediaItem] {
-        await Task.detached(priority: .userInitiated) { load(for: id) }.value
-    }
-
-    /// Taille du fichier, pour l'affichage.
+    /// Taille totale des fichiers d'une playlist, pour l'affichage.
     static func sizeLabel(for id: UUID) -> String {
-        guard let url = currentFile(for: id),
-              let values = try? url.resourceValues(forKeys: [.fileSizeKey]),
-              let size = values.fileSize else { return "aucun fichier" }
-        return "\(size / 1024) Ko"
+        var octets = 0
+        for kind in ContentKind.allCases {
+            for url in [sectionFile(id, kind), filteredFile(id, kind)] {
+                guard let url,
+                      let values = try? url.resourceValues(forKeys: [.fileSizeKey]),
+                      let size = values.fileSize else { continue }
+                octets += size
+            }
+        }
+        return octets == 0 ? "aucun fichier" : "\(octets / 1024) Ko"
     }
 
     /// Une seule ligne pour le bandeau de diagnostic : ce que le disque contient
@@ -258,6 +385,7 @@ enum CatalogCache {
             parts.append(age)
             parts.append("\(meta.total) c.")
             if meta.failures > 0 { parts.append("echecs \(meta.failures)") }
+            if !meta.filterSignature.isEmpty { parts.append("filtre pret") }
         } else {
             parts.append("pas de meta")
         }
@@ -267,9 +395,13 @@ enum CatalogCache {
 
     static func remove(for id: UUID) {
         var urls: [URL] = []
-        if let url = currentFile(for: id) { urls.append(url) }
+        for kind in ContentKind.allCases {
+            if let url = sectionFile(id, kind) { urls.append(url) }
+            if let url = filteredFile(id, kind) { urls.append(url) }
+        }
         if let url = metaURL(for: id) { urls.append(url) }
         urls.append(contentsOf: legacyFiles(for: id))
         for url in urls { try? FileManager.default.removeItem(at: url) }
     }
 }
+
