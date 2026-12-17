@@ -198,6 +198,25 @@ struct StalkerService {
         return headers
     }
 
+    /// Réveille la session de lecture du portail, comme le fait une box MAG.
+    ///
+    /// Une vraie box envoie `watchdog` avec `init=1` juste avant `create_link`,
+    /// puis `init=0` pendant la lecture. Sans cet appel, plusieurs CDN refusent
+    /// le flux (403, « Operation Stopped ») alors que le lien rendu est valide.
+    /// Appel au meilleur effort : un échec ici ne doit jamais bloquer la lecture.
+    func watchdog(init starting: Bool) async {
+        let endpoint = Self.endpointCache[source.id] ?? endpoints[0]
+        var token = Self.tokenCache[source.id] ?? ""
+        if token.isEmpty {
+            token = (try? await handshake(endpoint: endpoint)) ?? ""
+        }
+        guard !token.isEmpty else { return }
+        let url = "\(endpoint)?type=watchdog&action=get_events"
+            + "&event_active_id=0&cur_play_type=0&init=\(starting ? 1 : 0)"
+            + "&JsHttpRequest=1-xml&token=\(enc(token))"
+        _ = try? await Http.text(fresh(url), headers: authHeaders(token, endpoint: endpoint))
+    }
+
     private func call(_ action: String, token: String, endpoint: String) async throws -> [String: Any] {
         let url = "\(endpoint)?type=itv&action=\(action)&JsHttpRequest=1-xml&token=\(enc(token))"
         let body = try await Http.text(fresh(url), headers: authHeaders(token, endpoint: endpoint))
