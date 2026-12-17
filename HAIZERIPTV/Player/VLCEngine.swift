@@ -192,6 +192,7 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
                 self.isPlaying = false
             case .opening, .buffering:
                 self.isBuffering = true
+                Diagnostics.shared.bufferEvent()
             case .ended:
                 self.isPlaying = false
                 self.isBuffering = false
