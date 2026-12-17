@@ -91,34 +91,43 @@ enum LiveLanguageFilter {
         text.unicodeScalars.contains { (0x0600...0x06FF).contains($0.value) || (0x0750...0x077F).contains($0.value) }
     }
 
-    /// Marqueurs pré-triés une seule fois.
+    /// Marqueurs pré-triés et indexés une seule fois au chargement.
     ///
-    /// La version précédente reconstruisait une chaîne caractère par caractère
-    /// pour chaque nom ET chaque catégorie, puis comparait ~200 marqueurs un
-    /// par un : sur 12 196 chaînes cela prenait 5,2 secondes à chaque
-    /// démarrage (`filtres : 5206 ms` sur l'écran de diagnostic), soit
-    /// l'essentiel du temps de chargement de la playlist.
+    /// Mesures à l'origine : 9 051 ms pour 71 368 contenus (`filtres : 9051 ms`
+    /// à l'écran). Deux causes : une chaîne reconstruite caractère par caractère
+    /// pour chaque nom ET chaque catégorie, puis ~200 marqueurs comparés un par
+    /// un à chaque contenu.
     ///
-    /// Ici : une seule mise en minuscules, une seule découpe en mots, et les
-    /// marqueurs courts sont comparés par ensemble (O(1)), les marqueurs de
-    /// plusieurs mots par recherche dans la chaîne entière.
+    /// Ici : les marqueurs courts deviennent un `Set` (comparaison O(1) sur les
+    /// mots du contenu) et les marqueurs longs sont **indexés par leur premier
+    /// mot**. Pour un contenu, on ne teste donc que les rares marqueurs dont le
+    /// premier mot est présent (« abu » → « abu dhabi »), au lieu de balayer
+    /// tout le vocabulaire.
     private struct Markers {
         let single: Set<String>
-        let phrases: [String]
+        let byFirstWord: [String: [String]]
 
         init(_ list: [String]) {
             var courts = Set<String>()
-            var longs: [String] = []
+            var index: [String: [String]] = [:]
             for marker in list {
-                if marker.count <= 4 { courts.insert(marker) } else { longs.append(marker) }
+                if marker.count <= 4 {
+                    courts.insert(marker)
+                } else {
+                    let premier = marker.split(separator: " ").first.map(String.init) ?? marker
+                    index[premier, default: []].append(marker)
+                }
             }
             single = courts
-            phrases = longs
+            byFirstWord = index
         }
 
         func match(words: Set<String>, flat: String) -> Bool {
             if !single.isDisjoint(with: words) { return true }
-            for phrase in phrases where flat.contains(phrase) { return true }
+            for word in words {
+                guard let candidats = byFirstWord[word] else { continue }
+                for phrase in candidats where flat.contains(phrase) { return true }
+            }
             return false
         }
     }
