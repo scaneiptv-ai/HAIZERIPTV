@@ -6,8 +6,8 @@ enum Http {
 
     static let session: URLSession = {
         let config = URLSessionConfiguration.default
-        config.timeoutIntervalForRequest = 20
-        config.timeoutIntervalForResource = 60
+        config.timeoutIntervalForRequest = 60
+        config.timeoutIntervalForResource = 180
         config.httpAdditionalHeaders = [
             "User-Agent": "Mozilla/5.0 (AppleTV; tvOS) HAIZER/2.0",
             "Accept": "*/*"
