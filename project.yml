@@ -22,8 +22,8 @@ targets:
       path: HAIZERIPTV/Info.plist
       properties:
         CFBundleDisplayName: HAIZER IPTV
-        CFBundleShortVersionString: "2.17"
-        CFBundleVersion: "39"
+        CFBundleShortVersionString: "2.18"
+        CFBundleVersion: "40"
         UIRequiredDeviceCapabilities:
           - arm64
         NSAppTransportSecurity:
@@ -35,7 +35,11 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.haizer.iptv
         PRODUCT_NAME: HAIZERIPTV
         TARGETED_DEVICE_FAMILY: "3"
-        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        # Sur tvOS l'icone de l'ecran d'accueil vient d'un jeu d'images en
+        # couches (« Brand Assets »), pas d'un AppIcon.appiconset : avec un
+        # simple appiconset le systeme affiche un carre blanc. Le nom doit etre
+        # celui du dossier .brandassets.
+        ASSETCATALOG_COMPILER_APPICON_NAME: BrandAssets
         GENERATE_INFOPLIST_FILE: "NO"
         INFOPLIST_KEY_CFBundleDisplayName: HAIZER IPTV
         SWIFT_EMIT_LOC_STRINGS: "NO"
