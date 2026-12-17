@@ -101,7 +101,7 @@ struct RootView: View {
             SettingsStoreRef.current = settings
             model.log = log
             player.log = log
-            log.info("APP", "Démarrage HAIZER IPTV 2.18 (build 40) - tvOS · AVPlayer + libVLC")
+            log.info("APP", "Démarrage HAIZER IPTV 2.19 (build 41) - tvOS · AVPlayer + libVLC")
             await model.load(source: settings.activeSource, settings: settings.settings)
             guard !didLaunch else { return }
             didLaunch = true
@@ -112,7 +112,11 @@ struct RootView: View {
             }
         }
         .onChange(of: settings.settings.lastSourceID) { _, _ in
-            Task { await model.load(source: settings.activeSource, settings: settings.settings, force: true) }
+            // Changement de playlist : on affiche d'abord le catalogue local et
+            // on ne force pas un réimport complet. Un import forcé à chaque
+            // bascule rendait le changement « interminable » ; le rafraîchissement
+            // se fait tout seul quand la copie locale a plus de 12 h.
+            Task { await model.load(source: settings.activeSource, settings: settings.settings) }
         }
     }
 
