@@ -11,10 +11,12 @@ final class AppModel: ObservableObject {
     @Published var errorMessage: String? = nil
 
     private var loadedSourceID: UUID?
-    /// Une synchronisation en cours ne doit plus faire perdre un changement de playlist :
-    /// la demande est mise en attente puis rejouée à la fin du chargement.
-    private var pendingSource: SourceConfig? = nil
-    private var pendingSettings: AppSettings? = nil
+    /// Numéro de la synchronisation courante. Chaque nouvelle demande
+    /// l'incrémente : la plus récente gagne tout de suite, et l'ancienne
+    /// s'arrête d'elle-même à son prochain point d'attente au lieu de retenir
+    /// l'écran (c'était le « Mise à jour en attente… » qui restait affiché
+    /// pendant tout l'import de la playlist précédente).
+    private var generation = 0
     weak var log: LogStore?
 
     // Caches : avec 16 000 chaînes, recalculer le tri à chaque rendu saccadait l'interface.
@@ -65,27 +67,23 @@ final class AppModel: ObservableObject {
             categoryCache.removeAll()
         }
 
-        // Une seule synchronisation à la fois : deux chargements concurrents
-        // (ajout de source + onChange) doublaient la mémoire et faisaient tuer l'app.
-        if isLoading {
-            if pendingSource?.id != source.id {
-                pendingSource = source
-                pendingSettings = settings
-                status = "Mise à jour en attente…"
-            }
+        // Catalogue local assez récent : on garde ce qui est affiché et on ne
+        // retélécharge pas tout le portail à chaque lancement. C'est ce qui rend
+        // l'ouverture de l'application et le changement de liste instantanés ;
+        // une synchronisation forcée (bouton ou ajout de liste) passe outre.
+        if !force, !items.isEmpty, CatalogCache.isFresh(source.id) {
+            loadedSourceID = source.id
+            log?.info("SOURCE", "Catalogue local récent : synchronisation ignorée")
             return
         }
 
+        // La dernière playlist demandée gagne immédiatement : on incrémente le
+        // numéro de synchronisation. Toute synchronisation plus ancienne
+        // s'arrête à son prochain point d'attente au lieu de bloquer l'écran
+        // (« Mise à jour en attente… » restait affiché pendant tout l'import).
+        generation += 1
+        let myGeneration = generation
         isLoading = true
-        defer {
-            isLoading = false
-            if let next = pendingSource {
-                pendingSource = nil
-                let nextSettings = pendingSettings ?? settings
-                pendingSettings = nil
-                Task { await self.load(source: next, settings: nextSettings, force: true) }
-            }
-        }
         errorMessage = nil
         // Liste déjà affichée depuis le disque : on ne recouvre pas l'écran
         // par « Connexion… », la mise à jour se fait discrètement derrière.
@@ -96,6 +94,11 @@ final class AppModel: ObservableObject {
 
         do {
             var loaded: [MediaItem] = []
+            // Le catalogue n'est écrit sur le disque qu'une fois complet. Sans
+            // cela, un import interrompu après le direct laissait sur le disque
+            // une liste sans films ni séries, considérée comme récente pendant
+            // 12 h : les films semblaient avoir disparu.
+            var persist = true
             switch source.kind {
             case .xtream:
                 var service = XtreamService(source: source)
@@ -118,58 +121,30 @@ final class AppModel: ObservableObject {
             case .m3u:
                 loaded = try await M3UService(source: source).load()
             case .stalker:
-                // Direct + films + séries du portail, pas seulement les chaînes.
-                loaded = try await StalkerService(source: source).loadAll()
+                // 1) Le direct seul est affiché dès qu'il arrive : l'écran est
+                //    utilisable en quelques secondes, même avec un catalogue
+                //    énorme. 2) Les films et les séries suivent derrière et
+                //    remplacent la liste une fois complets.
+                let service = StalkerService(source: source)
+                let chaines = try await service.liveCatalog()
+                guard myGeneration == generation else { return }
+                loaded = chaines
+                if !chaines.isEmpty { commit(chaines, source: source, settings: settings, persist: false) }
+                let catalogue = await service.vodAndSeries()
+                guard myGeneration == generation else { return }
+                if !catalogue.isEmpty { loaded = chaines + catalogue }
+                // Films et séries absents (portail muet) : on n'écrase pas le
+                // catalogue complet déjà enregistré, on réessaiera au prochain
+                // lancement.
+                persist = !catalogue.isEmpty
             }
 
-            let filter = SettingsStore.adultKeywords
-            var visible = settings.adultFilter
-                ? loaded.filter { !SettingsStore.matchesAdult($0, keywords: filter) }
-                : loaded
-
-            // Filtre demandé : seuls le contenu français (France) et le monde
-            // arabe sont conservés, y compris pour les films et les séries
-            // (Allemagne, Albanie, pays de l'Est… sont écartés partout).
-            let beforeLanguage = visible.count
-            let dropped = visible.filter { !LiveLanguageFilter.keep($0) }
-            if !dropped.isEmpty {
-                let droppedIDs = Set(dropped.map { $0.id })
-                visible = visible.filter { !droppedIDs.contains($0.id) }
-            }
-            let droppedCount = beforeLanguage - visible.count
-
-            // Plafond retiré : toute la liste est importée, même très grande
-            // (des dizaines de milliers de films et de séries). Le catalogue est
-            // écrit sur disque pour rester instantané au changement de source.
-            let capped = visible
-            // Plus de « miroirs » ni de flux de secours : un contenu = un flux.
-            items = capped
-            version += 1
-            filterCache.removeAll()
-            categoryCache.removeAll()
-            loadedSourceID = source.id
-            // Mémorisé pour un retour instantané sur cette playlist, et écrit
-            // sur le disque pour rester instantané après une relance.
-            sourceCache[source.id] = capped
-            CatalogCache.save(capped, for: source.id)
-            if sourceCache.count > 3 {
-                // On vide les plus anciennes (instantané des clés : pas de
-                // modification pendant l'itération).
-                let others = sourceCache.keys.filter { $0 != source.id }
-                for key in others {
-                    sourceCache.removeValue(forKey: key)
-                    if sourceCache.count <= 3 { break }
-                }
-            }
-            let live = capped.filter { $0.kind == .live }.count
-            let vod = capped.filter { $0.kind == .vod }.count
-            let series = capped.filter { $0.kind == .series }.count
-            status = "\(live) chaînes · \(vod) films · \(series) séries"
-            log?.success("SOURCE", "\(live) chaînes, \(vod) films, \(series) séries importés depuis \(source.displayName)")
-            if droppedCount > 0 {
-                log?.info("FILTRE", "Zone : \(capped.count) contenus France/monde arabe conservés sur \(beforeLanguage) (\(droppedCount) retirés)")
-            }
+            // Une playlist plus récente a été demandée entre-temps : cette
+            // synchronisation n'écrase plus ce qui est affiché.
+            guard myGeneration == generation else { return }
+            commit(loaded, source: source, settings: settings, persist: persist)
         } catch {
+            guard myGeneration == generation else { return }
             // Une playlist déjà lue reste affichée : un simple échec réseau ne
             // doit pas vider l'écran. On note seulement que la mise à jour a
             // échoué, la liste locale reste utilisable.
@@ -183,7 +158,58 @@ final class AppModel: ObservableObject {
             log?.error("SOURCE", "Échec \(source.displayName) : \(errorMessage ?? "inconnu")")
         }
 
-        isLoading = false
+        // Seule la synchronisation la plus récente rend la main au bouton :
+        // une synchronisation abandonnée ne doit pas éteindre l'indicateur de
+        // celle qui la remplace.
+        if myGeneration == generation { isLoading = false }
+    }
+    /// Applique les filtres, met l'écran à jour et écrit le catalogue sur le
+    /// disque.
+    ///
+    /// Appelée plusieurs fois pendant une synchronisation Stalker : d'abord le
+    /// direct, puis les films et les séries. L'écran n'attend donc jamais la fin
+    /// du téléchargement complet — c'est ce qui le rendait « interminable ».
+    private func commit(_ loaded: [MediaItem], source: SourceConfig, settings: AppSettings,
+                        persist: Bool = true) {
+        let filter = SettingsStore.adultKeywords
+        var visible = settings.adultFilter
+            ? loaded.filter { !SettingsStore.matchesAdult($0, keywords: filter) }
+            : loaded
+
+        // Seuls le contenu français (France) et le monde arabe restent, pour le
+        // direct comme pour les films et les séries.
+        let beforeLanguage = visible.count
+        let dropped = visible.filter { !LiveLanguageFilter.keep($0) }
+        if !dropped.isEmpty {
+            let droppedIDs = Set(dropped.map { $0.id })
+            visible = visible.filter { !droppedIDs.contains($0.id) }
+        }
+        let droppedCount = beforeLanguage - visible.count
+
+        items = visible
+        version += 1
+        filterCache.removeAll()
+        categoryCache.removeAll()
+        loadedSourceID = source.id
+        // Mémorisé pour un retour instantané sur cette playlist, et écrit sur le
+        // disque pour rester instantané après une relance.
+        sourceCache[source.id] = visible
+        if persist { CatalogCache.save(visible, for: source.id) }
+        if sourceCache.count > 3 {
+            let others = sourceCache.keys.filter { $0 != source.id }
+            for key in others {
+                sourceCache.removeValue(forKey: key)
+                if sourceCache.count <= 3 { break }
+            }
+        }
+        let live = visible.filter { $0.kind == .live }.count
+        let vod = visible.filter { $0.kind == .vod }.count
+        let series = visible.filter { $0.kind == .series }.count
+        status = "\(live) chaînes · \(vod) films · \(series) séries"
+        log?.success("SOURCE", "\(live) chaînes, \(vod) films, \(series) séries importés depuis \(source.displayName)")
+        if droppedCount > 0 {
+            log?.info("FILTRE", "Zone : \(visible.count) contenus France/monde arabe conservés sur \(beforeLanguage) (\(droppedCount) retirés)")
+        }
     }
 
     // Le regroupement de « miroirs » (chaînes de même nom) a été supprimé : il
