@@ -102,8 +102,13 @@ enum LiveLanguageFilter {
         // Allemagne, Albanie, pays de l'Est… : écartés même quand le pays n'est
         // écrit que dans le nom du contenu (le portail ne range pas toujours
         // ces bouquets dans une catégorie explicite).
-        if matches(foreignLanguageWords, categoryTokens) || matches(foreignLanguageWords, nameTokens) { return false }
-        if matches(foreignCountries, categoryTokens) || matches(foreignCountries, nameTokens) { return false }
+        // Un film ou une série n'est pas un bouquet : seul son classement dit
+        // de quelle zone il vient. Chercher « us » ou « uk » dans un TITRE
+        // écartait des films entiers (« Us », « Between Us »…), ce qui vidait
+        // aussi l'onglet Films. Pour le direct, le nom reste examiné.
+        let nameForZone = item.kind == .live ? nameTokens : " "
+        if matches(foreignLanguageWords, categoryTokens) || matches(foreignLanguageWords, nameForZone) { return false }
+        if matches(foreignCountries, categoryTokens) || matches(foreignCountries, nameForZone) { return false }
 
         // Aucun indice : on garde le contenu.
         return true
