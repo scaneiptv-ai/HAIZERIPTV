@@ -341,8 +341,16 @@ final class AppModel: ObservableObject {
                 resolved = try await StalkerService(source: source).resolve(cmd: cmd, type: typeStalker)
             } catch {
                 let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-                log?.error("LECTURE", "\(item.name) · \(message)")
-                throw error
+                // Filet de sécurité pour le direct : quand le portail ne
+                // fabrique aucun lien mais que sa commande est déjà une adresse
+                // de flux complète, elle reste lisible telle quelle.
+                guard typeStalker == "itv", !Task.isCancelled,
+                      let direct = StreamAddress.normalize(cmd) else {
+                    log?.error("LECTURE", "\(item.name) · \(message)")
+                    throw error
+                }
+                log?.info("LECTURE", "\(item.name) · lien direct (create_link muet) : \(StreamAddress.masked(direct))")
+                resolved = direct
             }
             let address = StreamAddress.normalize(resolved) ?? resolved
             log?.info("LECTURE", "\(item.name) · lien du portail : \(StreamAddress.masked(address))")
@@ -509,8 +517,13 @@ final class AppModel: ObservableObject {
 
         if let best = usable.first {
             library?.rememberStream(best.address, for: item.id)
+            // Écarte les variantes que la sonde a explicitement refusées
+            // (par exemple un `.ts` ajouté qui répond vide) : les réessayer à
+            // chaque reprise retardait le retour de l'image. Les adresses
+            // sans verdict clair restent, elles, en secours.
+            let rejected = verdicts.filter { $0.outcome.code != nil }.map { $0.address }
             var ordered = [best.address]
-            ordered.append(contentsOf: urls.filter { $0 != best.address })
+            ordered.append(contentsOf: urls.filter { $0 != best.address && !rejected.contains($0) })
             log?.info("LECTURE", "\(item.name) · \(best.format.label) retenu")
             return ResolvedStream(urls: ordered, detail: "")
         }
