@@ -613,6 +613,15 @@ struct StalkerService {
                 let chaines = try await channels(token: token, endpoint: endpoint)
                 if !chaines.isEmpty {
                     Self.endpointCache[source.id] = endpoint
+                    // Affiche le portail réellement utilisé et la MAC : c'est ce
+                    // qui permet de rejouer la même requête depuis un PC.
+                    let host = source.portalURL
+                        .replacingOccurrences(of: "http://", with: "")
+                        .replacingOccurrences(of: "https://", with: "")
+                    let mac = macAddress
+                    await MainActor.run {
+                        Diagnostics.shared.portal(host: host, mac: mac, endpoint: endpoint)
+                    }
                     return chaines
                 }
                 failures.append("\(endpoint) : aucune chaîne")
@@ -900,6 +909,15 @@ struct StalkerService {
     private func vodItems(token: String, endpoint: String) async -> [MediaItem] {
         let genres = await categories(type: "vod", token: token, endpoint: endpoint)
         let rows = await rowsOfEveryGenre("vod", token: token, endpoint: endpoint, genres: genres)
+        // Chiffres affichés à l'écran : nombre de genres annoncés et nombre de
+        // lignes réellement rendues. « 0 » sur les deux désigne un portail qui
+        // ne publie pas de VOD ; « genres 12 / lignes 0 » désigne une demande
+        // mal formée, donc un bug de notre côté.
+        let genreCount = genres.count
+        let rowCount = rows.count
+        await MainActor.run {
+            Diagnostics.shared.vod("films : \(rowCount) lignes · \(genreCount) genres")
+        }
         var result: [MediaItem] = []
         for entry in rows {
             // Un portail mélange souvent séries et films dans la liste VOD :
