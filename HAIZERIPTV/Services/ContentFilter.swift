@@ -21,12 +21,13 @@ extension SettingsStore {
 
 // MARK: - Filtre de langue à l'import (arabe + français uniquement)
 
-/// Ne conserve que les chaînes arabes et françaises.
+/// Ne conserve que le contenu français (France) et le monde arabe.
 ///
-/// Une chaîne n'est retirée que si son nom ou sa catégorie désigne clairement
-/// une autre langue (mots de langue) ou si sa catégorie est un pays étranger.
-/// Sans indice, elle est conservée : le but est d'écarter les bouquets
-/// étrangers, pas de vider la playlist quand les noms sont peu bavards.
+/// Appliqué au direct, aux films ET aux séries. Un contenu n'est retiré que si
+/// son nom ou sa catégorie désigne clairement une autre langue (mots de langue)
+/// ou un pays hors zone (Allemagne, Albanie, pays de l'Est, Amérique latine…).
+/// Sans indice, il est conservé : le but est d'écarter les bouquets étrangers,
+/// pas de vider la playlist quand les noms sont peu bavards.
 enum LiveLanguageFilter {
 
     /// Marqueurs arabes (langue, pays, bouquets).
@@ -57,7 +58,8 @@ enum LiveLanguageFilter {
         "suedois", "danois", "norvegien", "finnois", "latin", "latino", "nordic"
     ]
 
-    /// Pays étrangers : appliqués à la catégorie uniquement (moins de faux positifs).
+    /// Pays étrangers : cherchés dans la catégorie ET dans le nom, pour écarter
+    /// les bouquets que le portail ne range pas dans une catégorie explicite.
     static let foreignCountries = [
         "usa", "us", "uk", "united kingdom", "britain", "british", "germany", "allemagne",
         "austria", "autriche", "spain", "espagne", "italy", "italie", "portugal", "brasil",
@@ -75,7 +77,13 @@ enum LiveLanguageFilter {
         "paraguay", "uruguay", "cuba", "israel", "israël", "iran", "afghanistan", "sri lanka",
         "nepal", "myanmar", "cambodia", "mongolia", "armenia", "armenie", "georgia", "georgie",
         "azerbaijan", "kazakhstan", "uzbekistan", "belarus", "ukraine", "moldova", "lithuania",
-        "latvia", "estonia"
+        "latvia", "estonia",
+        // Ajouts : pays et bouquets explicitement hors zone (France + monde arabe).
+        "deutschland", "german tv", "shqip", "shqiptar", "kosovo", "kosova", "bosnia", "bosnie",
+        "macedonia", "macédoine", "macedoine", "montenegro", "monténégro", "moldavie", "tchéquie",
+        "tchequie", "slovénie", "hollande", "pays-bas", "baltique", "baltics", "caucasus",
+        "caucase", "adriatique", "adria", "benelux", "nordiques", "nordic", "arabic latin",
+        "latinoamerica", "latino america", "hispanic", "america latina"
     ]
 
     /// Vrai si le texte contient des caractères arabes.
@@ -91,10 +99,13 @@ enum LiveLanguageFilter {
 
         if matches(frenchMarkers, categoryTokens) || matches(frenchMarkers, nameTokens) { return true }
         if matches(arabicMarkers, categoryTokens) || matches(arabicMarkers, nameTokens) { return true }
+        // Allemagne, Albanie, pays de l'Est… : écartés même quand le pays n'est
+        // écrit que dans le nom du contenu (le portail ne range pas toujours
+        // ces bouquets dans une catégorie explicite).
         if matches(foreignLanguageWords, categoryTokens) || matches(foreignLanguageWords, nameTokens) { return false }
-        if matches(foreignCountries, categoryTokens) { return false }
+        if matches(foreignCountries, categoryTokens) || matches(foreignCountries, nameTokens) { return false }
 
-        // Aucun indice : on garde la chaîne.
+        // Aucun indice : on garde le contenu.
         return true
     }
 
