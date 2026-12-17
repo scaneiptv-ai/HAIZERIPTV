@@ -328,27 +328,42 @@ final class AppModel: ObservableObject {
     /// Toutes les adresses réellement tentables pour un contenu, la meilleure d'abord.
     func playableURLs(for item: MediaItem) async throws -> [String] {
         guard let source = SettingsStoreRef.source(for: item.sourceID) else {
-            return item.candidates()
+            // Aucune source retrouvée : on ne rend que des adresses réellement
+            // lisibles, jamais une commande de portail.
+            return item.candidates().compactMap { StreamAddress.normalize($0) }
         }
         if item.needsResolve, source.kind == .stalker, let cmd = item.resolveCmd {
             // create_link change de type selon le contenu : « itv » pour une
             // chaîne, « vod » pour un film, « series » pour une série.
             let typeStalker = item.kind == .live ? "itv" : (item.kind == .series ? "series" : "vod")
-            let resolved = try await StalkerService(source: source).resolve(cmd: cmd, type: typeStalker)
+            let resolved: String
+            do {
+                resolved = try await StalkerService(source: source).resolve(cmd: cmd, type: typeStalker)
+            } catch {
+                let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                log?.error("LECTURE", "\(item.name) · \(message)")
+                throw error
+            }
+            let address = StreamAddress.normalize(resolved) ?? resolved
+            log?.info("LECTURE", "\(item.name) · lien du portail : \(StreamAddress.masked(address))")
+            // udp / rtsp / rtmp : AVPlayer les refuse (-1002), libVLC les lit.
+            // Aucune variante d'extension n'a de sens sur ces schémas.
+            if !StreamAddress.isHTTP(address) { return [address] }
             // Beaucoup de portails MAG renvoient une adresse sans extension :
             // l'Apple TV refuse alors de démarrer. On propose les formes usuelles.
-            if splitExtension(resolved) != nil {
-                return streamVariants(for: item, base: resolved)
+            if splitExtension(address) != nil {
+                return streamVariants(for: item, base: address)
             }
-            var list = [resolved]
-            if !resolved.lowercased().hasSuffix(".m3u8") { list.append(resolved + ".m3u8") }
-            if !resolved.lowercased().hasSuffix(".ts") { list.append(resolved + ".ts") }
+            var list = [address]
+            if !address.lowercased().hasSuffix(".m3u8") { list.append(address + ".m3u8") }
+            if !address.lowercased().hasSuffix(".ts") { list.append(address + ".ts") }
             return list
         }
 
-        let base = item.candidates().first ?? item.url
+        let annoncee = item.candidates().first ?? item.url
+        let base = StreamAddress.normalize(annoncee) ?? annoncee
         let variants = streamVariants(for: item, base: base)
-        return variants.isEmpty ? item.candidates() : variants
+        return variants.isEmpty ? item.candidates().compactMap { StreamAddress.normalize($0) } : variants
     }
 
     /// Variantes d'adresse autour de l'adresse annoncée.
@@ -421,6 +436,14 @@ final class AppModel: ObservableObject {
         }
         guard !urls.isEmpty else {
             return ResolvedStream(urls: [], detail: "Aucune adresse pour ce contenu.")
+        }
+
+        // Adresse d'un autre protocole (udp, rtsp, rtmp) : AVPlayer la refuse
+        // en -1002, libVLC la lit. Inutile de sonder, on part sur VLC.
+        if let first = urls.first, StreamAddress.requiresVLC(first) {
+            let protocole = StreamAddress.scheme(of: first) ?? "?"
+            log?.info("LECTURE", "\(item.name) · protocole \(protocole) · moteur libVLC")
+            return ResolvedStream(urls: urls, detail: "", useVLC: true)
         }
 
         // Une adresse annoncée en .mkv / .avi / .wmv ne sera jamais lue par
