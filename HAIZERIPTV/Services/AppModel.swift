@@ -127,17 +127,21 @@ final class AppModel: ObservableObject {
                 ? loaded.filter { !SettingsStore.matchesAdult($0, keywords: filter) }
                 : loaded
 
-            // Filtre de langue demandé : seules les chaînes arabes et françaises
-            // sont conservées. Les films et séries ne sont pas touchés.
+            // Filtre demandé : seuls le contenu français (France) et le monde
+            // arabe sont conservés, y compris pour les films et les séries
+            // (Allemagne, Albanie, pays de l'Est… sont écartés partout).
             let beforeLanguage = visible.count
-            let dropped = visible.filter { $0.kind == .live && !LiveLanguageFilter.keep($0) }
+            let dropped = visible.filter { !LiveLanguageFilter.keep($0) }
             if !dropped.isEmpty {
                 let droppedIDs = Set(dropped.map { $0.id })
                 visible = visible.filter { !droppedIDs.contains($0.id) }
             }
             let droppedCount = beforeLanguage - visible.count
 
-            let capped = visible.count > 30000 ? Array(visible.prefix(30000)) : visible
+            // Plafond retiré : toute la liste est importée, même très grande
+            // (des dizaines de milliers de films et de séries). Le catalogue est
+            // écrit sur disque pour rester instantané au changement de source.
+            let capped = visible
             // Plus de « miroirs » ni de flux de secours : un contenu = un flux.
             items = capped
             version += 1
@@ -163,8 +167,7 @@ final class AppModel: ObservableObject {
             status = "\(live) chaînes · \(vod) films · \(series) séries"
             log?.success("SOURCE", "\(live) chaînes, \(vod) films, \(series) séries importés depuis \(source.displayName)")
             if droppedCount > 0 {
-                let kept = live + droppedCount
-                log?.info("FILTRE", "Langue : \(live) chaînes arabes/françaises conservées sur \(kept) (\(droppedCount) retirées)")
+                log?.info("FILTRE", "Zone : \(capped.count) contenus France/monde arabe conservés sur \(beforeLanguage) (\(droppedCount) retirés)")
             }
         } catch {
             // Une playlist déjà lue reste affichée : un simple échec réseau ne
