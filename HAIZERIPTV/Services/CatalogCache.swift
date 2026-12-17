@@ -38,21 +38,59 @@ enum CatalogCache {
     /// Dernière erreur d'écriture, pour l'affichage à l'écran.
     private(set) static var lastWriteNote = "aucune ecriture"
 
-    private static var folder: URL? {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory,
-                                            in: .userDomainMask).first
-        guard let base else { return nil }
-        let dir = base.appendingPathComponent("Catalogues", isDirectory: true)
-        if !FileManager.default.fileExists(atPath: dir.path) {
-            do {
-                try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            } catch {
-                lastWriteNote = "dossier KO : \(error.localizedDescription)"
-                return nil
+    /// Dossier retenu et nom du dossier parent (« Library », « Documents »…).
+    private static var resolvedFolder: URL? = nil
+    private(set) static var folderNote = "dossier non teste"
+
+    /// Cherche le premier dossier où l'application peut réellement écrire.
+    ///
+    /// Sur tvOS, `Application Support` existe mais refuse la création de
+    /// sous-dossier pour une application installée hors App Store :
+    /// `You don't have permission to save the file "Catalogues" in the folder
+    /// "Application Support"`. Le catalogue n'était donc jamais écrit et
+    /// chaque lancement repartait de zéro. Chaque emplacement est testé par une
+    /// écriture réelle, pas par une simple vérification d'existence.
+    private static func resolveFolder() -> URL? {
+        if let resolvedFolder { return resolvedFolder }
+        let fm = FileManager.default
+        var bases: [URL] = []
+        for dossier in [FileManager.SearchPathDirectory.applicationSupportDirectory,
+                        .documentDirectory, .cachesDirectory] {
+            if let base = fm.urls(for: dossier, in: .userDomainMask).first {
+                bases.append(base)
             }
         }
-        return dir
+        // Le conteneur de l'application lui-même : c'est la voie qui marche
+        // quand les dossiers « standard » sont refusés.
+        bases.append(URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true))
+        bases.append(URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+            .appendingPathComponent("Library", isDirectory: true))
+        bases.append(URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true))
+
+        var refus: [String] = []
+        for base in bases {
+            let dir = base.appendingPathComponent("Catalogues", isDirectory: true)
+            do {
+                try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+                // Preuve réelle : un témoin écrit puis effacé.
+                let temoin = dir.appendingPathComponent("temoin.txt")
+                try Data("ok".utf8).write(to: temoin, options: .atomic)
+                try? fm.removeItem(at: temoin)
+                resolvedFolder = dir
+                folderNote = "dossier \(base.lastPathComponent)"
+                lastWriteNote = "dossier pret (\(base.lastPathComponent))"
+                return dir
+            } catch {
+                let message = String(error.localizedDescription.prefix(60))
+                refus.append("\(base.lastPathComponent) : \(message)")
+            }
+        }
+        folderNote = "aucun dossier inscriptible"
+        lastWriteNote = "aucun dossier inscriptible · " + refus.joined(separator: " | ")
+        return nil
     }
+
+    private static var folder: URL? { resolveFolder() }
 
     /// Version du format. La changer fait ignorer les catalogues écrits par une
     /// version précédente ; les anciens formats restent lus en secours.
@@ -211,6 +249,7 @@ enum CatalogCache {
     /// réellement, son âge, et ce qu'il a répondu à la dernière écriture.
     static func diagnosticLine(for id: UUID) -> String {
         var parts: [String] = []
+        parts.append(folderNote)
         parts.append(sizeLabel(for: id))
         if let meta = meta(for: id) {
             let minutes = Int(Date().timeIntervalSince(meta.savedAt) / 60)
