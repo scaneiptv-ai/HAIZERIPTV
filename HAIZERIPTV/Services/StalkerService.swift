@@ -16,6 +16,32 @@ struct StalkerService {
     private static var tokenCache: [UUID: String] = [:]
     private static var endpointCache: [UUID: String] = [:]
 
+    // MARK: Session conservée entre deux lancements
+
+    /// Le jeton expire vite, le point d'entrée non. Les garder sur le disque
+    /// évite de réessayer cinq adresses — et d'attendre un échec à chacune — à
+    /// chaque démarrage de l'application.
+    private static func storedString(_ key: String, for id: UUID) -> String? {
+        UserDefaults.standard.string(forKey: "haizer.stalker.\(key).\(id.uuidString)")
+    }
+
+    private static func store(_ value: String, as key: String, for id: UUID) {
+        UserDefaults.standard.set(value, forKey: "haizer.stalker.\(key).\(id.uuidString)")
+    }
+
+    static func knownEndpoint(for id: UUID) -> String? {
+        endpointCache[id] ?? storedString("endpoint", for: id)
+    }
+
+    private static func remember(token: String, endpoint: String, for id: UUID) {
+        tokenCache[id] = token
+        endpointCache[id] = endpoint
+        store(token, as: "token", for: id)
+        store(endpoint, as: "endpoint", for: id)
+        UserDefaults.standard.set(Date().timeIntervalSince1970,
+                                  forKey: "haizer.stalker.tokenAt.\(id.uuidString)")
+    }
+
     // MARK: Adresses du portail
 
     /// Base nettoyée, sans `/c` ni nom de fichier.
@@ -48,7 +74,7 @@ struct StalkerService {
         // Évite les doublons en gardant l'ordre.
         var unique: [String] = []
         for item in list where !unique.contains(item) { unique.append(item) }
-        if let cached = Self.endpointCache[source.id], unique.contains(cached) {
+        if let cached = Self.knownEndpoint(for: source.id), unique.contains(cached) {
             unique.removeAll { $0 == cached }
             unique.insert(cached, at: 0)
         }
@@ -153,7 +179,7 @@ struct StalkerService {
         guard let json = parse(body), let js = json["js"] as? [String: Any] else {
             // Certains portails renvoient le jeton à la racine.
             if let json = parse(body), let root = json["token"] as? String, !root.isEmpty {
-                Self.tokenCache[source.id] = root
+                Self.remember(token: root, endpoint: target, for: source.id)
                 return root
             }
             throw LoadError("réponse de handshake illisible (portail ou MAC refusé)")
@@ -162,8 +188,7 @@ struct StalkerService {
         guard !token.isEmpty else {
             throw LoadError("jeton refusé par le portail (MAC non autorisée ?)")
         }
-        Self.tokenCache[source.id] = token
-        Self.endpointCache[source.id] = target
+        Self.remember(token: token, endpoint: target, for: source.id)
         // Le profil active la session : sans lui, la liste peut rester vide.
         _ = try? await Http.text(
             fresh("\(target)?type=stb&action=get_profile&hd=1&ver=ImageDescription%3A%200.2.18-r23-250&num_banks=2&sn=\(serialNumber)&stb_type=MAG250&client_type=STB&image_version=218&video_out=hdmi&device_id=\(serialNumber)&device_id2=\(serialNumber)&signature=\(signature)&auth_second_step=1&hw_version=1.7-BD-00&not_valid_before=2014-11-11%2000%3A00%3A00&not_valid_after=2029-12-31%2000%3A00%3A00&metrics=%7B%22mac%22%3A%22\(macAddress)%22%2C%22sn%22%3A%22\(serialNumber)%22%2C%22model%22%3A%22MAG250%22%2C%22type%22%3A%22STB%22%2C%22uid%22%3A%22%22%2C%22random%22%3A%22%22%7D&prehash=0&JsHttpRequest=1-xml"),
@@ -192,8 +217,16 @@ struct StalkerService {
     }
 
     /// Jeton de la session en cours, s'il y en a une.
-    static func cachedToken(for sourceID: UUID) -> String {
-        tokenCache[sourceID] ?? ""
+    ///
+    /// Le jeton en mémoire est prioritaire ; à défaut on relit celui du dernier
+    /// lancement, s'il a moins de dix minutes (au-delà, le portail l'a oublié).
+    static func cachedToken(for sourceID: UUID, within seconds: Double = 600) -> String {
+        if let live = tokenCache[sourceID], !live.isEmpty { return live }
+        guard let stored = storedString("token", for: sourceID), !stored.isEmpty else { return "" }
+        let at = UserDefaults.standard.double(forKey: "haizer.stalker.tokenAt.\(sourceID.uuidString)")
+        guard at > 0, Date().timeIntervalSince1970 - at < seconds else { return "" }
+        tokenCache[sourceID] = stored
+        return stored
     }
 
     /// En-têtes à envoyer au **lecteur** pour une adresse de flux Stalker.
@@ -317,6 +350,9 @@ struct StalkerService {
         var pageCount = 400
         var page = 1
         while page <= pageCount {
+            // Une playlist plus récente a été demandée : on s'arrête au lieu de
+            // finir un import devenu inutile (c'est ce qui bloquait l'écran).
+            if Task.isCancelled { break }
             let derniere = min(page + 7, pageCount)
             let paquet = await withTaskGroup(of: PageRows.self) { group in
                 for numero in page...derniere {
@@ -685,6 +721,7 @@ struct StalkerService {
         var pages = 5000
         var page = 1
         while page <= pages {
+            if Task.isCancelled { break }
             let reponse = await orderedPage(type: type, genre: "*", page: page,
                                             token: token, endpoint: endpoint)
             if reponse.rows.isEmpty { break }
@@ -775,6 +812,7 @@ struct StalkerService {
         }
         var page = 2
         while page <= pageCount {
+            if Task.isCancelled { break }
             let derniere = min(page + 7, pageCount)
             let paquet = await pagesInParallel(type: type, numbers: Array(page...derniere),
                                                 token: token, endpoint: endpoint, genre: genre)
@@ -827,6 +865,7 @@ struct StalkerService {
         if liste.isEmpty { liste = (1...40).map { "\($0)" } }
         var index = 0
         while index < liste.count {
+            if Task.isCancelled { break }
             // Tranche de six genres, demandée en parallèle. On garde la
             // découpe en tranches : un portail à 80 genres ne doit pas ouvrir
             // 80 connexions d'un coup.
