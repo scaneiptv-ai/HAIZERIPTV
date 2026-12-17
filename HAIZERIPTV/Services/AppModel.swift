@@ -168,10 +168,17 @@ final class AppModel: ObservableObject {
                 //    remplacent la liste une fois complets.
                 let service = StalkerService(source: source)
                 let liveStart = Date()
-                // Direct deja en cache et jamais complete par les films : on ne
-                // redemande pas les 12 196 chaines (une requete de 14 Mo, 1,5 s),
-                // on garde celles affichees et on enchaine sur la VOD.
-                let liveEnCache = incomplet ? items.filter { $0.kind == .live } : []
+                // Direct deja en cache : on ne redemande pas les 12 196 chaines
+                // (une requete de 14 Mo, 1,5 s). On relit la section **brute**
+                // du disque, pas la liste affichee : celle-ci est deja filtree,
+                // et la réécrire comme catalogue brut faisait disparaitre
+                // definitivement les chaines retirees par les filtres.
+                let liveEnCache: [MediaItem]
+                if incomplet, !items.isEmpty {
+                    liveEnCache = await CatalogCache.loadSection(source.id, .live)
+                } else {
+                    liveEnCache = []
+                }
                 let chaines: [MediaItem]
                 if liveEnCache.isEmpty {
                     chaines = try await service.liveCatalog()
@@ -196,50 +203,20 @@ final class AppModel: ObservableObject {
                     isLoading = false
                 }
 
-                // Films et séries lancés ensemble, mais publiés chacun dès qu'il
-                // arrive : l'onglet Films ne doit pas rester à « 0 film » pendant
-                // que les séries finissent de descendre. Chaque étape remplace
-                // l'affichage et s'écrit sur le disque (marquée « incomplète »)
-                // pour que rien ne soit perdu si l'application est fermée
-                // entre-temps.
-                async let filmsTask = service.vodCatalog()
-                async let seriesTask = service.seriesCatalog()
-
-                let films = await filmsTask
-                let filmsDone = Date()
-                Diagnostics.shared.sync(String(format: "live %.1fs (%d) · vod %.1fs (%d) · ser en cours...",
-                                               liveDone.timeIntervalSince(liveStart), chaines.count,
-                                               filmsDone.timeIntervalSince(liveDone), films.count))
-                guard myGeneration == generation else { return }
-                if !films.isEmpty {
-                    loaded = chaines + films
-                    // Les films sont écrits tout de suite : si les séries ne
-                    // reviennent jamais (portail muet), le prochain démarrage
-                    // les retrouve sur le disque au lieu de les redemander.
-                    await commit(loaded, source: source, settings: settings,
-                                 persist: true, complete: false)
-                    log?.info("SOURCE", "\(films.count) films affichés")
-                }
-
-                let series = await seriesTask
-                Diagnostics.shared.sync(String(format: "live %.1fs (%d) · vod %.1fs (%d) · ser %.1fs (%d)",
-                                               liveDone.timeIntervalSince(liveStart), chaines.count,
-                                               filmsDone.timeIntervalSince(liveDone), films.count,
-                                               Date().timeIntervalSince(filmsDone), series.count))
-                guard myGeneration == generation else { return }
-                let catalogue = films + series
-                if !catalogue.isEmpty { loaded = chaines + catalogue }
-                if !series.isEmpty { log?.info("SOURCE", "\(series.count) séries affichées") }
-                // Films et séries absents (portail muet) : on n'écrase pas le
-                // catalogue complet déjà enregistré, on réessaiera au prochain
-                // lancement.
-                persist = !catalogue.isEmpty
-                if catalogue.isEmpty {
-                    // Le portail n'a rien rendu en VOD : le journal le dit,
-                    // sinon on ne peut pas distinguer « portail sans films »
-                    // d'un import qui a échoué en silence.
-                    log?.error("SOURCE", "Portail muet en VOD : aucun film ni série rendu (direct conservé)")
-                }
+                // VOD et séries ne sont PLUS téléchargées en entier.
+                //
+                // Mesuré sur ce portail : 14 titres par page, 27 148 films
+                // (1 939 pages) et 9 108 séries. L'import complet prenait deux
+                // heures et, surtout, saturait le portail : create_link du zap
+                // passait de 2 s à 47 s pendant qu'il tournait.
+                //
+                // Les onglets Films et Séries chargent désormais page par page,
+                // à la demande (PagedCatalog), comme STBEmu. Le direct, lui,
+                // reste entièrement en cache : liste complète, démarrage immédiat.
+                Diagnostics.shared.sync(String(format: "live %.1fs (%d) · vod et series a la demande",
+                                               liveDone.timeIntervalSince(liveStart), chaines.count))
+                persist = true
+                log?.info("SOURCE", "VOD et séries page par page (\(chaines.count) chaînes en cache)")
             }
 
             // Une playlist plus récente a été demandée entre-temps : cette
@@ -301,6 +278,7 @@ final class AppModel: ObservableObject {
         var accumules: [MediaItem] = []
         var filtreMs = 0.0
         var filtreFait = false
+        var brutLive = 0
 
         for (position, kind) in [ContentKind.live, .vod, .series].enumerated() {
             if Task.isCancelled { return }
@@ -309,6 +287,7 @@ final class AppModel: ObservableObject {
                 section = deja
             } else {
                 let brut = await CatalogCache.loadSection(source.id, kind)
+                if position == 0 { brutLive = brut.count }
                 if !brut.isEmpty {
                     let t = Date()
                     section = await Self.applyFilters(brut, adult: adult, keywords: keywords)
@@ -331,7 +310,7 @@ final class AppModel: ObservableObject {
                                          count: section.count)
                 if filtreFait {
                     Diagnostics.shared.filters(ms: filtreMs * 1000,
-                                               kept: section.count, total: section.count)
+                                               kept: section.count, total: brutLive)
                 } else {
                     Diagnostics.shared.filtersCached(section.count)
                 }
