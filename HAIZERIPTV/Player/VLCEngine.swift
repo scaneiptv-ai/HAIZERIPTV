@@ -146,14 +146,24 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         ticker = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             guard let self else { return }
             let ms = Double(self.player.time.intValue)
-            let total = Double(self.player.length.intValue)
             if ms.isFinite, ms >= 0 { self.position = ms / 1000 }
-            if total.isFinite, total > 1000 { self.duration = total / 1000 }
+            // La durée n'est pas exposée de la même façon selon les versions de
+            // libVLC (« length » n'existe pas sur VLCMediaPlayer en 3.7). On la
+            // déduit de la position : temps écoulé / fraction du film = total.
+            self.estimateDuration(ms: ms, fraction: Double(self.player.position))
             self.isPlaying = self.player.isPlaying
             if self.started, self.isBuffering, self.player.isPlaying {
                 self.isBuffering = false
             }
         }
+    }
+
+    /// Durée totale déduite de la position, sans dépendre d'une propriété que
+    /// toutes les versions de TVVLCKit n'exposent pas.
+    private func estimateDuration(ms: Double, fraction: Double) {
+        guard duration <= 0, ms > 5_000, fraction > 0.02 else { return }
+        let total = ms / fraction / 1000
+        if total.isFinite, total > 5, total < 86_400 { duration = total }
     }
 
     // MARK: VLCMediaPlayerDelegate
