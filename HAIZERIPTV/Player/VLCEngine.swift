@@ -117,7 +117,7 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     }
 
     func seek(by seconds: Double) {
-        let current = Double(player.time?.intValue ?? 0) / 1000
+        let current = Double(player.time.intValue) / 1000
         seek(to: current + seconds)
     }
 
@@ -145,8 +145,8 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         ticker?.invalidate()
         ticker = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             guard let self else { return }
-            let ms = Double(self.player.time?.intValue ?? 0)
-            let total = Double(self.player.length?.intValue ?? 0)
+            let ms = Double(self.player.time.intValue)
+            let total = Double(self.player.length.intValue)
             if ms.isFinite, ms >= 0 { self.position = ms / 1000 }
             if total.isFinite, total > 1000 { self.duration = total / 1000 }
             self.isPlaying = self.player.isPlaying
