@@ -41,6 +41,22 @@ enum CatalogCache {
         FileManager.default.fileExists(atPath: file(for: id).path)
     }
 
+    /// Âge du catalogue écrit sur le disque, en secondes.
+    static func age(for id: UUID) -> TimeInterval? {
+        let url = file(for: id)
+        guard let values = try? url.resourceValues(forKeys: [.contentModificationDateKey]),
+              let date = values.contentModificationDate else { return nil }
+        return Date().timeIntervalSince(date)
+    }
+
+    /// Vrai si le catalogue local est assez récent pour être affiché tel quel,
+    /// sans retélécharger tout le portail (12 h par défaut). Une relance de
+    /// l'application ne doit pas relancer un import complet.
+    static func isFresh(_ id: UUID, hours: Double = 12) -> Bool {
+        guard let age = age(for: id) else { return false }
+        return age < hours * 3600
+    }
+
     static func save(_ items: [MediaItem], for id: UUID) {
         guard !items.isEmpty else { return }
         let target = file(for: id)
