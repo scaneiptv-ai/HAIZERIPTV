@@ -435,9 +435,17 @@ struct LiveTVView: View {
         VStack(alignment: .leading, spacing: 14) {
             ZStack {
                 RoundedRectangle(cornerRadius: 14).fill(Color.black)
-                PreviewSurface(player: preview.player)
-                    .clipShape(RoundedRectangle(cornerRadius: 14))
-                    .opacity(preview.currentURL.isEmpty ? 0.001 : 1)
+                // Les deux moteurs sont montés en permanence : libVLC a besoin
+                // que sa surface existe AVANT l'ouverture du flux, sinon il lit
+                // le son sans jamais dessiner l'image dans le petit écran.
+                ZStack {
+                    PreviewSurface(player: preview.player)
+                        .opacity(preview.usesVLC ? 0 : 1)
+                    VLCSurface(engine: preview.vlc)
+                        .opacity(preview.usesVLC ? 1 : 0)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 14))
+                .opacity(preview.currentURL.isEmpty ? 0.001 : 1)
                 if preview.currentURL.isEmpty {
                     VStack(spacing: 10) {
                         if let item = current {
@@ -552,7 +560,23 @@ struct LiveTVView: View {
                 // Adresse déjà validée pour cette chaîne : l'aperçu part tout de suite.
                 let known = library.knownStream(for: item.id)
                 let first = known.flatMap { urls.contains($0) ? $0 : nil } ?? urls.first
-                if let first { preview.play(url: first) }
+                if let first {
+                    // Direct Stalker : MPEG-TS derrière une redirection, avec
+                    // l'identité MAG. AVPlayer n'en affiche rien — c'est le
+                    // moteur libVLC qui alimente l'aperçu.
+                    let source = SettingsStoreRef.source(for: item.sourceID)
+                    let stalkerLive = item.kind == .live && source?.kind == .stalker
+                    var headers: [String: String] = [:]
+                    if stalkerLive, let source {
+                        headers = StalkerService.playbackHeaders(
+                            for: source,
+                            token: StalkerService.cachedToken(for: source.id))
+                    }
+                    preview.play(url: first, headers: headers, engineVLC: stalkerLive)
+                    // Mémorisée : revenir sur cette chaîne relance l'aperçu
+                    // sans redemander un lien au portail.
+                    library.rememberStream(first, for: item.id)
+                }
             }
             if item.xtreamID > 0, item.currentProgram.isEmpty {
                 await model.refreshEPG(for: [item], source: settings.activeSource, limit: 1)
