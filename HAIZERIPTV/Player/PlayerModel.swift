@@ -170,7 +170,8 @@ final class PlayerModel: ObservableObject {
                 player.pause()
                 player.replaceCurrentItem(with: nil)
             }
-            VLCEngine.shared.open(url: first, headers: effectiveHeaders, startAt: max(0, resumeAt))
+            VLCEngine.shared.open(url: first, headers: effectiveHeaders,
+                                  startAt: max(0, resumeAt), live: isLive)
             isBuffering = true
             isSwitching = false
             showOSD = true
