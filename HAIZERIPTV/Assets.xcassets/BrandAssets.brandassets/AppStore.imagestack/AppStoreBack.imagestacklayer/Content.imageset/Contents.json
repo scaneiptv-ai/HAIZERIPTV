@@ -1,13 +1,18 @@
 {
-  "images" : [
+  "images": [
     {
-      "filename" : "AppStoreBack@2x.png",
-      "idiom" : "tv",
-      "scale" : "2x"
+      "filename": "AppStoreBack-1280x768.png",
+      "idiom": "tv",
+      "scale": "1x"
+    },
+    {
+      "filename": "AppStoreBack-2560x1536.png",
+      "idiom": "tv",
+      "scale": "2x"
     }
   ],
-  "info" : {
-    "author" : "xcode",
-    "version" : 1
+  "info": {
+    "author": "xcode",
+    "version": 1
   }
 }
