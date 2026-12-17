@@ -161,6 +161,15 @@ final class PlayerModel: ObservableObject {
         // on confie le fichier à libVLC, qui décode le fichier lui-même.
         if engineVLC {
             bindVLC()
+            // Nouveau contenu dans le même moteur libVLC : on remet l'état de
+            // bascule AVPlayer à zéro. Sans cela `started` restait vrai après
+            // la première chaîne et masquait la mise en tampon des suivantes.
+            started = false
+            activeSlot = 0
+            for player in [primary, secondary] {
+                player.pause()
+                player.replaceCurrentItem(with: nil)
+            }
             VLCEngine.shared.open(url: first, headers: effectiveHeaders, startAt: max(0, resumeAt))
             isBuffering = true
             isSwitching = false
@@ -482,6 +491,8 @@ final class PlayerModel: ObservableObject {
         errorText = nil
         notice = nil
         if useVLC {
+            started = false
+            activeSlot = 0
             VLCEngine.shared.open(url: url.absoluteString, headers: effectiveHeaders,
                                   startAt: position)
             isBuffering = true
@@ -623,7 +634,10 @@ final class PlayerModel: ObservableObject {
     }
 
     private func tick(slot: Int, time: CMTime) {
-        guard started, slot == activeSlot else { return }
+        // En mode libVLC, ce sont les éditeurs de VLCEngine qui donnent la
+        // position et l'état de lecture. Sans ce garde, l'observateur AVPlayer
+        // (qui n'a plus d'élément) remettait isPlaying à faux toutes les 0,5 s.
+        guard !useVLC, started, slot == activeSlot else { return }
         let seconds = time.seconds
         if seconds.isFinite, seconds >= 0 { position = seconds }
 
