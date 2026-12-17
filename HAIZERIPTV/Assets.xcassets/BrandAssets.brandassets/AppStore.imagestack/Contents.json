@@ -2,6 +2,9 @@
   "layers" : [
     {
       "filename" : "AppStore.imagestacklayer"
+    },
+    {
+      "filename" : "AppStoreBack.imagestacklayer"
     }
   ],
   "info" : {
