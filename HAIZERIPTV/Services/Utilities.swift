@@ -13,8 +13,37 @@ enum Http {
             "Accept": "*/*"
         ]
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        // Connexions keep-alive réutilisées pour toutes les requêtes : c'est ce
+        // qui évite un nouveau handshake TLS/TCP à chaque page.
+        config.httpMaximumConnectionsPerHost = 8
+        config.httpShouldUsePipelining = false
         return URLSession(configuration: config)
     }()
+
+    /// Réponse mesurée : taille reçue, durée, et présence de la compression.
+    ///
+    /// URLSession négocie et décompresse le gzip tout seul : on ne fixe donc
+    /// pas `Accept-Encoding` à la main (le faire désactiverait la
+    /// décompression automatique). On lit seulement l'en-tête pour l'afficher.
+    struct Probe {
+        var data: Data
+        var ms: Double
+        var gzip: Bool
+        var status: Int
+    }
+
+    static func probe(_ urlString: String, headers: [String: String] = [:]) async throws -> Probe {
+        guard let url = URL(string: urlString) else { throw LoadError("Adresse invalide : \(urlString)") }
+        var request = URLRequest(url: url)
+        for (key, value) in headers { request.setValue(value, forHTTPHeaderField: key) }
+        let depart = Date()
+        let (data, response) = try await session.data(for: request)
+        let ms = Date().timeIntervalSince(depart) * 1000
+        let http = response as? HTTPURLResponse
+        if let http, http.statusCode >= 400 { throw LoadError("Le serveur a répondu \(http.statusCode)") }
+        let encoding = (http?.value(forHTTPHeaderField: "Content-Encoding") ?? "").lowercased()
+        return Probe(data: data, ms: ms, gzip: encoding.contains("gzip"), status: http?.statusCode ?? 0)
+    }
 
     static func data(_ urlString: String, headers: [String: String] = [:]) async throws -> Data {
         guard let url = URL(string: urlString) else { throw LoadError("Adresse invalide : \(urlString)") }
