@@ -528,6 +528,34 @@ struct StalkerService {
         return filmsCharges + seriesChargees
     }
 
+    /// Films seuls, pour les afficher sans attendre les séries.
+    ///
+    /// L'application Android de référence écrit chaque type de média dans sa
+    /// base séparément (`replaceCatalogForType`) : un onglet se remplit dès que
+    /// SON import est fini, pas quand le plus lent a terminé. Ici, un import
+    /// unique de plusieurs minutes laissait « 0 films · 0 séries » à l'écran
+    /// alors que les films étaient déjà arrivés.
+    func vodCatalog() async -> [MediaItem] {
+        let endpoint = Self.endpointCache[source.id] ?? endpoints[0]
+        var token = Self.tokenCache[source.id] ?? ""
+        if token.isEmpty {
+            token = (try? await handshake(endpoint: endpoint)) ?? ""
+        }
+        guard !token.isEmpty else { return [] }
+        return await vodItems(token: token, endpoint: endpoint)
+    }
+
+    /// Séries seules, même principe que `vodCatalog`.
+    func seriesCatalog() async -> [MediaItem] {
+        let endpoint = Self.endpointCache[source.id] ?? endpoints[0]
+        var token = Self.tokenCache[source.id] ?? ""
+        if token.isEmpty {
+            token = (try? await handshake(endpoint: endpoint)) ?? ""
+        }
+        guard !token.isEmpty else { return [] }
+        return await seriesItems(token: token, endpoint: endpoint)
+    }
+
     /// Résultat d'une page de `get_ordered_list`.
     private struct PageRows {
         var page = 0
