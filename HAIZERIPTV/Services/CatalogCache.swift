@@ -331,18 +331,18 @@ enum CatalogCache {
                 }
             }
             if note.isEmpty { note = "ecrit " + ecrits.joined(separator: " · ") }
-            var meta = Meta(savedAt: Date(), complete: complete, live: live, vod: vod,
+            var info = Meta(savedAt: Date(), complete: complete, live: live, vod: vod,
                             series: series, total: total, attemptAt: Date(),
                             failures: 0, note: note)
-            if let ancien = meta(for: id) {
+            if let ancien = Self.meta(for: id) {
                 // Compteurs conservés pour l'affichage. La signature du filtre
                 // est réécrite juste après par `saveFiltered`, sur la même file
                 // série : le catalogue brut et son résultat filtré restent
                 // cohérents.
-                meta.kept = ancien.kept
-                meta.filterSignature = ancien.filterSignature
+                info.kept = ancien.kept
+                info.filterSignature = ancien.filterSignature
             }
-            if let metaPath, let metaData = try? JSONEncoder().encode(meta) {
+            if let metaPath, let metaData = try? JSONEncoder().encode(info) {
                 try? metaData.write(to: metaPath, options: .atomic)
             }
             lastWriteNote = note
