@@ -813,7 +813,7 @@ struct StalkerService {
         var liste = genres.keys.sorted()
         // Portail qui ne publie pas ses genres : on tente les identifiants
         // usuels, bornés, plutôt que de rendre un onglet vide.
-        if liste.isEmpty { liste = (1...40).map(String.init) }
+        if liste.isEmpty { liste = (1...40).map { String($0) } }
         var index = 0
         while index < liste.count {
             let tranche = Array(liste[index..<min(index + 6, liste.count)])
