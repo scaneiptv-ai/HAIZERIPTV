@@ -101,7 +101,7 @@ struct RootView: View {
             SettingsStoreRef.current = settings
             model.log = log
             player.log = log
-            log.info("APP", "Démarrage HAIZER IPTV 2.23 (build 45) - tvOS · AVPlayer + libVLC")
+            log.info("APP", "Démarrage HAIZER IPTV 2.24 (build 46) - tvOS · AVPlayer + libVLC")
             await model.load(source: settings.activeSource, settings: settings.settings)
             guard !didLaunch else { return }
             didLaunch = true
@@ -147,13 +147,17 @@ struct RootView: View {
         case .favorites:
             FavoritesView(model: model, settings: settings, library: library, onPlay: { play($0) })
         case .sources:
-            SourcesView(settings: settings, library: library, onChanged: reloadActive) { source, isNew in
+            SourcesView(settings: settings, library: library,
+                        onChanged: { force in reloadActive(force: force) }) { source, isNew in
                 path.append(.sourceEditor(source, isNew))
             }
         case .sourceEditor(let source, let isNew):
             SourceEditorScreen(settings: settings, source: source, isNew: isNew) {
                 if !path.isEmpty { path.removeLast() }
-                reloadActive()
+                // Liste modifiée (adresse, MAC, identifiants) : son catalogue
+                // local ne correspond plus, on relit. Liste ajoutée : rien en
+                // local non plus, donc l'import part de toute façon.
+                reloadActive(force: !isNew)
             }
         case .settings:
             GeneralSettingsView(settings: settings, library: library) {
@@ -166,8 +170,11 @@ struct RootView: View {
         }
     }
 
-    private func reloadActive() {
-        Task { await model.load(source: settings.activeSource, settings: settings.settings, force: true) }
+    /// `force` seulement sur demande explicite (« Resynchroniser »).
+    /// Une simple bascule de playlist doit rester instantanée : le catalogue
+    /// enregistré sur l'appareil s'affiche, la synchro suit en arrière-plan.
+    private func reloadActive(force: Bool = false) {
+        Task { await model.load(source: settings.activeSource, settings: settings.settings, force: force) }
     }
 
     // MARK: Lecture
