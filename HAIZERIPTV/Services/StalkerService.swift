@@ -642,6 +642,16 @@ struct StalkerService {
         var perPage = 0
     }
 
+    /// Résultat d'un genre : même rôle que `PageRows`, mais pour une tâche
+    /// parallèle par genre. Le dictionnaire `[String: Any]` ne peut pas servir
+    /// directement de résultat de `TaskGroup` (l'inférence retombe alors sur
+    /// `append(contentsOf:)` et la compilation échoue) : l'encapsuler dans une
+    /// structure, comme pour les pages, est la forme qui compile.
+    private struct GenreRows {
+        var genre = ""
+        var rows: [[String: Any]] = []
+    }
+
     /// Plusieurs pages de `get_ordered_list` demandées en même temps.
     private func pagesInParallel(type: String, numbers: [Int],
                                  token: String, endpoint: String,
@@ -803,7 +813,8 @@ struct StalkerService {
         var vus = Set<String>()
         // `genre=*` d'abord : sur les portails qui l'acceptent, une seule
         // requête suffit et on n'inflige pas des dizaines d'appels pour rien.
-        for entry in await listOfParallel(type, token: token, endpoint: endpoint) {
+        let tousGenres = await listOfParallel(type, token: token, endpoint: endpoint)
+        for entry in tousGenres {
             let cle = entry.string("id")
             if cle.isEmpty || vus.contains(cle) { continue }
             vus.insert(cle)
@@ -813,23 +824,29 @@ struct StalkerService {
         var liste = genres.keys.sorted()
         // Portail qui ne publie pas ses genres : on tente les identifiants
         // usuels, bornés, plutôt que de rendre un onglet vide.
-        if liste.isEmpty { liste = (1...40).map { String($0) } }
+        if liste.isEmpty { liste = (1...40).map { "\($0)" } }
         var index = 0
         while index < liste.count {
-            let tranche = Array(liste[index..<min(index + 6, liste.count)])
-            let paquets = await withTaskGroup(of: [[String: Any]].self) { group in
+            // Tranche de six genres, demandée en parallèle. On garde la
+            // découpe en tranches : un portail à 80 genres ne doit pas ouvrir
+            // 80 connexions d'un coup.
+            let tranche = liste[index..<min(index + 6, liste.count)]
+            let paquets: [GenreRows] = await withTaskGroup(of: GenreRows.self) { group -> [GenreRows] in
                 for genre in tranche {
                     group.addTask {
-                        await self.listOfParallel(type, token: token,
-                                                  endpoint: endpoint, genre: genre)
+                        var paquet = GenreRows()
+                        paquet.genre = genre
+                        paquet.rows = await self.listOfParallel(type: type, token: token,
+                                                                endpoint: endpoint, genre: genre)
+                        return paquet
                     }
                 }
-                var sortie: [[String: Any]] = []
+                var sortie: [GenreRows] = []
                 for await paquet in group { sortie.append(paquet) }
                 return sortie
             }
             for paquet in paquets {
-                for entry in paquet {
+                for entry in paquet.rows {
                     let cle = entry.string("id")
                     if cle.isEmpty || vus.contains(cle) { continue }
                     vus.insert(cle)
