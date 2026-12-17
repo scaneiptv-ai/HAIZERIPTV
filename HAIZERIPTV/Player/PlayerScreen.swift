@@ -179,14 +179,26 @@ struct PlayerScreen: View {
     private func handleMove(_ direction: MoveCommandDirection) {
         guard panel == nil, !showKeypad else { return }
 
-        switch direction {
-        case .left, .right:
-            // Film / série : toujours ± 30 s. En direct : rappel du bandeau.
-            if model.isLive {
-                model.bumpOSD()
-            } else {
-                model.seek(by: direction == .left ? -30 : 30)
+        // DIRECT : le zapping se fait avec les flèches GAUCHE / DROITE, comme
+        // sur toutes les box. Les flèches haut / bas ne changent plus de
+        // chaîne (elles ne faisaient que rappeler le bandeau avant, alors que
+        // gauche/droite servaient à ça : le geste naturel était inversé).
+        if model.isLive {
+            switch direction {
+            case .left: onPrevChannel()
+            case .right: onNextChannel()
+            default: model.bumpOSD()
             }
+            return
+        }
+
+        switch direction {
+        case .left:
+            // Film / série : ± 30 s.
+            model.seek(by: -30)
+
+        case .right:
+            model.seek(by: 30)
 
         case .up, .down:
             let button: RemoteButton = direction == .up ? .up : .down
