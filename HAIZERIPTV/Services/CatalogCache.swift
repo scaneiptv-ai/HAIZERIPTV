@@ -149,6 +149,17 @@ enum CatalogCache {
         return try? JSONDecoder().decode(Meta.self, from: data)
     }
 
+    /// Vrai quand la copie locale n'a jamais abouti à un catalogue complet.
+    ///
+    /// Distingue « partiel parce que l'import est en cours » de « complet mais
+    /// ancien ». Sur le portail, un import interrompu après le direct laissait
+    /// une copie partielle considérée comme fraîche pendant 3 h : l'onglet
+    /// Films restait vide pendant ce temps, sans aucun essai de synchronisation.
+    static func neverCompleted(_ id: UUID) -> Bool {
+        guard let meta = meta(for: id) else { return true }
+        return !meta.complete
+    }
+
     /// Vrai si le catalogue local est assez récent pour être affiché tel quel.
     static func isFresh(_ id: UUID, hours: Double = 12, incompleteHours: Double = 3) -> Bool {
         if let meta = meta(for: id) {
