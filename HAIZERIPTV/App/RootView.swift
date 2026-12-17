@@ -97,11 +97,16 @@ struct RootView: View {
             )
             .ignoresSafeArea()
         }
+        .overlay(alignment: .bottomLeading) {
+            DebugOverlay()
+        }
         .task {
+            Diagnostics.shared.boot()
             SettingsStoreRef.current = settings
             model.log = log
             player.log = log
-            log.info("APP", "Démarrage HAIZER IPTV 2.25 (build 47) - demarrage instantane - tvOS · AVPlayer + libVLC")
+            log.info("APP", "Démarrage HAIZER IPTV 2.26 (build 48) - diagnostic a l'ecran - tvOS · AVPlayer + libVLC")
+            Diagnostics.shared.uiReady()
             await model.load(source: settings.activeSource, settings: settings.settings)
             guard !didLaunch else { return }
             didLaunch = true
@@ -181,11 +186,13 @@ struct RootView: View {
 
     private func play(_ item: MediaItem) {
         Task {
+            Diagnostics.shared.zapBegin(item.name)
             resolving = true
             defer { resolving = false }
             // L'adresse est vérifiée avant d'ouvrir le lecteur : on ne montre
             // plus « Lecture impossible » pour un simple mauvais conteneur.
             let resolved = await model.resolveStream(for: item, library: library)
+            Diagnostics.shared.zapResolved()
             guard !resolved.urls.isEmpty else {
                 toast = resolved.detail.isEmpty ? "Aucun flux disponible pour \(item.name)" : resolved.detail
                 clearToastLater()
