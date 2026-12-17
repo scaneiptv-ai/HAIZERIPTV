@@ -41,6 +41,16 @@ final class AppModel: ObservableObject {
     /// instantané au lieu de re-télécharger 16 000 chaînes.
     private var sourceCache: [UUID: [MediaItem]] = [:]
 
+    /// Liens de lecture déjà obtenus, par contenu.
+    ///
+    /// Le changement de chaîne coûtait 2,5 s sur ce portail : c'est le temps du
+    /// `create_link` du portail, pas celui de l'image. Les box MAG demandent le
+    /// lien de la chaîne suivante pendant que la chaîne en cours se lit ; on
+    /// fait pareil (chaîne précédente et suivante), avec une validité courte
+    /// car un lien de portail peut expirer.
+    private var prefetchedLinks: [String: (url: String, at: Date)] = [:]
+    private let prefetchValidity: TimeInterval = 90
+
     // MARK: Chargement
 
     func load(source: SourceConfig?, settings: AppSettings, force: Bool = false) async {
@@ -444,6 +454,38 @@ final class AppModel: ObservableObject {
         items.first { $0.kind == .live && $0.number == number }
     }
 
+    /// Demande en tâche de fond le lien de la chaîne suivante et précédente.
+    ///
+    /// C'est exactement ce que fait une box MAG : elle prépare le lien du
+    /// voisin pendant la lecture. Ici, le `create_link` du portail prenait
+    /// 2,5 s sur 3 s de changement de chaîne ; préchargé, il ne reste que
+    /// l'ouverture du flux. Aucun échec n'est signalé : au pire le lien
+    /// manque et le zapping repart par le chemin normal.
+    private func prefetchLinks(around item: MediaItem, source: SourceConfig) {
+        guard source.kind == .stalker else { return }
+        let sort = SettingsStoreRef.current?.settings.sortMode ?? .original
+        var cibles: [MediaItem] = []
+        if let suivant = nextChannel(after: item, sort: sort), suivant.id != item.id {
+            cibles.append(suivant)
+        }
+        if let precedent = previousChannel(before: item, sort: sort), precedent.id != item.id {
+            cibles.append(precedent)
+        }
+        for cible in cibles {
+            guard let cmd = cible.resolveCmd, !cmd.isEmpty,
+                  prefetchedLinks[cible.id] == nil else { continue }
+            Task.detached(priority: .utility) {
+                guard let brut = try? await StalkerService(source: source)
+                    .resolve(cmd: cmd, type: "itv") else { return }
+                let adresse = StreamAddress.normalize(brut) ?? brut
+                guard StreamAddress.isHTTP(adresse) else { return }
+                await MainActor.run {
+                    self.prefetchedLinks[cible.id] = (adresse, Date())
+                }
+            }
+        }
+    }
+
     func nextChannel(after item: MediaItem, sort: ChannelSortMode) -> MediaItem? {
         let list = filtered(kind: .live, sort: sort)
         guard let index = list.firstIndex(where: { $0.id == item.id }) else { return nil }
@@ -466,6 +508,13 @@ final class AppModel: ObservableObject {
             return item.candidates().compactMap { StreamAddress.normalize($0) }
         }
         if item.needsResolve, source.kind == .stalker, let cmd = item.resolveCmd {
+            // Lien déjà obtenu pour cette chaîne (préchargé pendant la lecture
+            // de la précédente) : on le rend sans aucun aller-retour portail.
+            if item.kind == .live, let connu = prefetchedLinks[item.id],
+               Date().timeIntervalSince(connu.at) < prefetchValidity {
+                prefetchedLinks.removeValue(forKey: item.id)
+                return [connu.url]
+            }
             // create_link change de type selon le contenu : « itv » pour une
             // chaîne, « vod » pour un film, « series » pour une série.
             let typeStalker = item.kind == .live ? "itv" : (item.kind == .series ? "series" : "vod")
@@ -501,6 +550,9 @@ final class AppModel: ObservableObject {
             }
             let address = StreamAddress.normalize(resolved) ?? resolved
             log?.info("LECTURE", "\(item.name) · lien du portail : \(StreamAddress.masked(address))")
+            if typeStalker == "itv" {
+                prefetchLinks(around: item, source: source)
+            }
             // udp / rtsp / rtmp : AVPlayer les refuse (-1002), libVLC les lit.
             // Aucune variante d'extension n'a de sens sur ces schémas.
             if !StreamAddress.isHTTP(address) { return [address] }
