@@ -130,7 +130,10 @@ final class PlayerModel: ObservableObject {
         retryTask = nil
         self.title = title
         self.subtitle = subtitle
-        self.candidates = urls.filter { !$0.isEmpty }
+        // Dernier verrou avant le lecteur : seules des adresses complètes et
+        // supportées passent (une commande de portail ou une valeur mal
+        // encodée ressortait en NSURLErrorUnsupportedURL -1002).
+        self.candidates = urls.compactMap { StreamAddress.normalize($0) }
         self.activeIndex = 0
         self.candidateCount = max(candidates.count, 1)
         self.autoFailover = autoFailover
@@ -145,15 +148,18 @@ final class PlayerModel: ObservableObject {
         self.bufferAhead = 0
         self.resumePoint = isLive ? 0 : max(0, resumeAt)
 
-        useVLC = vlc
-        guard let first = candidates.first, let url = URL(string: first) else {
-            errorText = "Adresse de flux invalide."
+        // udp/rtsp/rtmp : AVPlayer ne sait pas les ouvrir, libVLC oui.
+        let engineVLC = vlc || (candidates.first.map(StreamAddress.requiresVLC) ?? false)
+        useVLC = engineVLC
+        guard let first = candidates.first else {
+            errorText = "Le portail n'a pas renvoyé d'adresse de lecture exploitable."
             return
         }
+        log?.info("LECTURE", "flux \(StreamAddress.masked(first))")
 
         // Conteneur qu'AVFoundation ne sait pas ouvrir (MKV, AVI, WMV…) :
         // on confie le fichier à libVLC, qui décode le fichier lui-même.
-        if vlc {
+        if engineVLC {
             bindVLC()
             VLCEngine.shared.open(url: first, headers: effectiveHeaders, startAt: max(0, resumeAt))
             isBuffering = true
@@ -163,6 +169,10 @@ final class PlayerModel: ObservableObject {
             return
         }
 
+        guard let url = URL(string: first) else {
+            errorText = "Adresse de flux invalide."
+            return
+        }
         start(url: url, resumeAt: max(0, resumeAt))
     }
 
