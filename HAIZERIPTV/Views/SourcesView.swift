@@ -9,7 +9,10 @@ struct SourcesView: View {
     @ObservedObject var settings: SettingsStore
     @ObservedObject var library: LibraryStore
 
-    var onChanged: () -> Void
+    /// `true` = resynchronisation demandée (réimport complet du portail).
+    /// `false` = simple changement de liste : le catalogue local s'affiche
+    /// tout de suite, sans réimporter 16 000 chaînes.
+    var onChanged: (Bool) -> Void
     var onEdit: (SourceConfig, Bool) -> Void
 
     var body: some View {
@@ -150,19 +153,24 @@ struct SourcesView: View {
 
             HStack(spacing: 10) {
                 rowButton(isActive ? "Source active" : "Activer", "checkmark.circle") {
+                    // Bascule simple : le catalogue déjà enregistré pour cette
+                    // liste s'affiche immédiatement, la mise à jour se fait
+                    // derrière si la copie locale a plus de 12 h.
                     settings.activate(source)
-                    onChanged()
+                    onChanged(false)
                 }
                 rowButton("Renommer", "pencil") {
                     onEdit(source, false)
                 }
-                rowButton("Actualiser", "arrow.clockwise") {
+                rowButton("Resynchroniser", "arrow.clockwise") {
+                    // Le seul geste qui relit tout le portail. C'est le bouton
+                    // demandé pour forcer un réimport après une bascule.
                     settings.activate(source)
-                    onChanged()
+                    onChanged(true)
                 }
                 rowButton("Supprimer", "trash", tint: Palette.rose) {
                     settings.deleteSource(source.id)
-                    onChanged()
+                    onChanged(false)
                 }
             }
         }
