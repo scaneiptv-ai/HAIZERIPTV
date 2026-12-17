@@ -51,6 +51,9 @@ final class AppModel: ObservableObject {
         }
         if !force, loadedSourceID == source.id, !items.isEmpty { return }
 
+        let keywords = SettingsStore.adultKeywords
+        let adult = settings.adultFilter
+
         // Changement de playlist : si elle a déjà été lue, on l'affiche
         // immédiatement depuis la mémoire, puis on rafraîchit en arrière-plan.
         // Fait AVANT le contrôle « chargement en cours », sinon une bascule
@@ -59,24 +62,23 @@ final class AppModel: ObservableObject {
             // 1) mémoire vive, 2) catalogue écrit sur le disque lors de l'ajout.
             // Le disque est ce qui rend le changement de playlist instantané
             // même après une relance de l'application.
-            var cached = sourceCache[source.id] ?? []
-            if cached.isEmpty {
-                cached = CatalogCache.load(for: source.id)
-                if !cached.isEmpty { sourceCache[source.id] = cached }
-            }
-            if !cached.isEmpty {
-                items = cached
-                let live = cached.filter { $0.kind == .live }.count
-                let vod = cached.filter { $0.kind == .vod }.count
-                let series = cached.filter { $0.kind == .series }.count
-                status = "\(live) chaînes · \(vod) films · \(series) séries"
+            //
+            // Les deux lectures se font hors du thread d'affichage : décoder
+            // 40 000 contenus sur le thread principal figeait l'image au
+            // démarrage, ce qui donnait exactement l'impression inverse.
+            if let warm = sourceCache[source.id], !warm.isEmpty {
+                publish(warm, source: source)
             } else {
-                items = []
+                let raw = await CatalogCache.loadAsync(for: source.id)
+                let cached = raw.isEmpty ? [] : await Self.applyFilters(raw, adult: adult, keywords: keywords)
+                if cached.isEmpty {
+                    clearDisplay()
+                } else {
+                    sourceCache[source.id] = cached
+                    publish(cached, source: source)
+                }
             }
             loadedSourceID = nil
-            version += 1
-            filterCache.removeAll()
-            categoryCache.removeAll()
         }
 
         // Catalogue local assez récent : on garde ce qui est affiché et on ne
@@ -85,7 +87,16 @@ final class AppModel: ObservableObject {
         // une synchronisation forcée (bouton ou ajout de liste) passe outre.
         if !force, !items.isEmpty, CatalogCache.isFresh(source.id) {
             loadedSourceID = source.id
-            log?.info("SOURCE", "Catalogue local récent : synchronisation ignorée")
+            log?.info("SOURCE", "Catalogue local à jour : portail non interrogé")
+            return
+        }
+
+        // Dernier essai raté il y a peu (portail momentanément muet) : on garde
+        // la liste affichée et on réessaiera plus tard. Sans ce garde-fou,
+        // chaque allumage relançait un import complet.
+        if !force, !items.isEmpty, !CatalogCache.shouldRetry(source.id) {
+            loadedSourceID = source.id
+            log?.info("SOURCE", "Synchronisation reportée (échec récent du portail)")
             return
         }
 
@@ -103,6 +114,7 @@ final class AppModel: ObservableObject {
             status = "Connexion à \(source.displayName)…"
         }
         log?.info("SOURCE", "Synchronisation de \(source.displayName) (\(source.kind.title))")
+        CatalogCache.noteAttempt(source.id)
 
         do {
             var loaded: [MediaItem] = []
@@ -146,8 +158,8 @@ final class AppModel: ObservableObject {
                     // « incomplet » : à la prochaine relance le direct s'affiche
                     // instantanément ET la VOD se resynchronise derrière, au
                     // lieu d'attendre 12 h.
-                    commit(chaines, source: source, settings: settings,
-                           persist: true, complete: false)
+                    await commit(chaines, source: source, settings: settings,
+                                 persist: true, complete: false)
                     // Le direct est utilisable : on éteint tout de suite
                     // l'indicateur, sans attendre films et séries.
                     isLoading = false
@@ -156,8 +168,9 @@ final class AppModel: ObservableObject {
                 // Films et séries lancés ensemble, mais publiés chacun dès qu'il
                 // arrive : l'onglet Films ne doit pas rester à « 0 film » pendant
                 // que les séries finissent de descendre. Chaque étape remplace
-                // l'affichage sans toucher au disque (persist: false) ; le
-                // catalogue complet n'est écrit qu'à la fin, comme avant.
+                // l'affichage et s'écrit sur le disque (marquée « incomplète »)
+                // pour que rien ne soit perdu si l'application est fermée
+                // entre-temps.
                 async let filmsTask = service.vodCatalog()
                 async let seriesTask = service.seriesCatalog()
 
@@ -165,7 +178,11 @@ final class AppModel: ObservableObject {
                 guard myGeneration == generation else { return }
                 if !films.isEmpty {
                     loaded = chaines + films
-                    commit(loaded, source: source, settings: settings, persist: false)
+                    // Les films sont écrits tout de suite : si les séries ne
+                    // reviennent jamais (portail muet), le prochain démarrage
+                    // les retrouve sur le disque au lieu de les redemander.
+                    await commit(loaded, source: source, settings: settings,
+                                 persist: true, complete: false)
                     log?.info("SOURCE", "\(films.count) films affichés")
                 }
 
@@ -189,14 +206,27 @@ final class AppModel: ObservableObject {
             // Une playlist plus récente a été demandée entre-temps : cette
             // synchronisation n'écrase plus ce qui est affiché.
             guard myGeneration == generation else { return }
-            commit(loaded, source: source, settings: settings,
-                   persist: persist, complete: persist)
+            await commit(loaded, source: source, settings: settings,
+                         persist: persist, complete: persist)
         } catch {
             guard myGeneration == generation else { return }
+            // Échec noté : la prochaine tentative attendra de plus en plus
+            // longtemps au lieu de repartir à chaque démarrage.
+            CatalogCache.noteFailure(source.id)
             // Une playlist déjà lue reste affichée : un simple échec réseau ne
             // doit pas vider l'écran. On note seulement que la mise à jour a
             // échoué, la liste locale reste utilisable.
-            if sourceCache[source.id] == nil { items = CatalogCache.load(for: source.id) }
+            if sourceCache[source.id] == nil, items.isEmpty {
+                // Le disque garde le catalogue brut : on le repasse par les
+                // filtres, sinon un échec réseau réafficherait les contenus
+                // masqués par les réglages.
+                let raw = await CatalogCache.loadAsync(for: source.id)
+                let visible = raw.isEmpty ? [] : await Self.applyFilters(raw, adult: adult, keywords: keywords)
+                if visible.isEmpty { clearDisplay() } else {
+                    sourceCache[source.id] = visible
+                    publish(visible, source: source)
+                }
+            }
             if items.isEmpty {
                 errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
                 status = "Échec du chargement"
@@ -218,31 +248,20 @@ final class AppModel: ObservableObject {
     /// direct, puis les films et les séries. L'écran n'attend donc jamais la fin
     /// du téléchargement complet — c'est ce qui le rendait « interminable ».
     private func commit(_ loaded: [MediaItem], source: SourceConfig, settings: AppSettings,
-                        persist: Bool = true, complete: Bool = true) {
-        let filter = SettingsStore.adultKeywords
-        var visible = settings.adultFilter
-            ? loaded.filter { !SettingsStore.matchesAdult($0, keywords: filter) }
-            : loaded
+                        persist: Bool = true, complete: Bool = true) async {
+        // Le catalogue part sur le disque **tel que le portail l'a rendu** :
+        // on garde toutes les infos, donc changer un filtre ne demande plus de
+        // retélécharger la playlist entière.
+        if persist { CatalogCache.save(loaded, for: source.id, complete: complete) }
 
-        // Seuls le contenu français (France) et le monde arabe restent, pour le
-        // direct comme pour les films et les séries.
-        let beforeLanguage = visible.count
-        let dropped = visible.filter { !LiveLanguageFilter.keep($0) }
-        if !dropped.isEmpty {
-            let droppedIDs = Set(dropped.map { $0.id })
-            visible = visible.filter { !droppedIDs.contains($0.id) }
-        }
-        let droppedCount = beforeLanguage - visible.count
+        // Filtrage hors du thread d'affichage : sur 40 000 contenus, ce travail
+        // sur le thread principal figeait l'image plusieurs secondes.
+        let keywords = SettingsStore.adultKeywords
+        let visible = await Self.applyFilters(loaded, adult: settings.adultFilter, keywords: keywords)
 
-        items = visible
-        version += 1
-        filterCache.removeAll()
-        categoryCache.removeAll()
-        loadedSourceID = source.id
-        // Mémorisé pour un retour instantané sur cette playlist, et écrit sur le
-        // disque pour rester instantané après une relance.
+        publish(visible, source: source)
+        // Mémorisé pour un retour instantané sur cette playlist.
         sourceCache[source.id] = visible
-        if persist { CatalogCache.save(visible, for: source.id, complete: complete) }
         if sourceCache.count > 3 {
             let others = sourceCache.keys.filter { $0 != source.id }
             for key in others {
@@ -250,14 +269,55 @@ final class AppModel: ObservableObject {
                 if sourceCache.count <= 3 { break }
             }
         }
-        let live = visible.filter { $0.kind == .live }.count
-        let vod = visible.filter { $0.kind == .vod }.count
-        let series = visible.filter { $0.kind == .series }.count
-        status = "\(live) chaînes · \(vod) films · \(series) séries"
+        let live = visible.lazy.filter { $0.kind == .live }.count
+        let vod = visible.lazy.filter { $0.kind == .vod }.count
+        let series = visible.lazy.filter { $0.kind == .series }.count
         log?.success("SOURCE", "\(live) chaînes, \(vod) films, \(series) séries importés depuis \(source.displayName)")
-        if droppedCount > 0 {
-            log?.info("FILTRE", "Zone : \(visible.count) contenus France/monde arabe conservés sur \(beforeLanguage) (\(droppedCount) retirés)")
+        let dropped = loaded.count - visible.count
+        if dropped > 0 {
+            log?.info("FILTRE", "\(visible.count) contenus France/monde arabe conservés sur \(loaded.count) (\(dropped) retirés)")
         }
+    }
+
+    /// Met l'écran à jour en un seul passage : contenus, index, caches des vues
+    /// et compteurs. Aucun filtre ici — le travail lourd est fait avant, hors
+    /// du thread principal.
+    private func publish(_ visible: [MediaItem], source: SourceConfig) {
+        items = visible
+        version += 1
+        filterCache.removeAll()
+        categoryCache.removeAll()
+        loadedSourceID = source.id
+        let live = visible.lazy.filter { $0.kind == .live }.count
+        let vod = visible.lazy.filter { $0.kind == .vod }.count
+        let series = visible.lazy.filter { $0.kind == .series }.count
+        status = "\(live) chaînes · \(vod) films · \(series) séries"
+    }
+
+    private func clearDisplay() {
+        items = []
+        version += 1
+        filterCache.removeAll()
+        categoryCache.removeAll()
+        status = ""
+    }
+
+    /// Applique le filtre adulte puis le filtre de zone, sur un thread de fond.
+    /// `nonisolated` : rien ici ne touche à l'état publié de l'écran.
+    nonisolated static func applyFilters(_ raw: [MediaItem], adult: Bool,
+                                         keywords: [String]) async -> [MediaItem] {
+        await Task.detached(priority: .userInitiated) {
+            var list = raw
+            if adult {
+                list = list.filter { item in
+                    let haystack = (item.name + " " + item.category).lowercased()
+                    return !keywords.contains { haystack.contains($0) }
+                }
+            }
+            // Seuls le contenu français (France) et le monde arabe restent, pour
+            // le direct comme pour les films et les séries.
+            return list.filter { LiveLanguageFilter.keep($0) }
+        }.value
     }
 
     // Le regroupement de « miroirs » (chaînes de même nom) a été supprimé : il
