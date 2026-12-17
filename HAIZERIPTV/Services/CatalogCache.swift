@@ -26,8 +26,14 @@ enum CatalogCache {
         return dir
     }
 
+    /// Version du format gardé sur le disque. La changer fait ignorer les
+    /// catalogues écrits par une version précédente : leurs jaquettes relatives
+    /// et leur contenu non filtré (Allemagne, Albanie…) ne doivent pas survivre
+    /// à la mise à jour. La playlist est alors relue du portail une fois.
+    private static let version = "v2"
+
     private static func file(for id: UUID) -> URL {
-        folder.appendingPathComponent("\(id.uuidString).json")
+        folder.appendingPathComponent("\(id.uuidString)-\(version).json")
     }
 
     /// Vrai si cette playlist a déjà été lue au moins une fois.
