@@ -1,0 +1,157 @@
+import Foundation
+import SwiftUI
+
+/// Mesures affichées en permanence à l'écran (build de diagnostic).
+///
+/// Objectif : lire directement sur la TV — et donc sur une capture d'écran —
+/// ce qui prend du temps. Trois questions à trancher :
+///
+/// 1. le démarrage : relecture du catalogue local, filtres, ou attente réseau ?
+/// 2. le zapping : temps de résolution du lien, temps d'ouverture du flux,
+///    temps de la première image, et combien de mises en tampon ensuite ;
+/// 3. la VOD : le portail rend-il vraiment zéro film, ou est-ce la demande
+///    qui est mal formée (genre, action, point d'entrée) ?
+///
+/// Rien ici ne modifie la lecture : uniquement des mesures et du texte.
+@MainActor
+final class Diagnostics: ObservableObject {
+
+    static let shared = Diagnostics()
+
+    /// Toutes les lignes affichées, dans l'ordre.
+    @Published private(set) var lines: [String] = []
+
+    let version = "2.26-diag"
+
+    private var launch = Date()
+    private var zapStart: Date?
+    private var zapResolvedAt: Date?
+    private var zapDone = false
+    private var zapNumber = 0
+    private var bufferEvents = 0
+    private var lastBufferAt: Date?
+
+    private var portalLine = "portail : —"
+    private var bootLine = "demarrage : —"
+    private var cacheLine = "cache local : —"
+    private var filterLine = "filtres : —"
+    private var catalogLine = "catalogue : —"
+    private var syncLine = "sync : —"
+    private var vodLine = "vod : —"
+    private var zapLine = "zap : —"
+    private var playLine = "lecture : —"
+
+    // MARK: Cycle de vie
+
+    func boot() {
+        launch = Date()
+        rebuild()
+    }
+
+    /// Millisecondes écoulées depuis le démarrage.
+    func ms() -> Double { Date().timeIntervalSince(launch) * 1000 }
+
+    // MARK: Démarrage
+
+    func uiReady() {
+        bootLine = String(format: "interface prete : %.0f ms", ms())
+        rebuild()
+    }
+
+    func cache(ms duration: Double, count: Int) {
+        cacheLine = String(format: "cache local : %.0f ms · %d contenus", duration, count)
+        rebuild()
+    }
+
+    func filters(ms duration: Double, kept: Int, total: Int) {
+        filterLine = String(format: "filtres : %.0f ms · %d/%d gardes", duration, kept, total)
+        rebuild()
+    }
+
+    func catalog(live: Int, vod: Int, series: Int, source: String) {
+        let name = source.count > 22 ? String(source.prefix(22)) : source
+        catalogLine = "catalogue : \(live) live · \(vod) vod · \(series) ser · \(name)"
+        rebuild()
+    }
+
+    func sync(_ text: String) {
+        syncLine = "sync : " + text
+        rebuild()
+    }
+
+    // MARK: Portail et VOD
+
+    func portal(host: String, mac: String, endpoint: String) {
+        let ep = endpoint.replacingOccurrences(of: "http://", with: "")
+            .replacingOccurrences(of: "https://", with: "")
+        let short = ep.count > 26 ? String(ep.prefix(26)) : ep
+        portalLine = "portail : \(host) · \(mac) · \(short)"
+        rebuild()
+    }
+
+    func vod(_ text: String) {
+        vodLine = "vod : " + text
+        rebuild()
+    }
+
+    // MARK: Zapping et lecture
+
+    func zapBegin(_ name: String) {
+        zapStart = Date()
+        zapResolvedAt = nil
+        zapDone = false
+        zapLine = "zap #\(zapNumber + 1) : \(name.prefix(18)) · resolution..."
+        rebuild()
+    }
+
+    func zapResolved() {
+        guard let start = zapStart else { return }
+        zapResolvedAt = Date()
+        let seconds = Date().timeIntervalSince(start)
+        zapLine = String(format: "zap #%d : lien %.2fs · ouverture...", zapNumber + 1, seconds)
+        rebuild()
+    }
+
+    /// Première image affichée : c'est le temps réellement ressenti.
+    func zapPlaying() {
+        guard let start = zapStart, !zapDone else { return }
+        zapDone = true
+        zapNumber += 1
+        let total = Date().timeIntervalSince(start)
+        let resolve = zapResolvedAt.map { Date().timeIntervalSince($0) } ?? 0
+        zapLine = String(format: "zap #%d : image %.2fs (lien %.2fs + flux %.2fs)",
+                         zapNumber, total, total - resolve, resolve)
+        rebuild()
+    }
+
+    /// Une mise en tampon de plus : sur un direct, c'est le symptôme à compter.
+    func bufferEvent() {
+        let now = Date()
+        if let last = lastBufferAt, now.timeIntervalSince(last) < 1.5 { return }
+        lastBufferAt = now
+        bufferEvents += 1
+        playLine = "lecture : \(bufferEvents) mise(s) en tampon · cache VLC 700 ms"
+        rebuild()
+    }
+
+    func playing() {
+        playLine = "lecture : stable · \(bufferEvents) mise(s) en tampon · cache VLC 700 ms"
+        rebuild()
+    }
+
+    // MARK: Affichage
+
+    private func rebuild() {
+        var out = ["DIAG \(version)"]
+        out.append(bootLine)
+        out.append(cacheLine)
+        out.append(filterLine)
+        out.append(catalogLine)
+        out.append(portalLine)
+        out.append(syncLine)
+        out.append(vodLine)
+        out.append(zapLine)
+        out.append(playLine)
+        lines = out
+    }
+}
