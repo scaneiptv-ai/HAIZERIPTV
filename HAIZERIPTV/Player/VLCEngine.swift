@@ -51,7 +51,7 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
 
     // MARK: Ouverture
 
-    func open(url: String, headers: [String: String], startAt: Double) {
+    func open(url: String, headers: [String: String], startAt: Double, live: Bool = false) {
         // libVLC lit http(s), udp, rtsp et rtmp : le nettoyage suffit, il ne
         // faut surtout pas restreindre aux schémas d'AVPlayer.
         let propre = StreamAddress.normalize(url) ?? url
@@ -78,7 +78,10 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         }
         // Un film se met en tampon une fois : inutile de le retenir longtemps
         // pour un direct, indispensable pour un MKV de plusieurs gigaoctets.
-        media.addOption(":network-caching=1500")
+        // Sur le direct, 1,5 s de tampon s'ajoutaient à CHAQUE zapping : c'est
+        // une des causes du « ça rame quand je change de chaîne ». 700 ms
+        // suffisent sur un flux continu, et l'image arrive deux fois plus vite.
+        media.addOption(":network-caching=\(live ? 700 : 1500)")
         media.addOption(":file-caching=1500")
         media.addOption(":no-sub-autodetect-file")
 
@@ -219,7 +222,7 @@ final class VLCEngine: NSObject, ObservableObject {
     @Published var started = false
     @Published var failure: String? = nil
 
-    func open(url: String, headers: [String: String], startAt: Double) {
+    func open(url: String, headers: [String: String], startAt: Double, live: Bool = false) {
         isBuffering = false
         isPlaying = false
         started = false
@@ -240,19 +243,26 @@ final class VLCEngine: NSObject, ObservableObject {
 /// Surface vidéo de libVLC : le moteur dessine directement dans cette vue.
 struct VLCSurface: UIViewRepresentable {
 
+    /// Moteur à dessiner. `nil` = celui du plein écran. L'aperçu de la liste
+    /// du direct possède son propre moteur : sans cela, ouvrir une chaîne en
+    /// plein écran changerait la surface sous les pieds de l'aperçu.
+    var engine: VLCEngine? = nil
+
+    private var moteur: VLCEngine { engine ?? VLCEngine.shared }
+
     func makeUIView(context: Context) -> UIView {
         let view = UIView()
         view.backgroundColor = .black
         #if canImport(TVVLCKit)
-        VLCEngine.shared.player.drawable = view
+        moteur.player.drawable = view
         #endif
         return view
     }
 
     func updateUIView(_ uiView: UIView, context: Context) {
         #if canImport(TVVLCKit)
-        if (VLCEngine.shared.player.drawable as? UIView) !== uiView {
-            VLCEngine.shared.player.drawable = uiView
+        if (moteur.player.drawable as? UIView) !== uiView {
+            moteur.player.drawable = uiView
         }
         #endif
     }
