@@ -178,6 +178,19 @@ struct StalkerService {
         return result
     }
 
+    /// Dernier `watchdog init=1` réussi, par playlist.
+    ///
+    /// Pendant quelques secondes après un démarrage, la session de lecture est
+    /// déjà ouverte côté portail. Le zapping n'a alors plus besoin d'attendre
+    /// cet aller-retour avant `create_link` : le lien part tout de suite et le
+    /// réveil de session suit en parallèle.
+    private static var lastInit: [UUID: Date] = [:]
+
+    static func recentInit(for sourceID: UUID, within seconds: Double = 45) -> Bool {
+        guard let date = lastInit[sourceID] else { return false }
+        return Date().timeIntervalSince(date) < seconds
+    }
+
     /// Jeton de la session en cours, s'il y en a une.
     static func cachedToken(for sourceID: UUID) -> String {
         tokenCache[sourceID] ?? ""
@@ -214,7 +227,10 @@ struct StalkerService {
         let url = "\(endpoint)?type=watchdog&action=get_events"
             + "&event_active_id=0&cur_play_type=0&init=\(starting ? 1 : 0)"
             + "&JsHttpRequest=1-xml&token=\(enc(token))"
-        _ = try? await Http.text(fresh(url), headers: authHeaders(token, endpoint: endpoint))
+        if (try? await Http.text(fresh(url), headers: authHeaders(token, endpoint: endpoint))) != nil,
+           starting {
+            Self.lastInit[source.id] = Date()
+        }
     }
 
     private func call(_ action: String, token: String, endpoint: String) async throws -> [String: Any] {
@@ -628,11 +644,12 @@ struct StalkerService {
 
     /// Plusieurs pages de `get_ordered_list` demandées en même temps.
     private func pagesInParallel(type: String, numbers: [Int],
-                                 token: String, endpoint: String) async -> [PageRows] {
+                                 token: String, endpoint: String,
+                                 genre: String = "*") async -> [PageRows] {
         await withTaskGroup(of: PageRows.self) { group in
             for numero in numbers {
                 group.addTask {
-                    let reponse = await self.orderedPage(type: type, genre: "*", page: numero,
+                    let reponse = await self.orderedPage(type: type, genre: genre, page: numero,
                                                           token: token, endpoint: endpoint)
                     var resultat = PageRows()
                     resultat.page = numero
@@ -728,10 +745,11 @@ struct StalkerService {
     /// environ, et la liste reste complète (on va jusqu'à la dernière page
     /// annoncée par le portail). Le classement final est reconstitué dans
     /// l'ordre des pages.
-    private func listOfParallel(_ type: String, token: String, endpoint: String) async -> [[String: Any]] {
+    private func listOfParallel(_ type: String, token: String, endpoint: String,
+                                genre: String = "*") async -> [[String: Any]] {
         var rows: [[String: Any]] = []
         var vus = Set<String>()
-        let premiere = await orderedPage(type: type, genre: "*", page: 1,
+        let premiere = await orderedPage(type: type, genre: genre, page: 1,
                                          token: token, endpoint: endpoint)
         guard !premiere.rows.isEmpty else { return [] }
         for entry in premiere.rows {
@@ -749,7 +767,7 @@ struct StalkerService {
         while page <= pageCount {
             let derniere = min(page + 7, pageCount)
             let paquet = await pagesInParallel(type: type, numbers: Array(page...derniere),
-                                                token: token, endpoint: endpoint)
+                                                token: token, endpoint: endpoint, genre: genre)
             if paquet.allSatisfy({ $0.rows.isEmpty }) { break }
             var ajoutes = 0
             for resultat in paquet.sorted(by: { $0.page < $1.page }) {
@@ -771,9 +789,61 @@ struct StalkerService {
         return rows
     }
 
+    /// Liste complète, genre par genre.
+    ///
+    /// Cause réelle du catalogue VOD vide : sur un portail Ministra, la liste
+    /// des films et des séries n'accepte pas `genre=*`. Le panneau répond 200
+    /// avec `js: []`, donc l'application enregistrait un catalogue « réussi »
+    /// sans un seul film — et le direct, qui accepte `*`, donnait l'impression
+    /// que le reste n'était jamais « uploadé ». On demande donc chaque genre
+    /// séparément puis on fusionne, sans doublon et dans l'ordre du portail.
+    private func rowsOfEveryGenre(_ type: String, token: String, endpoint: String,
+                                  genres: [String: String]) async -> [[String: Any]] {
+        var rows: [[String: Any]] = []
+        var vus = Set<String>()
+        // `genre=*` d'abord : sur les portails qui l'acceptent, une seule
+        // requête suffit et on n'inflige pas des dizaines d'appels pour rien.
+        for entry in await listOfParallel(type, token: token, endpoint: endpoint) {
+            let cle = entry.string("id")
+            if cle.isEmpty || vus.contains(cle) { continue }
+            vus.insert(cle)
+            rows.append(entry)
+        }
+        guard rows.isEmpty else { return rows }
+        var liste = genres.keys.sorted()
+        // Portail qui ne publie pas ses genres : on tente les identifiants
+        // usuels, bornés, plutôt que de rendre un onglet vide.
+        if liste.isEmpty { liste = (1...40).map(String.init) }
+        var index = 0
+        while index < liste.count {
+            let tranche = Array(liste[index..<min(index + 6, liste.count)])
+            let paquets = await withTaskGroup(of: [[String: Any]].self) { group in
+                for genre in tranche {
+                    group.addTask {
+                        await self.listOfParallel(type, token: token,
+                                                  endpoint: endpoint, genre: genre)
+                    }
+                }
+                var sortie: [[String: Any]] = []
+                for await paquet in group { sortie.append(paquet) }
+                return sortie
+            }
+            for paquet in paquets {
+                for entry in paquet {
+                    let cle = entry.string("id")
+                    if cle.isEmpty || vus.contains(cle) { continue }
+                    vus.insert(cle)
+                    rows.append(entry)
+                }
+            }
+            index += tranche.count
+        }
+        return rows
+    }
+
     private func vodItems(token: String, endpoint: String) async -> [MediaItem] {
         let genres = await categories(type: "vod", token: token, endpoint: endpoint)
-        let rows = await listOfParallel("vod", token: token, endpoint: endpoint)
+        let rows = await rowsOfEveryGenre("vod", token: token, endpoint: endpoint, genres: genres)
         var result: [MediaItem] = []
         for entry in rows {
             // Un portail mélange souvent séries et films dans la liste VOD :
@@ -811,13 +881,13 @@ struct StalkerService {
 
     private func seriesItems(token: String, endpoint: String) async -> [MediaItem] {
         var genres = await categories(type: "series", token: token, endpoint: endpoint)
-        var rows = await listOfParallel("series", token: token, endpoint: endpoint)
+        var rows = await rowsOfEveryGenre("series", token: token, endpoint: endpoint, genres: genres)
         if rows.isEmpty {
             // Ce portail ne sert pas `type=series` : ses séries sont rangées
             // dans la liste VOD avec la marque `is_series`. On les récupère là
             // plutôt que d'afficher un onglet Séries vide.
             genres = await categories(type: "vod", token: token, endpoint: endpoint)
-            rows = await listOfParallel("vod", token: token, endpoint: endpoint)
+            rows = await rowsOfEveryGenre("vod", token: token, endpoint: endpoint, genres: genres)
                 .filter { $0.int("is_series") == 1 }
         }
         var result: [MediaItem] = []
