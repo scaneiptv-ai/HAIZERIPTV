@@ -227,7 +227,7 @@ struct StalkerService {
 
         // 2) Sinon la liste paginée, genre par genre (méthode des box MAG).
         if rows.isEmpty {
-            rows = await pagedChannels(token: token, endpoint: endpoint)
+            rows = await pagedChannelsParallel(token: token, endpoint: endpoint)
         }
 
         guard !rows.isEmpty else {
@@ -259,6 +259,59 @@ struct StalkerService {
     }
 
     /// `get_ordered_list` page par page. On s'arrête quand une page est vide.
+    /// Une page de chaînes (`get_ordered_list` type `itv`).
+    private func itvPage(_ page: Int, token: String, endpoint: String) async -> PageRows {
+        var resultat = PageRows()
+        resultat.page = page
+        let url = "\(endpoint)?type=itv&action=get_ordered_list&genre=*&p=\(page)&JsHttpRequest=1-xml&token=\(enc(token))"
+        guard let body = try? await Http.text(fresh(url), headers: authHeaders(token, endpoint: endpoint)),
+              let json = parse(body),
+              let js = json["js"] as? [String: Any],
+              let data = js["data"] as? [[String: Any]] else { return resultat }
+        resultat.rows = data
+        resultat.total = js.int("total_items")
+        resultat.perPage = js.int("max_page_items")
+        return resultat
+    }
+
+    /// Chaînes page par page, huit requêtes à la fois : le direct s'affiche
+    /// beaucoup plus vite quand le portail refuse `get_all_channels`.
+    private func pagedChannelsParallel(token: String, endpoint: String) async -> [[String: Any]] {
+        var rows: [[String: Any]] = []
+        var seen = Set<String>()
+        var pageCount = 400
+        var page = 1
+        while page <= pageCount {
+            let derniere = min(page + 7, pageCount)
+            let paquet = await withTaskGroup(of: PageRows.self) { group in
+                for numero in page...derniere {
+                    group.addTask { await self.itvPage(numero, token: token, endpoint: endpoint) }
+                }
+                var sortie: [PageRows] = []
+                for await resultat in group { sortie.append(resultat) }
+                return sortie
+            }
+            if paquet.allSatisfy({ $0.rows.isEmpty }) { break }
+            var ajoutes = 0
+            for resultat in paquet.sorted(by: { $0.page < $1.page }) {
+                for entry in resultat.rows {
+                    let key = entry.string("id").isEmpty ? entry.string("cmd") : entry.string("id")
+                    if key.isEmpty || seen.contains(key) { continue }
+                    seen.insert(key)
+                    rows.append(entry)
+                    ajoutes += 1
+                }
+            }
+            if let annonce = paquet.first(where: { $0.total > 0 && $0.perPage > 0 }) {
+                let necessaires = Int((Double(annonce.total) / Double(annonce.perPage)).rounded(.up))
+                pageCount = min(max(necessaires, 1), 2000)
+            }
+            if ajoutes == 0 { break }
+            page = derniere + 1
+        }
+        return rows
+    }
+
     private func pagedChannels(token: String, endpoint: String) async -> [[String: Any]] {
         var rows: [[String: Any]] = []
         var seen = Set<String>()
@@ -428,6 +481,17 @@ struct StalkerService {
     /// alors que le portail les sert. Chaque famille est chargée séparément :
     /// un portail qui refuse la VOD continue d'afficher le direct.
     func loadAll() async throws -> [MediaItem] {
+        let chaines = try await liveCatalog()
+        let catalogue = await vodAndSeries()
+        return chaines + catalogue
+    }
+
+    /// Direct seul : poignée de main puis liste des chaînes.
+    ///
+    /// C'est la première étape affichée à l'écran. Attendre la fin du
+    /// téléchargement des films et des séries avant d'afficher quoi que ce soit
+    /// donnait l'impression que la connexion ne se terminait jamais.
+    func liveCatalog() async throws -> [MediaItem] {
         var failures: [String] = []
         for endpoint in endpoints {
             do {
@@ -435,13 +499,7 @@ struct StalkerService {
                 let chaines = try await channels(token: token, endpoint: endpoint)
                 if !chaines.isEmpty {
                     Self.endpointCache[source.id] = endpoint
-                    // Films et séries partent ensemble : l'import dure le temps
-                    // du plus long des deux au lieu de leur somme. Avec un gros
-                    // catalogue, c'est la moitié du temps d'attente en moins.
-                    async let films = vodItems(token: token, endpoint: endpoint)
-                    async let series = seriesItems(token: token, endpoint: endpoint)
-                    let (filmsCharges, seriesChargees) = await (films, series)
-                    return chaines + filmsCharges + seriesChargees
+                    return chaines
                 }
                 failures.append("\(endpoint) : aucune chaîne")
             } catch {
@@ -451,6 +509,53 @@ struct StalkerService {
         }
         let head = failures.prefix(2).joined(separator: " · ")
         throw LoadError("Portail Stalker injoignable. \(head)")
+    }
+
+    /// Films et séries, chargés après le direct en réutilisant la session
+    /// ouverte par `liveCatalog` (pas de seconde poignée de main).
+    func vodAndSeries() async -> [MediaItem] {
+        let endpoint = Self.endpointCache[source.id] ?? endpoints[0]
+        var token = Self.tokenCache[source.id] ?? ""
+        if token.isEmpty {
+            token = (try? await handshake(endpoint: endpoint)) ?? ""
+        }
+        guard !token.isEmpty else { return [] }
+        // Les deux listes partent ensemble : l'import dure le temps de la plus
+        // longue au lieu de leur somme.
+        async let films = vodItems(token: token, endpoint: endpoint)
+        async let series = seriesItems(token: token, endpoint: endpoint)
+        let (filmsCharges, seriesChargees) = await (films, series)
+        return filmsCharges + seriesChargees
+    }
+
+    /// Résultat d'une page de `get_ordered_list`.
+    private struct PageRows {
+        var page = 0
+        var rows: [[String: Any]] = []
+        var total = 0
+        var perPage = 0
+    }
+
+    /// Plusieurs pages de `get_ordered_list` demandées en même temps.
+    private func pagesInParallel(type: String, numbers: [Int],
+                                 token: String, endpoint: String) async -> [PageRows] {
+        await withTaskGroup(of: PageRows.self) { group in
+            for numero in numbers {
+                group.addTask {
+                    let reponse = await self.orderedPage(type: type, genre: "*", page: numero,
+                                                          token: token, endpoint: endpoint)
+                    var resultat = PageRows()
+                    resultat.page = numero
+                    resultat.rows = reponse.rows
+                    resultat.total = reponse.total
+                    resultat.perPage = reponse.perPage
+                    return resultat
+                }
+            }
+            var sortie: [PageRows] = []
+            for await resultat in group { sortie.append(resultat) }
+            return sortie
+        }
     }
 
     private func listOf(_ type: String, token: String, endpoint: String) async -> [[String: Any]] {
@@ -524,9 +629,61 @@ struct StalkerService {
         return base + "/" + value
     }
 
+    /// Liste complète d'un type (`vod`, `series`) avec les pages demandées huit
+    /// par huit.
+    ///
+    /// C'est la correction du « chargement interminable » : les pages étaient
+    /// demandées une par une, donc un portail de 300 pages de films faisait 300
+    /// allers-retours à la suite. Huit en parallèle divisent le temps par sept
+    /// environ, et la liste reste complète (on va jusqu'à la dernière page
+    /// annoncée par le portail). Le classement final est reconstitué dans
+    /// l'ordre des pages.
+    private func listOfParallel(_ type: String, token: String, endpoint: String) async -> [[String: Any]] {
+        var rows: [[String: Any]] = []
+        var vus = Set<String>()
+        let premiere = await orderedPage(type: type, genre: "*", page: 1,
+                                         token: token, endpoint: endpoint)
+        guard !premiere.rows.isEmpty else { return [] }
+        for entry in premiere.rows {
+            let cle = entry.string("id")
+            if cle.isEmpty || vus.contains(cle) { continue }
+            vus.insert(cle)
+            rows.append(entry)
+        }
+        var pageCount = 5000
+        if premiere.total > 0 && premiere.perPage > 0 {
+            let necessaires = Int((Double(premiere.total) / Double(premiere.perPage)).rounded(.up))
+            pageCount = min(max(necessaires, 1), 5000)
+        }
+        var page = 2
+        while page <= pageCount {
+            let derniere = min(page + 7, pageCount)
+            let paquet = await pagesInParallel(type: type, numbers: Array(page...derniere),
+                                                token: token, endpoint: endpoint)
+            if paquet.allSatisfy({ $0.rows.isEmpty }) { break }
+            var ajoutes = 0
+            for resultat in paquet.sorted(by: { $0.page < $1.page }) {
+                for entry in resultat.rows {
+                    let cle = entry.string("id")
+                    if cle.isEmpty || vus.contains(cle) { continue }
+                    vus.insert(cle)
+                    rows.append(entry)
+                    ajoutes += 1
+                }
+            }
+            if let annonce = paquet.first(where: { $0.total > 0 && $0.perPage > 0 }) {
+                let necessaires = Int((Double(annonce.total) / Double(annonce.perPage)).rounded(.up))
+                pageCount = min(max(necessaires, 1), 5000)
+            }
+            if ajoutes == 0 { break }
+            page = derniere + 1
+        }
+        return rows
+    }
+
     private func vodItems(token: String, endpoint: String) async -> [MediaItem] {
         let genres = await categories(type: "vod", token: token, endpoint: endpoint)
-        let rows = await listOf("vod", token: token, endpoint: endpoint)
+        let rows = await listOfParallel("vod", token: token, endpoint: endpoint)
         var result: [MediaItem] = []
         for entry in rows {
             // Un portail mélange souvent séries et films dans la liste VOD :
@@ -564,13 +721,13 @@ struct StalkerService {
 
     private func seriesItems(token: String, endpoint: String) async -> [MediaItem] {
         var genres = await categories(type: "series", token: token, endpoint: endpoint)
-        var rows = await listOf("series", token: token, endpoint: endpoint)
+        var rows = await listOfParallel("series", token: token, endpoint: endpoint)
         if rows.isEmpty {
             // Ce portail ne sert pas `type=series` : ses séries sont rangées
             // dans la liste VOD avec la marque `is_series`. On les récupère là
             // plutôt que d'afficher un onglet Séries vide.
             genres = await categories(type: "vod", token: token, endpoint: endpoint)
-            rows = await listOf("vod", token: token, endpoint: endpoint)
+            rows = await listOfParallel("vod", token: token, endpoint: endpoint)
                 .filter { $0.int("is_series") == 1 }
         }
         var result: [MediaItem] = []
