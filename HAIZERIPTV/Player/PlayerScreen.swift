@@ -70,6 +70,7 @@ struct PlayerScreen: View {
     @State private var showKeypad = false
     @State private var sleepTask: Task<Void, Never>? = nil
     @State private var epgTask: Task<Void, Never>? = nil
+    @State private var watchdogTask: Task<Void, Never>? = nil
     @State private var epgCurrent = ""
     @State private var epgNext = ""
     @State private var epgStart: Date? = nil
@@ -152,6 +153,7 @@ struct PlayerScreen: View {
         .onDisappear {
             sleepTask?.cancel()
             epgTask?.cancel()
+            watchdogTask?.cancel()
             saveProgress()
             model.stop()
             NotificationCenter.default.post(name: .haizerPlayerClosed, object: nil)
@@ -631,6 +633,25 @@ struct PlayerScreen: View {
             aspect: model.aspect,
             vlc: useVLC
         )
+        startPortalWatchdog()
+    }
+
+    /// Entretient la session « watchdog » du portail pendant la lecture du
+    /// direct, comme le fait une box MAG (`init=0` toutes les 25 s). Sans cet
+    /// entretien, certains CDN coupent le flux au bout d'une trentaine de
+    /// secondes. Rien à faire pour les playlists M3U ou Xtream.
+    private func startPortalWatchdog() {
+        watchdogTask?.cancel()
+        guard item.kind == .live,
+              let source = SettingsStoreRef.source(for: item.sourceID),
+              source.kind == .stalker else { return }
+        watchdogTask = Task {
+            let service = StalkerService(source: source)
+            while !Task.isCancelled {
+                await service.watchdog(init: false)
+                try? await Task.sleep(nanoseconds: 25_000_000_000)
+            }
+        }
     }
 
     /// EPG du direct : chargé à l'ouverture puis rafraîchi toutes les 90 s.
