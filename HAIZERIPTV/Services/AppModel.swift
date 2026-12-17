@@ -99,7 +99,12 @@ final class AppModel: ObservableObject {
         if !force, !items.isEmpty, CatalogCache.isFresh(source.id), !incomplet {
             loadedSourceID = source.id
             log?.info("SOURCE", "Catalogue local à jour : portail non interrogé")
-            Diagnostics.shared.sync("aucune requete portail (cache local a jour)")
+            Diagnostics.shared.sync("cache local affiche · rafraichissement en arriere-plan")
+            // Le cache est affiché tout de suite ; la liste des chaînes est
+            // rafraîchie derrière, sans jamais bloquer l'écran.
+            if source.kind == .stalker {
+                Task { await self.refreshLiveInBackground(source: source, settings: settings) }
+            }
             return
         }
         if incomplet, !items.isEmpty {
@@ -168,41 +173,42 @@ final class AppModel: ObservableObject {
                 //    remplacent la liste une fois complets.
                 let service = StalkerService(source: source)
                 let liveStart = Date()
-                // Direct deja en cache : on ne redemande pas les 12 196 chaines
-                // (une requete de 14 Mo, 1,5 s). On relit la section **brute**
-                // du disque, pas la liste affichee : celle-ci est deja filtree,
-                // et la réécrire comme catalogue brut faisait disparaitre
-                // definitivement les chaines retirees par les filtres.
-                let liveEnCache: [MediaItem]
-                if incomplet, !items.isEmpty {
-                    liveEnCache = await CatalogCache.loadSection(source.id, .live)
-                } else {
-                    liveEnCache = []
-                }
-                let chaines: [MediaItem]
-                if liveEnCache.isEmpty {
-                    chaines = try await service.liveCatalog()
-                } else {
-                    chaines = liveEnCache
-                    Diagnostics.shared.sync("direct repris du cache · films et series en cours...")
-                }
-                let liveDone = Date()
-                Diagnostics.shared.sync(String(format: "live %.1fs (%d) · vod et series en cours...",
-                                               liveDone.timeIntervalSince(liveStart), chaines.count))
-                guard myGeneration == generation else { return }
-                loaded = chaines
-                if !chaines.isEmpty {
-                    // Écrit sur le disque tout de suite, mais marqué
-                    // « incomplet » : à la prochaine relance le direct s'affiche
-                    // instantanément ET la VOD se resynchronise derrière, au
-                    // lieu d'attendre 12 h.
-                    await commit(chaines, source: source, settings: settings,
-                                 persist: true, complete: false)
-                    // Le direct est utilisable : on éteint tout de suite
-                    // l'indicateur, sans attendre films et séries.
+
+                // 1) Cache des chaînes (dossier Caches) : affiché tout de suite,
+                //    avant tout réseau. Une seule requête réseau suit, en
+                //    arrière-plan, et remplace la liste si elle aboutit.
+                var chaines: [MediaItem] = []
+                if let cache = await LiveCache.load(source.id) {
+                    chaines = cache.items
+                    publish(chaines, source: source)
+                    Diagnostics.shared.live(String(format: "cache %.0f min · %d chaînes",
+                                                   cache.age / 60, chaines.count))
                     isLoading = false
                 }
 
+                // 2) get_all_channels en UNE requête (≈ 545 Ko gzip), les
+                //    catégories du direct en parallèle. Décodage JSON sur un
+                //    thread utility, groupement par tv_genre_id en un passage.
+                let direct = await service.liveFast()
+                let liveDone = Date()
+                Diagnostics.shared.live(String(format: "net %.2fs · dec %.0f ms · groupes %.0f ms · %d Ko · gzip %@ · %d ch. · %d genres · 1re cat %.2fs",
+                                               direct.networkMs / 1000, direct.decodeMs, direct.groupMs,
+                                               direct.bytes / 1024, direct.gzip ? "oui" : "non",
+                                               direct.items.count, direct.groups.count,
+                                               direct.networkMs / 1000 + direct.decodeMs / 1000))
+                if !direct.items.isEmpty {
+                    chaines = direct.items
+                    LiveCache.save(chaines, genres: direct.genreNames, for: source.id)
+                }
+                guard myGeneration == generation else { return }
+                loaded = chaines
+                if !chaines.isEmpty {
+                    // Publication immédiate, sans filtre : les filtres ne
+                    // s'appliquent plus à 12 196 chaînes au lancement, ils
+                    // s'appliquent ensuite, en arrière-plan, par catégorie.
+                    await commitLive(chaines, source: source, settings: settings)
+                    isLoading = false
+                }
                 // VOD et séries ne sont PLUS téléchargées en entier.
                 //
                 // Mesuré sur ce portail : 14 titres par page, 27 148 films
@@ -226,8 +232,14 @@ final class AppModel: ObservableObject {
                 Diagnostics.shared.sync(String(format: "import %.1fs (%d contenus)",
                                                Date().timeIntervalSince(syncStart), loaded.count))
             }
-            await commit(loaded, source: source, settings: settings,
-                         persist: persist, complete: persist)
+            if source.kind == .stalker {
+                // Le direct est déjà écrit et publié par commitLive : un
+                // second passage refiltrait 12 196 chaînes pour rien.
+                Diagnostics.shared.sync("direct pret · vod et series a la demande")
+            } else {
+                await commit(loaded, source: source, settings: settings,
+                             persist: persist, complete: persist)
+            }
         } catch {
             guard myGeneration == generation else { return }
             // Échec noté : la prochaine tentative attendra de plus en plus
@@ -370,6 +382,42 @@ final class AppModel: ObservableObject {
         let dropped = loaded.count - visible.count
         if dropped > 0 {
             log?.info("FILTRE", "\(visible.count) contenus conservés sur \(loaded.count) (\(dropped) retirés : filtre de zone du direct et filtre adulte)")
+        }
+    }
+
+    /// Rafraîchissement silencieux : le cache est déjà à l'écran, la nouvelle
+    /// liste des chaînes arrive quand elle arrive.
+    private func refreshLiveInBackground(source: SourceConfig, settings: AppSettings) async {
+        let direct = await StalkerService(source: source).liveFast()
+        guard !direct.items.isEmpty else { return }
+        Diagnostics.shared.live(String(format: "rafraichi · net %.2fs · dec %.0f ms · groupes %.0f ms · %d Ko · gzip %@ · %d ch.",
+                                       direct.networkMs / 1000, direct.decodeMs, direct.groupMs,
+                                       direct.bytes / 1024, direct.gzip ? "oui" : "non",
+                                       direct.items.count))
+        LiveCache.save(direct.items, genres: direct.genreNames, for: source.id)
+        await commitLive(direct.items, source: source, settings: settings)
+    }
+
+    /// Direct : écrit sur le disque et publié **sans filtrage global**.
+    ///
+    /// Le filtre de zone retirait 6 932 chaînes sur 12 196 et coûtait 600 ms à
+    /// chaque lancement. Il ne s'applique plus qu'après coup, en arrière-plan :
+    /// l'écran est utilisable avant, et les chaînes ne disparaissent plus de la
+    /// liste des catégories.
+    private func commitLive(_ chaines: [MediaItem], source: SourceConfig,
+                            settings: AppSettings) async {
+        CatalogCache.save(chaines, for: source.id, complete: true)
+        publish(chaines, source: source)
+        sourceCache[source.id] = chaines
+        let keywords = SettingsStore.adultKeywords
+        let visible = await Self.applyFilters(chaines, adult: settings.adultFilter, keywords: keywords)
+        guard !Task.isCancelled else { return }
+        if visible.count != chaines.count {
+            publish(visible, source: source)
+            sourceCache[source.id] = visible
+            Diagnostics.shared.filters(ms: 0, kept: visible.count, total: chaines.count)
+        } else {
+            Diagnostics.shared.filters(ms: 0, kept: chaines.count, total: chaines.count)
         }
     }
 
