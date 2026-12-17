@@ -342,6 +342,14 @@ struct StalkerService {
     /// seulement l'adresse, ou la session a expiré. On essaie donc les deux
     /// formes, deux actions (`create_link` puis `get_link`), et on refait un
     /// handshake avant le second passage.
+    ///
+    /// Cas particulier du DIRECT : beaucoup de portails écrivent déjà l'adresse
+    /// complète du flux dans le `cmd` de la chaîne
+    /// (« ffmpeg http://serveur/…/12345 ») et répondent pourtant
+    /// `{"cmd":null}` à `create_link` : ils ne fabriquent un lien que pour la
+    /// VOD. L'absence de réponse n'est alors pas une erreur, la commande
+    /// elle-même EST le flux (MPEG-TS). Sans ce repli, toutes les chaînes
+    /// finissaient sur « le portail ne renvoie aucun lien de lecture ».
     func resolve(cmd: String, type: String = "itv") async throws -> String {
         // La forme « propre » envoyée au portail : l'URL seule quand le `cmd`
         // est une commande ffmpeg, sinon le `cmd` tel quel (chemin relatif VOD).
@@ -349,6 +357,38 @@ struct StalkerService {
             ?? cmd.replacingOccurrences(of: "ffmpeg", with: "")
                 .trimmingCharacters(in: .whitespaces)
         var trace: [String] = []
+
+        // DIRECT dont la commande est déjà une adresse de flux complète :
+        // on demande le lien une dernière fois (certains portails le signent),
+        // puis on garde l'adresse du `cmd` si le portail ne fabrique rien.
+        if type == "itv", let direct = StreamAddress.normalize(clean) {
+            var endpoint = Self.endpointCache[source.id] ?? endpoints[0]
+            var token = Self.tokenCache[source.id] ?? ""
+            if token.isEmpty {
+                do {
+                    token = try await handshake(endpoint: endpoint)
+                    endpoint = Self.endpointCache[source.id] ?? endpoint
+                } catch {
+                    trace.append("handshake : \((error as? LocalizedError)?.errorDescription ?? "échec")")
+                }
+            }
+            if !token.isEmpty {
+                for form in [cmd, clean] where !form.isEmpty {
+                    let reply = await ask(action: "create_link", cmd: form, id: "",
+                                          token: token, endpoint: endpoint, type: type)
+                    if !reply.url.isEmpty { return reply.url }
+                    if !reply.id.isEmpty {
+                        let second = await ask(action: "get_link", cmd: "", id: reply.id,
+                                               token: token, endpoint: endpoint, type: type)
+                        if !second.url.isEmpty { return second.url }
+                    }
+                    if !reply.error.isEmpty {
+                        trace.append("create_link : " + reply.error)
+                    }
+                }
+            }
+            return direct
+        }
 
         for pass in 0..<2 {
             let endpoint = Self.endpointCache[source.id] ?? endpoints[0]
