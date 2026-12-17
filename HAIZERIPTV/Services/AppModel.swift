@@ -129,7 +129,12 @@ final class AppModel: ObservableObject {
                 let chaines = try await service.liveCatalog()
                 guard myGeneration == generation else { return }
                 loaded = chaines
-                if !chaines.isEmpty { commit(chaines, source: source, settings: settings, persist: false) }
+                if !chaines.isEmpty {
+                    commit(chaines, source: source, settings: settings, persist: false)
+                    // Le direct est utilisable : on éteint tout de suite
+                    // l'indicateur, sans attendre films et séries.
+                    isLoading = false
+                }
 
                 // Films et séries lancés ensemble, mais publiés chacun dès qu'il
                 // arrive : l'onglet Films ne doit pas rester à « 0 film » pendant
@@ -336,6 +341,12 @@ final class AppModel: ObservableObject {
             // create_link change de type selon le contenu : « itv » pour une
             // chaîne, « vod » pour un film, « series » pour une série.
             let typeStalker = item.kind == .live ? "itv" : (item.kind == .series ? "series" : "vod")
+            // Sur le direct, la box ouvre la session de lecture avant de
+            // demander le lien : sans elle le CDN répond 403 / « Operation
+            // Stopped » alors que `create_link` a bien rendu une adresse.
+            if typeStalker == "itv" {
+                await StalkerService(source: source).watchdog(init: true)
+            }
             let resolved: String
             do {
                 resolved = try await StalkerService(source: source).resolve(cmd: cmd, type: typeStalker)
@@ -357,6 +368,13 @@ final class AppModel: ObservableObject {
             // udp / rtsp / rtmp : AVPlayer les refuse (-1002), libVLC les lit.
             // Aucune variante d'extension n'a de sens sur ces schémas.
             if !StreamAddress.isHTTP(address) { return [address] }
+            // Le direct Stalker est du MPEG-TS brut, servi après une
+            // redirection 302 vers un serveur d'arêtes. AVPlayer ne lit pas
+            // ce type de flux et échoue sur « Operation Stopped » (affiché
+            // « le serveur a interrompu le flux »). TVVLCKit, déjà embarqué
+            // pour les MKV, le lit nativement. Une seule adresse : inutile de
+            // fabriquer des variantes .m3u8/.ts, elles répondent vide ici.
+            if item.kind == .live { return [address] }
             // Beaucoup de portails MAG renvoient une adresse sans extension :
             // l'Apple TV refuse alors de démarrer. On propose les formes usuelles.
             if splitExtension(address) != nil {
@@ -444,6 +462,16 @@ final class AppModel: ObservableObject {
         }
         guard !urls.isEmpty else {
             return ResolvedStream(urls: [], detail: "Aucune adresse pour ce contenu.")
+        }
+
+        // Direct Stalker : MPEG-TS brut. AVPlayer ne sait pas le démuxer et
+        // renvoie « Operation Stopped » ; libVLC (TVVLCKit) en est capable.
+        // On part directement sur VLC, sans sonde : inutile d'ouvrir plusieurs
+        // connexions sur la chaîne juste avant de la lire.
+        if item.kind == .live,
+           let source = SettingsStoreRef.source(for: item.sourceID), source.kind == .stalker {
+            log?.info("LECTURE", "\(item.name) · direct Stalker MPEG-TS · moteur libVLC")
+            return ResolvedStream(urls: urls, detail: "", useVLC: true)
         }
 
         // Adresse d'un autre protocole (udp, rtsp, rtmp) : AVPlayer la refuse
