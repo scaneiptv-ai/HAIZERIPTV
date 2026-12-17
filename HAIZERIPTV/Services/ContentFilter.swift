@@ -91,51 +91,62 @@ enum LiveLanguageFilter {
         text.unicodeScalars.contains { (0x0600...0x06FF).contains($0.value) || (0x0750...0x077F).contains($0.value) }
     }
 
-    static func keep(_ item: MediaItem) -> Bool {
-        if containsArabic(item.name + " " + item.category) { return true }
+    /// Marqueurs pré-triés une seule fois.
+    ///
+    /// La version précédente reconstruisait une chaîne caractère par caractère
+    /// pour chaque nom ET chaque catégorie, puis comparait ~200 marqueurs un
+    /// par un : sur 12 196 chaînes cela prenait 5,2 secondes à chaque
+    /// démarrage (`filtres : 5206 ms` sur l'écran de diagnostic), soit
+    /// l'essentiel du temps de chargement de la playlist.
+    ///
+    /// Ici : une seule mise en minuscules, une seule découpe en mots, et les
+    /// marqueurs courts sont comparés par ensemble (O(1)), les marqueurs de
+    /// plusieurs mots par recherche dans la chaîne entière.
+    private struct Markers {
+        let single: Set<String>
+        let phrases: [String]
 
-        let nameTokens = normalize(item.name)
-        let categoryTokens = normalize(item.category)
-
-        if matches(frenchMarkers, categoryTokens) || matches(frenchMarkers, nameTokens) { return true }
-        if matches(arabicMarkers, categoryTokens) || matches(arabicMarkers, nameTokens) { return true }
-        // Allemagne, Albanie, pays de l'Est… : écartés même quand le pays n'est
-        // écrit que dans le nom du contenu (le portail ne range pas toujours
-        // ces bouquets dans une catégorie explicite).
-        // Un film ou une série n'est pas un bouquet : seul son classement dit
-        // de quelle zone il vient. Chercher « us » ou « uk » dans un TITRE
-        // écartait des films entiers (« Us », « Between Us »…), ce qui vidait
-        // aussi l'onglet Films. Pour le direct, le nom reste examiné.
-        let nameForZone = item.kind == .live ? nameTokens : " "
-        if matches(foreignLanguageWords, categoryTokens) || matches(foreignLanguageWords, nameForZone) { return false }
-        if matches(foreignCountries, categoryTokens) || matches(foreignCountries, nameForZone) { return false }
-
-        // Aucun indice : on garde le contenu.
-        return true
-    }
-
-    /// Minuscules, ponctuation remplacée par des espaces, encadré d'espaces
-    /// pour permettre la recherche de mots entiers.
-    private static func normalize(_ text: String) -> String {
-        var buffer = ""
-        for scalar in text.lowercased().unicodeScalars {
-            if CharacterSet.alphanumerics.contains(scalar) {
-                buffer.unicodeScalars.append(scalar)
-            } else {
-                buffer.append(" ")
+        init(_ list: [String]) {
+            var courts = Set<String>()
+            var longs: [String] = []
+            for marker in list {
+                if marker.count <= 4 { courts.insert(marker) } else { longs.append(marker) }
             }
+            single = courts
+            phrases = longs
         }
-        let joined = buffer.components(separatedBy: .whitespaces)
-            .filter { !$0.isEmpty }
-            .joined(separator: " ")
-        return " " + joined + " "
+
+        func match(words: Set<String>, flat: String) -> Bool {
+            if !single.isDisjoint(with: words) { return true }
+            for phrase in phrases where flat.contains(phrase) { return true }
+            return false
+        }
     }
 
-    private static func matches(_ markers: [String], _ haystack: String) -> Bool {
-        for marker in markers {
-            if haystack.contains(" " + marker + " ") { return true }
-            if marker.count > 4, haystack.contains(marker) { return true }
-        }
-        return false
+    private static let arabic = Markers(arabicMarkers)
+    private static let french = Markers(frenchMarkers)
+    private static let language = Markers(foreignLanguageWords)
+    private static let countries = Markers(foreignCountries)
+
+    static func keep(_ item: MediaItem) -> Bool {
+        let lower = (item.name + " " + item.category).lowercased()
+        if containsArabic(lower) { return true }
+
+        // Trait d'union et souligné séparent des mots pour un bouquet
+        // (« EX-YU », « CANAL_PLUS ») : ramenés à des espaces une seule fois.
+        let flat = lower.replacingOccurrences(of: "-", with: " ")
+            .replacingOccurrences(of: "_", with: " ")
+        let words = Set(flat.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init))
+
+        if french.match(words: words, flat: flat) { return true }
+        if arabic.match(words: words, flat: flat) { return true }
+        // Allemagne, Albanie, pays de l'Est… : écartés même quand le pays n'est
+        // écrit que dans le nom de la chaîne (le portail ne range pas toujours
+        // ces bouquets dans une catégorie explicite).
+        if language.match(words: words, flat: flat) { return false }
+        if countries.match(words: words, flat: flat) { return false }
+
+        // Aucun indice : on garde la chaîne.
+        return true
     }
 }
