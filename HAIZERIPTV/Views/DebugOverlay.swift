@@ -20,6 +20,11 @@ struct DebugOverlay: View {
                     .minimumScaleFactor(0.7)
             }
         }
+        // Sans cela, tvOS conserve l'ancien texte sous le nouveau pendant le
+        // changement de longueur des lignes : deux lignes se superposaient
+        // (« zap » par-dessus « catalogue »).
+        .transaction { $0.animation = nil }
+        .animation(nil, value: diag.lines)
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
         .background(Color.black.opacity(0.66), in: RoundedRectangle(cornerRadius: 10))
