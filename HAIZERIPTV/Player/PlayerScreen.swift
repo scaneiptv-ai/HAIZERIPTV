@@ -135,7 +135,16 @@ struct PlayerScreen: View {
         .animation(.easeInOut(duration: 0.18), value: model.showOSD)
         .animation(.easeInOut(duration: 0.15), value: model.seekHint)
         .animation(.easeInOut(duration: 0.18), value: panel)
+        .overlay(alignment: .topTrailing) {
+            DebugOverlay(fontSize: 16)
+        }
         .focusable(true)
+        .onChange(of: model.isPlaying) { _, playing in
+            if playing {
+                Diagnostics.shared.zapPlaying()
+                Diagnostics.shared.playing()
+            }
+        }
         .onAppear {
             model.osdDuration = settings.settings.osdDuration
             model.resolveFresh = onResolveFresh
