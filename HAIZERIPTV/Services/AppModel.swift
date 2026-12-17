@@ -5,7 +5,19 @@ import SwiftUI
 @MainActor
 final class AppModel: ObservableObject {
 
-    @Published private(set) var items: [MediaItem] = []
+    @Published private(set) var items: [MediaItem] = [] {
+        didSet { reindex() }
+    }
+
+    /// Index identifiant -> contenu.
+    ///
+    /// Il était jusqu'ici retrouvé par `items.first { $0.id == … }`, appelé
+    /// pour CHAQUE ligne affichée (la ligne sait si elle est la chaîne en
+    /// cours). Sur un portail de 16 000 contenus cela représentait des
+    /// dizaines de millions de comparaisons par rendu : c'est la cause des
+    /// saccades et des figements en naviguant dans la liste. Un dictionnaire
+    /// répond en temps constant.
+    private var index: [String: MediaItem] = [:]
     @Published private(set) var isLoading = false
     @Published private(set) var status: String = ""
     @Published var errorMessage: String? = nil
@@ -130,7 +142,12 @@ final class AppModel: ObservableObject {
                 guard myGeneration == generation else { return }
                 loaded = chaines
                 if !chaines.isEmpty {
-                    commit(chaines, source: source, settings: settings, persist: false)
+                    // Écrit sur le disque tout de suite, mais marqué
+                    // « incomplet » : à la prochaine relance le direct s'affiche
+                    // instantanément ET la VOD se resynchronise derrière, au
+                    // lieu d'attendre 12 h.
+                    commit(chaines, source: source, settings: settings,
+                           persist: true, complete: false)
                     // Le direct est utilisable : on éteint tout de suite
                     // l'indicateur, sans attendre films et séries.
                     isLoading = false
@@ -161,12 +178,19 @@ final class AppModel: ObservableObject {
                 // catalogue complet déjà enregistré, on réessaiera au prochain
                 // lancement.
                 persist = !catalogue.isEmpty
+                if catalogue.isEmpty {
+                    // Le portail n'a rien rendu en VOD : le journal le dit,
+                    // sinon on ne peut pas distinguer « portail sans films »
+                    // d'un import qui a échoué en silence.
+                    log?.error("SOURCE", "Portail muet en VOD : aucun film ni série rendu (direct conservé)")
+                }
             }
 
             // Une playlist plus récente a été demandée entre-temps : cette
             // synchronisation n'écrase plus ce qui est affiché.
             guard myGeneration == generation else { return }
-            commit(loaded, source: source, settings: settings, persist: persist)
+            commit(loaded, source: source, settings: settings,
+                   persist: persist, complete: persist)
         } catch {
             guard myGeneration == generation else { return }
             // Une playlist déjà lue reste affichée : un simple échec réseau ne
@@ -194,7 +218,7 @@ final class AppModel: ObservableObject {
     /// direct, puis les films et les séries. L'écran n'attend donc jamais la fin
     /// du téléchargement complet — c'est ce qui le rendait « interminable ».
     private func commit(_ loaded: [MediaItem], source: SourceConfig, settings: AppSettings,
-                        persist: Bool = true) {
+                        persist: Bool = true, complete: Bool = true) {
         let filter = SettingsStore.adultKeywords
         var visible = settings.adultFilter
             ? loaded.filter { !SettingsStore.matchesAdult($0, keywords: filter) }
@@ -218,7 +242,7 @@ final class AppModel: ObservableObject {
         // Mémorisé pour un retour instantané sur cette playlist, et écrit sur le
         // disque pour rester instantané après une relance.
         sourceCache[source.id] = visible
-        if persist { CatalogCache.save(visible, for: source.id) }
+        if persist { CatalogCache.save(visible, for: source.id, complete: complete) }
         if sourceCache.count > 3 {
             let others = sourceCache.keys.filter { $0 != source.id }
             for key in others {
@@ -256,7 +280,18 @@ final class AppModel: ObservableObject {
     }
 
     func item(id: String) -> MediaItem? {
-        items.first { $0.id == id }
+        if let known = index[id] { return known }
+        // Index pas encore construit (ou contenu arrivé entre-temps) : on
+        // répond quand même, sans jamais renvoyer un contenu d'une autre liste.
+        return items.first { $0.id == id }
+    }
+
+    /// Reconstruit l'index. Appelé une fois par nouveau jeu de données
+    /// seulement, jamais à l'affichage.
+    private func reindex() {
+        var table = [String: MediaItem](minimumCapacity: items.count)
+        for entry in items { table[entry.id] = entry }
+        index = table
     }
 
     func categories(kind: ContentKind, hidden: [String], sort: ChannelSortMode, radio: TvRadioFilter) -> [Category] {
@@ -344,8 +379,16 @@ final class AppModel: ObservableObject {
             // Sur le direct, la box ouvre la session de lecture avant de
             // demander le lien : sans elle le CDN répond 403 / « Operation
             // Stopped » alors que `create_link` a bien rendu une adresse.
+            // Session déjà réveillée il y a moins de 45 s (zapping en rafale) :
+            // on la rafraîchit sans bloquer, au lieu d'ajouter un aller-retour
+            // devant chaque changement de chaîne.
             if typeStalker == "itv" {
-                await StalkerService(source: source).watchdog(init: true)
+                let portail = StalkerService(source: source)
+                if StalkerService.recentInit(for: source.id) {
+                    Task { await portail.watchdog(init: true) }
+                } else {
+                    await portail.watchdog(init: true)
+                }
             }
             let resolved: String
             do {
