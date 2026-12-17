@@ -433,6 +433,13 @@ struct StalkerService {
         // on demande le lien une dernière fois (certains portails le signent),
         // puis on garde l'adresse du `cmd` si le portail ne fabrique rien.
         if type == "itv", let direct = StreamAddress.normalize(clean) {
+            // Le cmd porte parfois une vraie adresse signée
+            // (.../play/live.php?...stream=ID&play_token=...) : elle se joue
+            // directement, sans create_link. Seule la forme locale
+            // « http://localhost/ch/ID_ » doit être échangée contre un lien.
+            if !clean.contains("localhost/ch/") {
+                return direct
+            }
             var endpoint = Self.endpointCache[source.id] ?? endpoints[0]
             var token = Self.tokenCache[source.id] ?? ""
             if token.isEmpty {
@@ -1234,15 +1241,25 @@ struct StalkerService {
     ///
     /// Seuls id, nom et affiche sont conservés : la description de chaque titre
     /// pèse l'essentiel de la réponse et n'est lue qu'à l'ouverture de la fiche.
-    func page(type: String, genre: String, page: Int, genreName: String) async -> PageResult {
+    func page(type: String, genre: String, page: Int, genreName: String,
+              search: String = "") async -> PageResult {
         var result = PageResult()
         let depart = Date()
         guard let (token, endpoint) = await session() else {
             result.failed = true
             return result
         }
-        var url = "\(endpoint)?type=\(type)&action=get_ordered_list&p=\(page)&sortby=added"
-        if !genre.isEmpty { url += "&genre=\(enc(genre))" }
+        // « Tout » : genre vide et tri par numéro, comme la forme "tout" du
+        // portail. Une catégorie : category + genre (les deux formes sont
+        // rencontrées selon les portails) et tri par ajout récent.
+        var url = "\(endpoint)?type=\(type)&action=get_ordered_list&p=\(page)"
+        if genre.isEmpty {
+            url += "&genre=&sortby=number"
+        } else {
+            url += "&genre=\(enc(genre))&category=\(enc(genre))&sortby=added"
+        }
+        url += "&movie_id=0&season_id=0&episode_id=0&fav=0&hd=0&not_ended=0"
+        if !search.isEmpty { url += "&search=\(enc(search))" }
         url += "&JsHttpRequest=1-xml&token=\(enc(token))"
         guard let raw = try? await Http.data(fresh(url), headers: authHeaders(token, endpoint: endpoint)) else {
             result.failed = true
