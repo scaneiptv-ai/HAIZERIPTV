@@ -842,6 +842,15 @@ struct StalkerService {
             }
             if ajoutes == 0 { break }
             page = derniere + 1
+            // Avancement de la liste complète (`genre=*`) : c'est le plus gros
+            // téléchargement, une ligne figée ferait croire à un blocage.
+            if genre == "*" {
+                let lues = rows.count
+                let courante = min(page - 1, pageCount)
+                await MainActor.run {
+                    Diagnostics.shared.vod("\(type) : \(lues) lignes · page \(courante)/\(pageCount)")
+                }
+            }
         }
         return rows
     }
@@ -891,6 +900,12 @@ struct StalkerService {
         var index = 0
         while index < liste.count {
             if Task.isCancelled { break }
+            // Total annoncé atteint : inutile d'interroger les genres restants.
+            // Sans cette sortie, un portail qui annonce 26 000 films en faisait
+            // parcourir 41 genres entiers alors que la liste était déjà
+            // complète : plusieurs minutes pour rien, et la VOD n'apparaissait
+            // jamais « instantanément ».
+            if annonce > 0, rows.count >= annonce { break }
             // Tranche de six genres, demandée en parallèle. On garde la
             // découpe en tranches : un portail à 80 genres ne doit pas ouvrir
             // 80 connexions d'un coup.
