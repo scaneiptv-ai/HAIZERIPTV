@@ -13,8 +13,15 @@ struct VodView: View {
     var onSearch: () -> Void = {}
 
     var body: some View {
-        CatalogScreen(kind: .vod, model: model, settings: settings, library: library,
-                      onPlay: onPlay, onOpen: onOpen, onSearch: onSearch)
+        // Portail Stalker : chargement par pages (le portail ne rend que
+        // 14 titres par requête). Les autres sources gardent la liste locale.
+        if settings.activeSource?.kind == .stalker {
+            PagedCatalogScreen(kind: .vod, model: model, settings: settings, library: library,
+                               onPlay: onPlay, onOpen: onOpen, onSearch: onSearch)
+        } else {
+            CatalogScreen(kind: .vod, model: model, settings: settings, library: library,
+                          onPlay: onPlay, onOpen: onOpen, onSearch: onSearch)
+        }
     }
 }
 
@@ -137,8 +144,13 @@ struct SeriesView: View {
     var onSearch: () -> Void = {}
 
     var body: some View {
-        CatalogScreen(kind: .series, model: model, settings: settings, library: library,
-                      onPlay: onPlay, onOpen: onOpen, onSearch: onSearch)
+        if settings.activeSource?.kind == .stalker {
+            PagedCatalogScreen(kind: .series, model: model, settings: settings, library: library,
+                               onPlay: onPlay, onOpen: onOpen, onSearch: onSearch)
+        } else {
+            CatalogScreen(kind: .series, model: model, settings: settings, library: library,
+                          onPlay: onPlay, onOpen: onOpen, onSearch: onSearch)
+        }
     }
 }
 
