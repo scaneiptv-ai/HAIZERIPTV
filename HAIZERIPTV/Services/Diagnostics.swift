@@ -21,7 +21,7 @@ final class Diagnostics: ObservableObject {
     /// Toutes les lignes affichées, dans l'ordre.
     @Published private(set) var lines: [String] = []
 
-    let version = "2.28-diag"
+    let version = "2.29-diag"
 
     private var launch = Date()
     private var zapStart: Date?
@@ -166,4 +166,5 @@ final class Diagnostics: ObservableObject {
         lines = out
     }
 }
+
 
