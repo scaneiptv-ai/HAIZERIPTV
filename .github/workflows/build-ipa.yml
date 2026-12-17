@@ -18,6 +18,30 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # tvOS n'utilise pas un AppIcon.appiconset pour l'icone de l'ecran
+      # d'accueil : il lui faut un jeu d'images en couches (.brandassets), sinon
+      # le systeme affiche un carre blanc. Les PNG existent deja dans
+      # AppIcon.appiconset : on les recopie dans les couches juste avant la
+      # compilation (inutile de versionner deux fois les memes binaires).
+      - name: Prepare tvOS layered app icon
+        run: |
+          set -euo pipefail
+          CAT="HAIZERIPTV/Assets.xcassets"
+          SRC="$CAT/AppIcon.appiconset"
+          BA="$CAT/BrandAssets.brandassets"
+          HS="$BA/HomeScreen.imagestack"
+          AS="$BA/AppStore.imagestack"
+          mkdir -p "$HS/Back.imagestacklayer/Content.imageset" \
+                   "$HS/Middle.imagestacklayer/Content.imageset" \
+                   "$HS/Front.imagestacklayer/Content.imageset" \
+                   "$AS/AppStore.imagestacklayer/Content.imageset"
+          for L in Back Middle Front; do
+            cp "$SRC/App Icon - Home Screen - 800x480.png" "$HS/$L.imagestacklayer/Content.imageset/$L@2x.png"
+          done
+          cp "$SRC/App Icon - App Store - 1280x768.png"  "$AS/AppStore.imagestacklayer/Content.imageset/AppStore-1280x768.png"
+          cp "$SRC/App Icon - App Store - 2560x1536.png" "$AS/AppStore.imagestacklayer/Content.imageset/AppStore-2560x1536.png"
+          find "$BA" -type f | sort
+
       - name: Show toolchain
         run: |
           xcodebuild -version
