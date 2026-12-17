@@ -860,6 +860,16 @@ struct StalkerService {
         var vus = Set<String>()
         // `genre=*` d'abord : sur les portails qui l'acceptent, une seule
         // requête suffit et on n'inflige pas des dizaines d'appels pour rien.
+        //
+        // Mais `*` n'est pas toujours la totalité : plusieurs panneaux le
+        // plafonnent (ex. 10 000 lignes) ou n'y mettent qu'une partie des
+        // genres. On lit donc le total annoncé par le portail sur la première
+        // page et, si `*` en rend moins, on complète genre par genre. Sans ce
+        // contrôle, des milliers de films restaient invisibles alors que le
+        // portail les annonçait.
+        let sonde = await orderedPage(type: type, genre: "*", page: 1,
+                                      token: token, endpoint: endpoint)
+        let annonce = sonde.total
         let tousGenres = await listOfParallel(type, token: token, endpoint: endpoint)
         for entry in tousGenres {
             let cle = entry.string("id")
@@ -867,7 +877,13 @@ struct StalkerService {
             vus.insert(cle)
             rows.append(entry)
         }
-        guard rows.isEmpty else { return rows }
+        if !rows.isEmpty, annonce <= 0 || rows.count >= annonce {
+            let total = rows.count
+            await MainActor.run {
+                Diagnostics.shared.vod("\(type) : \(total) lignes (total annonce \(annonce)) · complet")
+            }
+            return rows
+        }
         var liste = genres.keys.sorted()
         // Portail qui ne publie pas ses genres : on tente les identifiants
         // usuels, bornés, plutôt que de rendre un onglet vide.
@@ -902,6 +918,18 @@ struct StalkerService {
                 }
             }
             index += tranche.count
+            // Avancement visible à l'écran : la reprise genre par genre peut
+            // durer plusieurs minutes sur un gros portail, et une ligne figée
+            // donnerait l'impression que rien ne se passe.
+            let faits = min(index, liste.count)
+            let partiel = rows.count
+            await MainActor.run {
+                Diagnostics.shared.vod("\(type) : \(faits)/\(liste.count) genres · \(partiel) lignes · annonce \(annonce)")
+            }
+        }
+        let total = rows.count
+        await MainActor.run {
+            Diagnostics.shared.vod("\(type) : \(total) lignes · \(liste.count) genres · total annonce \(annonce)")
         }
         return rows
     }
