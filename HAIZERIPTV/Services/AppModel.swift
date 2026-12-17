@@ -130,9 +130,28 @@ final class AppModel: ObservableObject {
                 guard myGeneration == generation else { return }
                 loaded = chaines
                 if !chaines.isEmpty { commit(chaines, source: source, settings: settings, persist: false) }
-                let catalogue = await service.vodAndSeries()
+
+                // Films et séries lancés ensemble, mais publiés chacun dès qu'il
+                // arrive : l'onglet Films ne doit pas rester à « 0 film » pendant
+                // que les séries finissent de descendre. Chaque étape remplace
+                // l'affichage sans toucher au disque (persist: false) ; le
+                // catalogue complet n'est écrit qu'à la fin, comme avant.
+                async let filmsTask = service.vodCatalog()
+                async let seriesTask = service.seriesCatalog()
+
+                let films = await filmsTask
                 guard myGeneration == generation else { return }
+                if !films.isEmpty {
+                    loaded = chaines + films
+                    commit(loaded, source: source, settings: settings, persist: false)
+                    log?.info("SOURCE", "\(films.count) films affichés")
+                }
+
+                let series = await seriesTask
+                guard myGeneration == generation else { return }
+                let catalogue = films + series
                 if !catalogue.isEmpty { loaded = chaines + catalogue }
+                if !series.isEmpty { log?.info("SOURCE", "\(series.count) séries affichées") }
                 // Films et séries absents (portail muet) : on n'écrase pas le
                 // catalogue complet déjà enregistré, on réessaiera au prochain
                 // lancement.
