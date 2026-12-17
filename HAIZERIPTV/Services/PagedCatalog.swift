@@ -87,6 +87,8 @@ final class PagedCatalog: ObservableObject {
     let kind: ContentKind
     let genreID: String
     let genreName: String
+    /// Recherche envoyée au portail (search=). Vide = pas de recherche.
+    let search: String
 
     /// Titres chargés, à leur position réelle dans la catégorie. Les trous
     /// (index non encore reçus) restent vides et s'affichent en attente.
@@ -104,11 +106,13 @@ final class PagedCatalog: ObservableObject {
     private var stopped = false
     private var done: Set<Int> = []
 
-    init(source: SourceConfig, kind: ContentKind, genreID: String, genreName: String) {
+    init(source: SourceConfig, kind: ContentKind, genreID: String, genreName: String,
+         search: String = "") {
         self.source = source
         self.kind = kind
         self.genreID = genreID
         self.genreName = genreName
+        self.search = search
         self.service = StalkerService(source: source)
         self.type = kind == .series ? "series" : "vod"
     }
@@ -207,7 +211,8 @@ final class PagedCatalog: ObservableObject {
         running = true
         Task {
             let result = await self.service.page(type: self.type, genre: self.genreID,
-                                                 page: page, genreName: self.genreName)
+                                                 page: page, genreName: self.genreName,
+                                                 search: self.search)
             guard !self.stopped else {
                 self.running = false
                 return
@@ -222,7 +227,9 @@ final class PagedCatalog: ObservableObject {
 
     private func apply(_ result: StalkerService.PageResult, page: Int, fromCache: Bool) {
         if result.failed {
-            lastError = "page \(page) : portail muet"
+            lastError = search.isEmpty
+                ? "page \(page) : portail muet"
+                : "aucun resultat pour « \(search) » (search= non gere ?)"
             report(page: page, result: result, fromCache: fromCache)
             return
         }
@@ -273,7 +280,7 @@ final class PagedCatalog: ObservableObject {
     }
 
     private func readCache(_ page: Int) -> StalkerService.PageResult? {
-        guard let url = cacheURL(page), let data = try? Data(contentsOf: url),
+        guard search.isEmpty, let url = cacheURL(page), let data = try? Data(contentsOf: url),
               let box = try? JSONDecoder().decode(Box.self, from: data),
               Date().timeIntervalSince(box.savedAt) < cacheLifetime else { return nil }
         var result = StalkerService.PageResult()
@@ -284,7 +291,7 @@ final class PagedCatalog: ObservableObject {
     }
 
     private func writeCache(_ page: Int) {
-        guard let url = cacheURL(page), perPage > 0 else { return }
+        guard search.isEmpty, let url = cacheURL(page), perPage > 0 else { return }
         let base = (page - 1) * perPage
         guard base < slots.count else { return }
         let slice = slots[base..<min(base + perPage, slots.count)].compactMap { $0 }
