@@ -134,6 +134,19 @@ final class PagedCatalog: ObservableObject {
         if let cached = readCache(1) {
             apply(cached, page: 1, fromCache: true)
         }
+        // Les trois requêtes d'accompagnement (années, abc, genres par alias)
+        // partent EN MÊME TEMPS que la page 1 : elles servent aux filtres et
+        // ne retardent jamais l'affichage de la liste.
+        let service = self.service
+        let type = self.type
+        let genre = self.genreID
+        let name = self.genreName
+        Task {
+            let aux = await service.categoryAux(type: type, genre: genre, genreName: name)
+            guard !self.stopped else { return }
+            Diagnostics.shared.cat(String(format: "annees %.0f ms (%d) · abc %.0f ms (%d) · alias %.0f ms",
+                                          aux.years, aux.yearsCount, aux.abc, aux.abcCount, aux.alias))
+        }
         enqueue(1, urgent: true)
     }
 
