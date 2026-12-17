@@ -343,8 +343,11 @@ struct StalkerService {
     /// formes, deux actions (`create_link` puis `get_link`), et on refait un
     /// handshake avant le second passage.
     func resolve(cmd: String, type: String = "itv") async throws -> String {
-        let clean = cmd.replacingOccurrences(of: "ffmpeg ", with: "")
-            .trimmingCharacters(in: .whitespaces)
+        // La forme « propre » envoyée au portail : l'URL seule quand le `cmd`
+        // est une commande ffmpeg, sinon le `cmd` tel quel (chemin relatif VOD).
+        let clean = StreamAddress.normalize(cmd)
+            ?? cmd.replacingOccurrences(of: "ffmpeg", with: "")
+                .trimmingCharacters(in: .whitespaces)
         var trace: [String] = []
 
         for pass in 0..<2 {
@@ -417,13 +420,16 @@ struct StalkerService {
         let js = (json["js"] as? [String: Any]) ?? json
 
         for key in ["cmd", "link", "url"] {
-            let value = js.string(key)
-                .replacingOccurrences(of: "ffmpeg ", with: "")
-                .trimmingCharacters(in: .whitespaces)
-            if value.lowercased().hasPrefix("http") {
-                reply.url = value
+            let brut = js.string(key)
+            // « ffmpeg http://… », « ffmpeg -i http://… », guillemets, entités
+            // HTML, espaces : la valeur est nettoyée avant d'être rendue. Un
+            // portail qui répond en `udp://` ou `rtsp://` est accepté aussi :
+            // c'est libVLC qui le lira, AVPlayer le refuserait (-1002).
+            if let propre = StreamAddress.normalize(brut) {
+                reply.url = propre
                 return reply
             }
+            let value = brut.trimmingCharacters(in: .whitespaces)
             // Beaucoup de portails répondent par un chemin relatif
             // (« /vod4/... », « media/12345.mpg ») : il faut le compléter avec
             // la base du portail, sinon le lecteur n'a rien d'exploitable.
@@ -453,10 +459,7 @@ struct StalkerService {
 
         if reply.error.isEmpty, reply.id.isEmpty {
             // Parfois le lien arrive à la racine de la réponse.
-            let root = json.string("cmd")
-                .replacingOccurrences(of: "ffmpeg ", with: "")
-                .trimmingCharacters(in: .whitespaces)
-            if root.lowercased().hasPrefix("http") { reply.url = root }
+            if let root = StreamAddress.normalize(json.string("cmd")) { reply.url = root }
         }
         return reply
     }
