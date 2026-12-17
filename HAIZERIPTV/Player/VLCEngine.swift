@@ -27,6 +27,11 @@ import TVVLCKit
 #if canImport(TVVLCKit)
 final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
 
+    /// Tampon réseau du direct, en millisecondes. Une seule valeur, affichée
+    /// par le bandeau de diagnostic : on peut donc la comparer au compteur de
+    /// mises en tampon d'une session à l'autre.
+    static let liveCaching = 450
+
     static let shared = VLCEngine()
 
     let player = VLCMediaPlayer()
@@ -76,12 +81,16 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         if let referer = headers["Referer"] {
             media.addOption(":http-referrer=\(referer)")
         }
+        // Direct : 450 ms de tampon réseau. Mesuré à 700 ms au départ ; la
+        // valeur basse de la plage utile (400-500) est retenue, et le compteur
+        // « mise(s) en tampon » du bandeau permet de revenir en arrière si le
+        // flux se coupe.
         // Un film se met en tampon une fois : inutile de le retenir longtemps
         // pour un direct, indispensable pour un MKV de plusieurs gigaoctets.
         // Sur le direct, 1,5 s de tampon s'ajoutaient à CHAQUE zapping : c'est
         // une des causes du « ça rame quand je change de chaîne ». 700 ms
         // suffisent sur un flux continu, et l'image arrive deux fois plus vite.
-        media.addOption(":network-caching=\(live ? 700 : 1500)")
+        media.addOption(":network-caching=\(live ? Self.liveCaching : 1500)")
         media.addOption(":file-caching=1500")
         media.addOption(":no-sub-autodetect-file")
 
@@ -268,3 +277,4 @@ struct VLCSurface: UIViewRepresentable {
         #endif
     }
 }
+
