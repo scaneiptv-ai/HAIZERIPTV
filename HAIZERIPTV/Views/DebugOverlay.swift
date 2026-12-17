@@ -24,5 +24,20 @@ struct DebugOverlay: View {
         .padding(.vertical, 9)
         .background(Color.black.opacity(0.66), in: RoundedRectangle(cornerRadius: 10))
         .allowsHitTesting(false)
+        .task {
+            // Le catalogue part sur le disque en tâche de fond : la ligne
+            // « disque » est donc relue régulièrement, sinon elle resterait
+            // figée sur l'état du démarrage et ne montrerait jamais l'échec.
+            while !Task.isCancelled {
+                refreshDisk()
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+            }
+        }
+    }
+
+    @MainActor
+    private func refreshDisk() {
+        guard let source = SettingsStoreRef.current?.activeSource else { return }
+        Diagnostics.shared.disk(CatalogCache.diagnosticLine(for: source.id))
     }
 }
