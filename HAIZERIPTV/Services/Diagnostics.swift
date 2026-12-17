@@ -21,7 +21,7 @@ final class Diagnostics: ObservableObject {
     /// Toutes les lignes affichées, dans l'ordre.
     @Published private(set) var lines: [String] = []
 
-    let version = "2.26-diag"
+    let version = "2.27-diag"
 
     private var launch = Date()
     private var zapStart: Date?
@@ -40,6 +40,10 @@ final class Diagnostics: ObservableObject {
     private var vodLine = "vod : —"
     private var zapLine = "zap : —"
     private var playLine = "lecture : —"
+    /// État du fichier de catalogue sur le disque : taille, âge, et surtout la
+    /// réponse du disque à la dernière écriture. Une écriture refusée passait
+    /// inaperçue et le catalogue repartait de zéro à chaque lancement.
+    private var diskLine = "disque : —"
 
     // MARK: Cycle de vie
 
@@ -76,6 +80,12 @@ final class Diagnostics: ObservableObject {
 
     func sync(_ text: String) {
         syncLine = "sync : " + text
+        rebuild()
+    }
+
+    func disk(_ text: String) {
+        guard diskLine != "disque : " + text else { return }
+        diskLine = "disque : " + text
         rebuild()
     }
 
@@ -149,6 +159,7 @@ final class Diagnostics: ObservableObject {
         out.append(catalogLine)
         out.append(portalLine)
         out.append(syncLine)
+        out.append(diskLine)
         out.append(vodLine)
         out.append(zapLine)
         out.append(playLine)
