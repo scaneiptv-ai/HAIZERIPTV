@@ -81,7 +81,7 @@ struct GeneralSettingsView: View {
                         if let onOpenLog {
                             optionRow("Journal technique", value: "Ouvrir") { onOpenLog() }
                         }
-                        optionRow("Version", value: "2.22 (build 44)") { }
+                        optionRow("Version", value: "2.23 (build 45)") { }
                     }
 
                     section("CONFORT") {
@@ -114,7 +114,7 @@ struct GeneralSettingsView: View {
                     }
 
                     section("À PROPOS") {
-                        infoRow("Version", "HAIZER IPTV 2.22 (build 44)")
+                        infoRow("Version", "HAIZER IPTV 2.23 (build 45)")
                         infoRow("Signature", "Compte Apple gratuit · valable 7 jours")
                         infoRow("Moteur", "AVPlayer + libVLC · MKV, AVI, WMV · tvOS 17+")
                     }
