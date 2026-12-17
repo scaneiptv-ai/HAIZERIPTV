@@ -91,11 +91,19 @@ final class AppModel: ObservableObject {
         // retélécharge pas tout le portail à chaque lancement. C'est ce qui rend
         // l'ouverture de l'application et le changement de liste instantanés ;
         // une synchronisation forcée (bouton ou ajout de liste) passe outre.
-        if !force, !items.isEmpty, CatalogCache.isFresh(source.id) {
+        // Une copie locale jamais complétée (direct seul, films et séries
+        // absents) ne doit PAS être considérée comme « à jour » : c'est ce qui
+        // laissait l'onglet Films vide pendant trois heures, sans le moindre
+        // essai de synchronisation. On la complète donc tout de suite.
+        let incomplet = source.kind == .stalker && CatalogCache.neverCompleted(source.id)
+        if !force, !items.isEmpty, CatalogCache.isFresh(source.id), !incomplet {
             loadedSourceID = source.id
             log?.info("SOURCE", "Catalogue local à jour : portail non interrogé")
             Diagnostics.shared.sync("aucune requete portail (cache local a jour)")
             return
+        }
+        if incomplet, !items.isEmpty {
+            Diagnostics.shared.sync("direct deja en cache · films et series a completer")
         }
 
         // Dernier essai raté il y a peu (portail momentanément muet) : on garde
@@ -160,7 +168,17 @@ final class AppModel: ObservableObject {
                 //    remplacent la liste une fois complets.
                 let service = StalkerService(source: source)
                 let liveStart = Date()
-                let chaines = try await service.liveCatalog()
+                // Direct deja en cache et jamais complete par les films : on ne
+                // redemande pas les 12 196 chaines (une requete de 14 Mo, 1,5 s),
+                // on garde celles affichees et on enchaine sur la VOD.
+                let liveEnCache = incomplet ? items.filter { $0.kind == .live } : []
+                let chaines: [MediaItem]
+                if liveEnCache.isEmpty {
+                    chaines = try await service.liveCatalog()
+                } else {
+                    chaines = liveEnCache
+                    Diagnostics.shared.sync("direct repris du cache · films et series en cours...")
+                }
                 let liveDone = Date()
                 Diagnostics.shared.sync(String(format: "live %.1fs (%d) · vod et series en cours...",
                                                liveDone.timeIntervalSince(liveStart), chaines.count))
