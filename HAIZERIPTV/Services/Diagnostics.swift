@@ -21,7 +21,7 @@ final class Diagnostics: ObservableObject {
     /// Toutes les lignes affichées, dans l'ordre.
     @Published private(set) var lines: [String] = []
 
-    let version = "2.34-diag"
+    let version = "2.37-diag"
 
     private var launch = Date()
     private var zapStart: Date?
@@ -117,6 +117,16 @@ final class Diagnostics: ObservableObject {
         rebuild()
     }
 
+    func live(_ text: String) {
+        liveLine = "live : " + text
+        rebuild()
+    }
+
+    func cat(_ text: String) {
+        catLine = "cat : " + text
+        rebuild()
+    }
+
     func page(_ text: String) {
         pageLine = "page : " + text
         rebuild()
@@ -186,6 +196,8 @@ final class Diagnostics: ObservableObject {
         out.append(syncLine)
         out.append(diskLine)
         out.append(vodLine)
+        out.append(liveLine)
+        out.append(catLine)
         out.append(pageLine)
         out.append(zapLine)
         out.append(playLine)
