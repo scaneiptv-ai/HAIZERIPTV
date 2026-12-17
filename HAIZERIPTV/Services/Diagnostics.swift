@@ -40,8 +40,12 @@ final class Diagnostics: ObservableObject {
     private var catalogLine = "catalogue : —"
     private var syncLine = "sync : —"
     private var vodLine = "vod : —"
-    /// Dernière page reçue (2.34) : numéro, temps, taille, titres, total.
+    /// Dernière page reçue : numéro, temps, taille, titres, total.
     private var pageLine = "page : —"
+    /// Chargement du direct : réseau, décodage, groupement, taille, gzip.
+    private var liveLine = "live : —"
+    /// Les requêtes d'ouverture d'une catégorie VOD/séries.
+    private var catLine = "cat : —"
     private var zapLine = "zap : —"
     private var playLine = "lecture : —"
     /// État du fichier de catalogue sur le disque : taille, âge, et surtout la
