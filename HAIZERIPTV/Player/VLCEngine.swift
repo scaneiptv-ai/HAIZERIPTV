@@ -30,7 +30,20 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     /// Tampon réseau du direct, en millisecondes. Une seule valeur, affichée
     /// par le bandeau de diagnostic : on peut donc la comparer au compteur de
     /// mises en tampon d'une session à l'autre.
-    static let liveCaching = 700
+    static private(set) var liveCaching = 700
+    private static var tampons: [Date] = []
+
+    /// D2 : plus de 2 mises en tampon en 30 s et le cache réseau monte de
+    /// 300 ms, jusqu'à 1 500 ms. Valeur mémorisée par appareil.
+    static func noteBuffering() {
+        let now = Date()
+        tampons = tampons.filter { now.timeIntervalSince($0) < 30 }
+        tampons.append(now)
+        if tampons.count > 2, liveCaching < 1500 {
+            liveCaching = min(1500, liveCaching + 300)
+            UserDefaults.standard.set(liveCaching, forKey: "vlcCacheMs")
+        }
+    }
 
     static let shared = VLCEngine()
 
@@ -52,6 +65,9 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     override init() {
         super.init()
         player.delegate = self
+        if let garde = UserDefaults.standard.object(forKey: "vlcCacheMs") as? Int, garde >= 700 {
+            Self.liveCaching = min(1500, garde)
+        }
     }
 
     // MARK: Ouverture
