@@ -286,6 +286,58 @@ struct StalkerService {
         return (json["js"] as? [String: Any]) ?? json
     }
 
+    /// 2.51 : EPG du direct sur portail Stalker. L'application ne le
+    /// demandait QUE pour les sources Xtream, donc un abonnement MAG
+    /// n'affichait jamais rien. On interroge le portail, avec deux actions
+    /// differentes selon ce qu'il accepte.
+    struct EpgInfo {
+        var current = ""
+        var next = ""
+        var start: Date? = nil
+        var end: Date? = nil
+    }
+
+    func epg(channelID: String) async -> EpgInfo {
+        var info = EpgInfo()
+        guard !channelID.isEmpty, let (token, endpoint) = await session() else { return info }
+        let headers = authHeaders(token, endpoint: endpoint)
+        let essais = [
+            "\(endpoint)?type=itv&action=get_short_epg&channel_id=\(enc(channelID))&limit=2&JsHttpRequest=1-xml&token=\(enc(token))",
+            "\(endpoint)?type=itv&action=get_simple_data_table&channel_id=\(enc(channelID))&JsHttpRequest=1-xml&token=\(enc(token))"
+        ]
+        for url in essais {
+            guard let body = try? await Http.text(fresh(url), headers: headers),
+                  let json = parse(body) else { continue }
+            let js = (json["js"] as? [String: Any]) ?? json
+            let rows = (js["data"] as? [[String: Any]]) ?? (js["js"] as? [[String: Any]]) ?? []
+            guard !rows.isEmpty else { continue }
+            let premier = rows[0]
+            info.current = cleanName(premier.string("name"))
+            info.start = Self.dateEpg(premier.string("start_timestamp")) ?? Self.dateEpg(premier.string("start"))
+            info.end = Self.dateEpg(premier.string("stop_timestamp")) ?? Self.dateEpg(premier.string("stop"))
+            if rows.count > 1 { info.next = cleanName(rows[1].string("name")) }
+            if !info.current.isEmpty { return info }
+        }
+        return info
+    }
+
+    /// Horodatages EPG : secondes Unix chez la plupart des portails, parfois
+    /// une chaine « yyyy-MM-dd HH:mm:ss ».
+    static func dateEpg(_ brut: String) -> Date? {
+        guard !brut.isEmpty else { return nil }
+        if let secondes = Double(brut), secondes > 1_000_000_000 {
+            return Date(timeIntervalSince1970: secondes)
+        }
+        let formats = ["yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd'T'HH:mm:ssZ", "dd.MM.yyyy HH:mm"]
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "en_US_POSIX")
+        for f in formats {
+            df.dateFormat = f
+            if let d = df.date(from: brut) { return d }
+        }
+        return nil
+    }
+
     private func channels(token: String, endpoint: String) async throws -> [MediaItem] {
         var genres: [String: String] = [:]
         if let js = try? await call("get_genres", token: token, endpoint: endpoint) {
