@@ -47,6 +47,12 @@ final class Diagnostics: ObservableObject {
     /// Les requêtes d'ouverture d'une catégorie VOD/séries.
     private var catLine = "cat : —"
     private var openLine = "ouverture : —"
+    /// D1 : cinq derniers événements du lecteur.
+    private var journalLine = "journal : —"
+    /// D4 : âge du lien et hôte du flux.
+    private var linkLine = "lien : —"
+    private var journalStart = Date()
+    private var journal: [String] = []
     /// Ouverture d'une catégorie : t1 et écart focus → clic.
     /// Ouverture d'une catégorie : t1 et écart focus → clic.
     private var zapLine = "zap : —"
@@ -129,6 +135,28 @@ final class Diagnostics: ObservableObject {
         rebuild()
     }
 
+    func logPlayback(_ text: String) {
+        if journal.isEmpty { journalStart = Date() }
+        let ecoule = Date().timeIntervalSince(journalStart)
+        let heure = Self.heure.string(from: Date())
+        journal.append(String(format: "%@ +%.0fs %@", heure, ecoule, text))
+        if journal.count > 5 { journal.removeFirst(journal.count - 5) }
+        journalLine = "journal : " + journal.joined(separator: " | ")
+        rebuild()
+    }
+
+    func link(age: Double?, host: String) {
+        let ageTexte = age.map { String(format: "%.0f s", $0) } ?? "—"
+        linkLine = "lien : age \(ageTexte) · hote \(host.isEmpty ? "—" : host)"
+        rebuild()
+    }
+
+    private static let heure: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm:ss"
+        return f
+    }()
+
     func open(_ text: String) {
         openLine = "ouverture : " + text
         rebuild()
@@ -187,12 +215,12 @@ final class Diagnostics: ObservableObject {
         if let last = lastBufferAt, now.timeIntervalSince(last) < 1.5 { return }
         lastBufferAt = now
         bufferEvents += 1
-        playLine = "lecture : \(bufferEvents) mise(s) en tampon · cache VLC \(VLCEngine.liveCaching) ms · liens 60 s \(StalkerService.linksLast60) · prechargement \(UserDefaults.standard.object(forKey: "prefetchLinks") == nil || UserDefaults.standard.bool(forKey: "prefetchLinks") ? "ON" : "OFF")"
+        playLine = "lecture : \(bufferEvents) mise(s) en tampon · cache VLC \(VLCEngine.liveCaching) ms (\(VLCEngine.raison)) · liens 60 s \(StalkerService.linksLast60) · prechargement \(UserDefaults.standard.object(forKey: "prefetchLinks") == nil || UserDefaults.standard.bool(forKey: "prefetchLinks") ? "ON" : "OFF")"
         rebuild()
     }
 
     func playing() {
-        playLine = "lecture : stable · \(bufferEvents) mise(s) en tampon · cache VLC \(VLCEngine.liveCaching) ms · liens 60 s \(StalkerService.linksLast60) · prechargement \(UserDefaults.standard.object(forKey: "prefetchLinks") == nil || UserDefaults.standard.bool(forKey: "prefetchLinks") ? "ON" : "OFF")"
+        playLine = "lecture : stable · \(bufferEvents) mise(s) en tampon · cache VLC \(VLCEngine.liveCaching) ms (\(VLCEngine.raison)) · liens 60 s \(StalkerService.linksLast60) · prechargement \(UserDefaults.standard.object(forKey: "prefetchLinks") == nil || UserDefaults.standard.bool(forKey: "prefetchLinks") ? "ON" : "OFF")"
         rebuild()
     }
 
@@ -211,6 +239,8 @@ final class Diagnostics: ObservableObject {
         out.append(liveLine)
         out.append(catLine)
         out.append(openLine)
+        out.append(journalLine)
+        out.append(linkLine)
         out.append(pageLine)
         out.append(zapLine)
         out.append(playLine)
