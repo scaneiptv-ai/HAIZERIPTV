@@ -317,6 +317,7 @@ private struct PagedGrid: View {
     private func tile(_ index: Int) -> some View {
         if let item = catalog.slot(index) {
             TVPosterTile(item: item,
+                         badge: item.newBadge,
                          width: posterWidth,
                          height: posterHeight,
                          isFocused: focusedIndex == index,
