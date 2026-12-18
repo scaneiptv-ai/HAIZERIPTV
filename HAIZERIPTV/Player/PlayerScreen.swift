@@ -773,7 +773,7 @@ struct PlayerScreen: View {
     private func relancerFermetureAuto() {
         menuTask?.cancel()
         menuTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            try? await Task.sleep(nanoseconds: 300_000_000)
             guard !Task.isCancelled else { return }
             self.panel = nil
         }
@@ -1011,7 +1011,7 @@ struct PlayerScreen: View {
         epgNext = item.nextProgram
         epgStart = item.epgStart
         epgEnd = item.epgEnd
-        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        try? await Task.sleep(nanoseconds: 300_000_000)
         guard !Task.isCancelled else { return }
         guard let source = SettingsStoreRef.source(for: item.sourceID) else {
             await Diagnostics.shared.epg("source \(item.sourceID) introuvable")
