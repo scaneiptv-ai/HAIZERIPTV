@@ -268,7 +268,12 @@ final class LibraryStore: ObservableObject {
     }
 
     func moveCategoryToTop(_ name: String) {
-        var order = data.categoryOrder.filter { $0 != name }
+        // 2.51 : sans ce drapeau, ordered() continuait de renvoyer l'ordre du
+        // portail et « Deplacer en haut » ne faisait rien a l'ecran.
+        UserDefaults.standard.set(true, forKey: "categoriesMoved")
+        var order = data.categoryOrder
+        if order.isEmpty { order = data.categoryOrder }
+        order = order.filter { $0 != name }
         order.insert(name, at: 0)
         data.categoryOrder = order
     }
