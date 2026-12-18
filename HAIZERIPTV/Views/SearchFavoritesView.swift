@@ -93,6 +93,11 @@ struct FavoritesView: View {
         library.data.recents
     }
 
+    /// F9 : films et episodes commences, du plus recent au plus ancien.
+    private var continueRefs: [RecentRef] {
+        library.continueWatching()
+    }
+
     var body: some View {
         ZStack {
             Palette.background.ignoresSafeArea()
@@ -106,6 +111,20 @@ struct FavoritesView: View {
                     Spacer()
                     TVPillButton(icon: "trash", title: "Effacer l'historique", accent: Palette.focusCyan) {
                         library.clearRecents()
+                    }
+                }
+
+                // F9 : les contenus commences, avant les favoris.
+                if !continueRefs.isEmpty {
+                    panel(title: "CONTINUER À REGARDER", icon: "play.circle.fill", tint: Palette.amber,
+                          count: continueRefs.count) {
+                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 12),
+                                            GridItem(.flexible(), spacing: 12),
+                                            GridItem(.flexible(), spacing: 12)], spacing: 10) {
+                            ForEach(continueRefs) { ref in
+                                recentRow(ref)
+                            }
+                        }
                     }
                 }
 
