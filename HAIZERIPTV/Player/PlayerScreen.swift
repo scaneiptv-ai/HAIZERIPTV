@@ -1007,7 +1007,7 @@ struct PlayerScreen: View {
         epgNext = item.nextProgram
         epgStart = item.epgStart
         epgEnd = item.epgEnd
-        try? await Task.sleep(nanoseconds: 4_000_000_000)
+        try? await Task.sleep(nanoseconds: 8_000_000_000)
         guard !Task.isCancelled else { return }
         guard let source = SettingsStoreRef.source(for: item.sourceID) else { return }
         if source.kind == .stalker {
