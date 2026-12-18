@@ -21,7 +21,7 @@ final class Diagnostics: ObservableObject {
     /// Toutes les lignes affichées, dans l'ordre.
     @Published private(set) var lines: [String] = []
 
-    let version = "2.37-diag"
+    let version = "2.41-diag"
 
     private var launch = Date()
     private var zapStart: Date?
@@ -46,6 +46,9 @@ final class Diagnostics: ObservableObject {
     private var liveLine = "live : —"
     /// Les requêtes d'ouverture d'une catégorie VOD/séries.
     private var catLine = "cat : —"
+    private var openLine = "ouverture : —"
+    /// Ouverture d'une catégorie : t1 et écart focus → clic.
+    /// Ouverture d'une catégorie : t1 et écart focus → clic.
     private var zapLine = "zap : —"
     private var playLine = "lecture : —"
     /// État du fichier de catalogue sur le disque : taille, âge, et surtout la
@@ -126,6 +129,11 @@ final class Diagnostics: ObservableObject {
         rebuild()
     }
 
+    func open(_ text: String) {
+        openLine = "ouverture : " + text
+        rebuild()
+    }
+
     func cat(_ text: String) {
         catLine = "cat : " + text
         rebuild()
@@ -202,6 +210,7 @@ final class Diagnostics: ObservableObject {
         out.append(vodLine)
         out.append(liveLine)
         out.append(catLine)
+        out.append(openLine)
         out.append(pageLine)
         out.append(zapLine)
         out.append(playLine)
