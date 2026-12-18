@@ -55,8 +55,8 @@ enum LiveLanguageFilter {
         // 2.45 : chaînes françaises reconnaissables sans le mot « France ».
         "tf1", "france 2", "france 3", "france 4", "france 5", "franceinfo",
         "m6", "rmc", "bfm", "cnews", "lci", "arte", "tmc", "w9", "cstar",
-        "gulli", "tv5", "rtl", "europe 1", "francetv", "canal", "paris premiere",
-        "comedy", "serie club", "ushuaia", "rmc story", "rmc decouverte"
+        "gulli", "tv5", "francetv", "canal plus", "canal+", "rtl9", "paris premiere",
+        "serie club", "ushuaia", "rmc story", "rmc decouverte"
     ]
 
     /// Mots de langue étrangère : appliqués au nom ET à la catégorie.
@@ -88,6 +88,9 @@ enum LiveLanguageFilter {
         "paraguay", "uruguay", "cuba", "israel", "israël", "iran", "afghanistan", "sri lanka",
         "nepal", "myanmar", "cambodia", "mongolia", "armenia", "armenie", "georgia", "georgie",
         "azerbaijan", "kazakhstan", "uzbekistan", "belarus", "ukraine", "moldova", "lithuania",
+        // 2.50k : continents et zones encore affiches en categories.
+        "asia", "asie", "australia", "australe", "oceania", "oceanie", "pacific", "pacifique",
+        "austria", "autriche", "sweden", "suede",
          "latvia", "estonia",
         // 2.50i : Espagne et Amerique latine, tres presents en direct.
         "espana", "españa", "espanol", "español", "castellano", "hispano", "latino",
