@@ -101,6 +101,8 @@ struct RootView: View {
             DebugOverlay()
         }
         .task {
+            // 2c : au lancement, l'ordre affiche est celui du serveur.
+            settings.settings.sortMode = .original
             Diagnostics.shared.boot()
             SettingsStoreRef.current = settings
             model.log = log
