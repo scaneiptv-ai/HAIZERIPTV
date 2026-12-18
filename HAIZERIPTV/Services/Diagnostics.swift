@@ -21,7 +21,7 @@ final class Diagnostics: ObservableObject {
     /// Toutes les lignes affichées, dans l'ordre.
     @Published private(set) var lines: [String] = []
 
-    let version = "2.50"
+    let version = "2.51-partiel"
 
     private var launch = Date()
     private var zapStart: Date?
@@ -59,6 +59,10 @@ final class Diagnostics: ObservableObject {
     private var progressLine = "reprise stockage : —"
     /// B8 : ce que le filtre pays a garde, ecarte, ou n'a pas reconnu.
     private var paysLine = "filtre pays : —"
+    /// 2.51 : ordre du serveur, compteurs d'accueil, etat du menu lecture.
+    private var orderLine = "ordre : —"
+    private var accueilLine = "accueil : —"
+    private var menuLine = "menu : —"
     private var prefetchNoteText = "aucun envoi"
     private var prefetchSends = 0
 
@@ -188,6 +192,21 @@ final class Diagnostics: ObservableObject {
         rebuild()
     }
 
+    func order(_ text: String) {
+        orderLine = "ordre : \(text)"
+        rebuild()
+    }
+
+    func home(_ text: String) {
+        accueilLine = "accueil : \(text)"
+        rebuild()
+    }
+
+    func menu(_ text: String) {
+        menuLine = "menu : \(text)"
+        rebuild()
+    }
+
     func resume(_ text: String) {
         resumeLine = "reprise : " + text
         rebuild()
@@ -293,6 +312,9 @@ final class Diagnostics: ObservableObject {
         out.append(autoLine)
         out.append(progressLine)
         out.append(paysLine)
+        out.append(orderLine)
+        out.append(accueilLine)
+        out.append(menuLine)
         out.append(pageLine)
         out.append(zapLine)
         out.append(playLine)
