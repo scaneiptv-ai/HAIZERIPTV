@@ -1,56 +1,73 @@
 import Foundation
 
-/// Filtre pays par catégorie (2.48).
+/// Filtre « pays » : ne garde que les bouquets du monde arabe et français.
 ///
-/// Seul endroit à modifier pour changer la règle. Un préfixe de deux lettres
-/// n'est reconnu que suivi d'un séparateur : « MA | MAROC » oui, « MAD » non.
+/// 2.51 : toute la décision se prend sur des **mots entiers**. L'ancienne
+/// version cherchait « fr » ou « ar » à l'intérieur des mots : « AFRICA »
+/// contenait « fr », « U.S.A » contenait « sa ». Désormais :
+///   1. normalisation (minuscules, sans accents, « U.S.A » → « usa »,
+///      tout caractère non alphanumérique → espace) ;
+///   2. découpage en mots entiers ;
+///   3. exclusion PRIORITAIRE (même si un mot arabe/français est présent) ;
+///   4. inclusion si un mot entier appartient à la liste des mots gardés ;
+///   5. sinon : catégorie « non reconnue » (masquée, mais listée au diag).
+///
+/// Les deux listes sont ici et nulle part ailleurs.
 enum CountryFilter {
 
-    /// Codes gardés : monde arabe + France.
-    static let keepCodes = ["AR", "FR", "DZ", "MA", "TN", "EG", "SA", "AE", "QA",
-                            "KW", "BH", "OM", "IQ", "JO", "LB", "SY", "LY", "SD",
-                            "YE", "MR", "PS"]
+    // MARK: Les deux listes
 
-    /// Mots gardés, sans accents ni casse.
-    static let keepWords = ["arab", "arabes", "arabic", "maghreb", "algerie",
-                            "maroc", "tunisie", "egypt", "egypte", "saudi",
-                            "emirates", "qatar", "kuwait", "france", "francais"]
+    /// 1b : exclusion prioritaire. Un seul de ces mots entiers suffit à
+    /// écarter la catégorie, même si elle contient aussi « fr » ou « ar ».
+    static let excludeWords: Set<String> = [
+        "africa", "afrique", "usa", "us", "uk", "canada", "quebec", "espana",
+        "spain", "italia", "germany", "turkish", "turk", "portugal", "latino",
+        "romania", "scandinavia", "international", "dom", "tom", "yougoslavia",
+        // Compléments mesurés sur le portail (continents et pays voisins).
+        "asia", "asie", "australia", "australie", "austria", "autriche",
+        "sweden", "suede", "belgium", "belgique", "luxembourg", "suisse",
+        "switzerland", "netherlands", "hollande", "poland", "pologne",
+        "russia", "russie", "ukraine", "albania", "albanie", "greece", "grece",
+        "bulgaria", "bulgarie", "serbia", "serbie", "croatia", "croatie",
+        "bosnia", "bosnie", "macedonia", "slovenia", "slovaquie", "hongrie",
+        "hungary", "roumanie", "moldova", "baltics", "balkan", "balkans",
+        "adria", "caucasus", "israel", "iran", "india", "pakistan", "china",
+        "japan", "korea", "vietnam", "thailand", "indonesia", "malaysia",
+        "philippines", "mexico", "mexique", "argentina", "colombia", "chile",
+        "peru", "venezuela", "ecuador", "bolivia", "paraguay", "uruguay",
+        "cuba", "brasil", "brazil", "bresil", "nigeria", "ghana", "kenya",
+        "ethiopia", "senegal", "cameroun", "congo", "madagascar", "mali",
+        "guinee", "niger", "tchad", "gabon", "burundi", "rwanda", "haiti",
+        "oceanie", "oceania", "pacific", "pacifique", "exyu", "yugoslavia"
+    ]
 
-    /// Codes explicitement écartés, même s'ils apparaissent en préfixe.
-    static let dropCodes = ["TR", "PT", "UK", "AF", "ES", "IT", "DE", "NL", "BE",
-                            "CH", "PL", "RO", "BG", "GR", "RU", "UA", "IN", "PK",
-                            "CN", "JP", "KR", "BR", "MX", "AR_", "US"]
+    /// 1c : inclusion. La catégorie est gardée si **au moins un** mot entier
+    /// est présent dans cette liste.
+    static let includeWords: Set<String> = [
+        "fr", "france", "francais", "ar", "arab", "arabe", "arabes", "arabic",
+        "arabia", "ksa", "saudi", "maghreb", "dz", "algerie", "ma", "maroc",
+        "tn", "tunisie", "eg", "egypt", "egypte", "ae", "uae", "emirates",
+        "qa", "qatar", "kw", "kuwait", "bh", "bahrain", "om", "oman", "iq",
+        "iraq", "jo", "jordan", "lb", "lebanon", "sy", "syria", "ly", "libya",
+        "sd", "sudan", "ye", "yemen", "mr", "mauritanie", "ps", "palestine",
+        "shahid", "osn", "mbc", "alwan",
+        // Mots de bouquets arabes fréquents sur ce portail (mesurés).
+        "beinsport", "bein", "rotana", "jazeera", "arabiya", "alkass", "ssc",
+        "lbc", "otv", "nessma", "elhiwar", "echorouk", "ennahar", "watania",
+        "samira", "tamazight", "aflam", "canal", "canalplus", "tf1", "m6",
+        "rmc", "bfm", "cnews", "lci", "arte", "tmc", "w9", "cstar", "gulli",
+        "tv5", "francetv", "ushuaia", "paris", "comedy", "serieclub"
+    ]
 
-    /// Mots écartés.
-    static let dropWords = ["turkey", "turquie", "turc", "portugal", "espagne",
-                            "spain", "italie", "italy", "allemagne", "germany",
-                            "deutsch", "england", "anglais", "english", "holland",
-                            "netherlands", "belgique", "belgium", "suisse",
-                            "switzerland", "pologne", "poland", "roumanie",
-                            "bulgarie", "grece", "greece", "russie", "russia",
-                            "ukraine", "inde", "india", "pakistan", "chine",
-                            "china", "japon", "japan", "coree", "korea", "bresil",
-                            "brazil", "mexique", "mexico", "albanie", "albania",
-                            "serbie", "croatia", "slovenie", "bosnie", "kosovo",
-                            "roumain", "hongrie", "hungary", "tcheque", "czech",
-                            // B3 : hors zone, meme s'ils parlent francais.
-                            "canada", "quebec", "québec", "dom tom", "dom-tom",
-                            "guadeloupe", "martinique", "guyane", "reunion", "réunion",
-                            "mayotte", "nouvelle caledonie", "nouvelle-calédonie",
-                            "antilles", "st pierre", "saint pierre",
-                            // 2.50i : Espagne / Amerique latine / ex-Yougoslavie
-                            // encore visibles dans les bouquets.
-                            "espana", "españa", "espagnol", "espanol", "hispanique",
-                            "hispano", "latino", "latina", "castellano", "salvador",
-                            "honduras", "guatemala", "nicaragua", "costa rica", "panama",
-                            "panamá", "dominicana", "dominicain", "puerto rico", "cuba",
-                            "mexico", "méxico", "colombia", "perou", "peru", "chili",
-                            "argentine", "argentina", "venezuela", "equateur", "ecuador",
-                            "bolivie", "bolivia", "paraguay", "uruguay", "ex you",
-                            "ex yu", "ex-yu", "yugoslavia", "yougoslavie", "oslava",
-                            "jugoslav", "balkans", "balkan", "adria", "baltique"]
+    /// 1d : toujours gardés, quel que soit le reste.
+    static let neutralWords: Set<String> = [
+        "tout", "toutes", "tous", "all", "favoris", "favorites", "favori",
+        "fav", "accueil", "home"
+    ]
 
-    /// Réglage mémorisé : filtre actif par défaut.
+    // MARK: Réglage
+
+    /// Choix mémorisé, actif par défaut.
     static var isEnabled: Bool {
         get {
             if UserDefaults.standard.object(forKey: "countryFilterOn") == nil { return true }
@@ -59,90 +76,73 @@ enum CountryFilter {
         set { UserDefaults.standard.set(newValue, forKey: "countryFilterOn") }
     }
 
-    nonisolated static func normalized(_ text: String) -> String {
-        text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "fr_FR"))
-            .replacingOccurrences(of: "|", with: " ")
-            .replacingOccurrences(of: "-", with: " ")
-            .replacingOccurrences(of: "_", with: " ")
-            .replacingOccurrences(of: "/", with: " ")
-    }
+    // MARK: Normalisation
 
-    /// Vrai si la catégorie appartient au monde arabe ou à la France, ou si
-    /// elle ne dit rien d'un pays (neutre : « SPORT », « CINEMA »).
-    /// B1 : « TOUT », « FAVORIS »… toujours gardes, quel que soit le filtre.
-    static let neutralWords = ["all", "tout", "tous", "toutes", "favoris", "favorites",
-                               "favourite", "favourites", "fav", "accueil", "home"]
-
-    /// Resultat du filtre pour une categorie.
-    enum Verdict {
-        case garde        // monde arabe ou France
-        case ecarte       // autre pays, ou DOM-TOM / Canada
-        case inconnu      // la categorie ne dit rien d'un pays
-    }
-
-    /// B2 : « AR » et « FR » sont acceptes comme mots isoles n'importe ou,
-    /// pas seulement en prefixe (« BEIN | AR », « FR | CINEMA »).
-    nonisolated static func verdict(_ category: String) -> Verdict {
-        let texte = normalized(category)
-        let lower = texte.lowercased()
-        let jetons = lower.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
-        let premiers = texte.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map { $0.uppercased() }
-
-        if jetons.contains(where: { neutralWords.contains($0) }) { return .garde }
-        if let code = premiers.first, code.count == 2 || code.count == 3, keepCodes.contains(code) {
-            return .garde
+    /// Minuscules, sans accents, points des sigles supprimés, puis tout
+    /// caractère non alphanumérique remplacé par une espace.
+    static func normalize(_ text: String) -> String {
+        var t = text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "fr_FR"))
+        // « U.S.A » → « USA » : on retire le point entre deux lettres isolées.
+        t = t.replacingOccurrences(of: "([a-z])\\.(?=[a-z])", with: "$1", options: .regularExpression)
+        let autorises = CharacterSet.alphanumerics
+        var sortie = ""
+        for scalaire in t.unicodeScalars {
+            sortie.append(autorises.contains(scalaire) ? Character(scalaire) : " ")
         }
-        if dropCodes.contains(where: { $0.count > 2 && lower.hasPrefix($0.lowercased()) }) { return .ecarte }
-        if jetons.contains(where: { dropCodes.contains($0.uppercased()) }) { return .ecarte }
-        if jetons.contains(where: { keepCodes.contains($0.uppercased()) }) { return .garde }
-        if keepWords.contains(where: { lower.contains($0) }) { return .garde }
-        if dropWords.contains(where: { lower.contains($0) }) { return .ecarte }
-        // 2.50k : « AUSTRALIA », « AUSTRIA », « ASIA CHANNELS »… sont dans la
-        // liste des pays du direct, on la reutilise telle quelle.
-        if foreignWords.contains(where: { $0.count > 2 && lower.contains($0) }) { return .ecarte }
+        return sortie
+    }
+
+    /// Mots entiers d'un nom de catégorie.
+    static func words(_ text: String) -> [String] {
+        normalize(text).split(whereSeparator: { $0 == " " }).map(String.init).filter { !$0.isEmpty }
+    }
+
+    // MARK: Décision
+
+    enum Decision: Equatable {
+        case garde(String)      // mot qui a déclenché la garde
+        case ecarte(String)     // mot qui a déclenché l'exclusion
+        case inconnu            // aucun mot reconnu
+    }
+
+    static func verdict(_ category: String) -> Decision {
+        let mots = words(category)
+        guard !mots.isEmpty else { return .inconnu }
+        if mots.contains(where: { neutralWords.contains($0) }) { return .garde("tout/favoris") }
+        // 1b : l'exclusion passe AVANT l'inclusion.
+        if let mot = mots.first(where: { excludeWords.contains($0) }) { return .ecarte(mot) }
+        if let mot = mots.first(where: { includeWords.contains($0) }) { return .garde(mot) }
         return .inconnu
     }
 
-    nonisolated static func keep(category: String) -> Bool {
+    /// Vrai si la catégorie doit être affichée.
+    static func keep(category: String) -> Bool {
         guard isEnabled else { return true }
         switch verdict(category) {
         case .garde: return true
         case .ecarte: return false
-        // Les categories muettes restent affichees : les masquer vidait les
-        // bouquets « SPORT », « CINEMA », « NETFLIX ». Elles sont listees
-        // dans le diag pour etre traitees une par une.
-        case .inconnu: return true
+        case .inconnu: return false   // 1d : masquée, mais listée au diag
         }
     }
 
-    /// 2.50k : tous les mots « pays / langue etrangere » deja utilises pour le
-    /// direct. Une categorie qui en contient un est ecartee, sans liste a
-    /// maintenir en double.
-    static var foreignWords: [String] {
-        LiveLanguageFilter.foreignCountries + LiveLanguageFilter.foreignLanguageWords
-    }
+    // MARK: Rapport pour le diagnostic
 
-    /// B8 : une ligne de diag qui dit ce que le filtre a vraiment fait.
-    nonisolated static func report(_ categories: [String]) -> String {
-        guard isEnabled else { return "inactif (tout affiche)" }
-        var gardees: [String] = []
-        var ecartees: [String] = []
+    static func report(_ categories: [String]) -> String {
+        var gardees: [(String, String)] = []
+        var ecartees: [(String, String)] = []
         var inconnues: [String] = []
-        for nom in Set(categories) {
+        var vues = Set<String>()
+        for nom in categories where !vues.contains(nom) {
+            vues.insert(nom)
             switch verdict(nom) {
-            case .garde: gardees.append(nom)
-            case .ecarte: ecartees.append(nom)
+            case .garde(let mot): gardees.append((nom, mot))
+            case .ecarte(let mot): ecartees.append((nom, mot))
             case .inconnu: inconnues.append(nom)
             }
         }
-        gardees.sort()
-        ecartees.sort()
-        inconnues.sort()
-        let tete = { (liste: [String]) in liste.prefix(10).joined(separator: ", ") }
-        return "actif · gardees \(gardees.count) (\(tete(gardees))) · ecartees \(ecartees.count) (\(tete(ecartees))) · inconnues \(inconnues.count) (\(tete(inconnues)))"
-    }
-
-    static func keepAnyChannel(_ item: MediaItem) -> Bool {
-        keep(category: item.category) && keep(category: item.name)
+        func tete(_ liste: [(String, String)]) -> String {
+            liste.prefix(10).map { "\($0.0) [\($0.1)]" }.joined(separator: ", ")
+        }
+        return "filtre pays : \(isEnabled ? "actif" : "inactif") · \(gardees.count) gardees (\(tete(gardees))) · \(ecartees.count) ecartees (\(tete(ecartees))) · \(inconnues.count) non reconnues (\(inconnues.prefix(10).joined(separator: ", ")))"
     }
 }
