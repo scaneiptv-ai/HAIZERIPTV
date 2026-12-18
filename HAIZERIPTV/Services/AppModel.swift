@@ -123,6 +123,17 @@ final class AppModel: ObservableObject {
     private var genreIndex: [String: Int] = [:]
     private var genreOrdre: [String] = []
     private var itemIndex: [String: Int] = [:]
+    /// 2.51 : ordre des genres du portail.
+    private func majOrdreGenres(_ noms: [String]) {
+        guard !noms.isEmpty else { return }
+        genreOrdre = noms
+        var table: [String: Int] = [:]
+        for (i, nom) in noms.enumerated() where table[nom] == nil { table[nom] = i }
+        genreIndex = table
+        categoryCache.removeAll()
+    }
+    /// 2.51 : chaines epinglees, mises a jour par RootView depuis LibraryStore.
+    var pinnedIDs: Set<String> = []
 
     /// Recalcule une seule fois par version de catalogue.
     private func ensureCountryFilter() {
@@ -268,6 +279,8 @@ final class AppModel: ObservableObject {
                 var chaines: [MediaItem] = []
                 if let cache = await LiveCache.load(source.id) {
                     chaines = cache.items
+                    // 2.51 : ordre des genres conserve entre deux lancements.
+                    majOrdreGenres(LiveCache.genreOrder(for: source.id))
                     publish(chaines, source: source)
                     Diagnostics.shared.live(String(format: "cache %.0f min · %d chaînes",
                                                    cache.age / 60, chaines.count))
@@ -287,6 +300,8 @@ final class AppModel: ObservableObject {
                 if !direct.items.isEmpty {
                     chaines = direct.items
                     LiveCache.save(chaines, genres: direct.genreNames, for: source.id)
+                    LiveCache.saveGenreOrder(direct.genreOrder, for: source.id)
+                    majOrdreGenres(direct.genreOrder)
                 }
                 guard myGeneration == generation else { return }
                 loaded = chaines
@@ -483,6 +498,8 @@ final class AppModel: ObservableObject {
                                        direct.bytes / 1024, direct.gzip ? "oui" : "non",
                                        direct.items.count))
         LiveCache.save(direct.items, genres: direct.genreNames, for: source.id)
+        LiveCache.saveGenreOrder(direct.genreOrder, for: source.id)
+        majOrdreGenres(direct.genreOrder)
         await commitLive(direct.items, source: source, settings: settings)
     }
 
@@ -606,6 +623,15 @@ final class AppModel: ObservableObject {
         index = table
     }
 
+    /// 2.51 : les chaines epinglees viennent de LibraryStore.
+    func setPinned(_ ids: Set<String>) {
+        guard ids != pinnedIDs else { return }
+        pinnedIDs = ids
+        version += 1
+        filterCache.removeAll()
+        categoryCache.removeAll()
+    }
+
     func categories(kind: ContentKind, hidden: [String], sort: ChannelSortMode, radio: TvRadioFilter) -> [Category] {
         let key = "c|\(kind.rawValue)|\(sort.rawValue)|\(radio.rawValue)|\(version)|\(hidden.count)"
         if let cached = categoryCache[key] { return cached }
@@ -661,6 +687,16 @@ final class AppModel: ObservableObject {
             list.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedDescending }
         case .favoritesFirst:
             break
+        }
+        // 2.51 : « Deplacer en haut » sur une chaine ecrit `pinned`, mais
+        // rien ne le lisait : la chaine ne bougeait pas. Les epinglees
+        // remontent en tete, dans l'ordre du serveur pour le reste.
+        if kind == .live, !pinnedIDs.isEmpty {
+            let tete = list.filter { pinnedIDs.contains($0.id) }
+            if !tete.isEmpty {
+                let reste = list.filter { !pinnedIDs.contains($0.id) }
+                list = tete + reste
+            }
         }
         if filterCache.count > 12 { filterCache.removeAll() }
         filterCache[key] = list
