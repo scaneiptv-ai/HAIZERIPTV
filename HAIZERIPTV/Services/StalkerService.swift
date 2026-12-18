@@ -299,7 +299,15 @@ struct StalkerService {
 
     func epg(channelID: String) async -> EpgInfo {
         var info = EpgInfo()
-        guard !channelID.isEmpty, let (token, endpoint) = await session() else { return info }
+        guard !channelID.isEmpty else { return info }
+        // 2.51 : l'EPG ne doit JAMAIS refaire un handshake. Un nouveau jeton
+        // remplace celui du lecteur : le create_link suivant echouait, devait
+        // refaire un handshake, et l'ouverture affichait « Preparation du
+        // flux… ». On reutilise donc la session deja ouverte, ou on ne
+        // demande rien du tout.
+        let token = Self.tokenCache[source.id] ?? ""
+        let endpoint = Self.endpointCache[source.id] ?? ""
+        guard !token.isEmpty, !endpoint.isEmpty else { return info }
         let headers = authHeaders(token, endpoint: endpoint)
         let essais = [
             "\(endpoint)?type=itv&action=get_short_epg&channel_id=\(enc(channelID))&limit=4&JsHttpRequest=1-xml&token=\(enc(token))",
