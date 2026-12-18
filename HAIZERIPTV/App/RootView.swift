@@ -105,7 +105,7 @@ struct RootView: View {
             SettingsStoreRef.current = settings
             model.log = log
             player.log = log
-            log.info("APP", "Démarrage HAIZER IPTV 2.41 (build 59) - direct 1 requete, VOD par pages, recherche portail - diagnostic a l'ecran - tvOS · AVPlayer + libVLC")
+            log.info("APP", "Démarrage HAIZER IPTV 2.44 (build 60) - direct 1 requete, VOD par pages, recherche portail - diagnostic a l'ecran - tvOS · AVPlayer + libVLC")
             Diagnostics.shared.uiReady()
             await model.load(source: settings.activeSource, settings: settings.settings)
             guard !didLaunch else { return }
