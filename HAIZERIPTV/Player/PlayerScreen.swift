@@ -73,7 +73,6 @@ struct PlayerScreen: View {
     @State private var menuTask: Task<Void, Never>? = nil
     @State private var showKeypad = false
     @State private var sleepTask: Task<Void, Never>? = nil
-    @State private var epgTask: Task<Void, Never>? = nil
     @State private var watchdogTask: Task<Void, Never>? = nil
     @State private var epgCurrent = ""
     @State private var epgNext = ""
@@ -181,17 +180,20 @@ struct PlayerScreen: View {
                 Diagnostics.shared.playing()
             }
         }
+        // EPG : SwiftUI annule et relance cette tache a chaque changement de
+        // chaine. Aucun etat conserve, donc aucun risque de plantage.
+        .task(id: "epg-\(item.id)") {
+            await chargerEPG()
+        }
         .onAppear {
             model.osdDuration = settings.settings.osdDuration
             model.resolveFresh = onResolveFresh
-            startEPG()
             // F9 : ce que l'appareil a reellement en memoire pour ce contenu.
             Diagnostics.shared.resume("cle \(item.id) · enregistree \(Int(library.progress(for: item.id))) s · duree connue \(Int(model.duration)) s")
             preparerReprise()
             startSleepTimerIfNeeded()
         }
         .onChange(of: item.id) { _, _ in
-            startEPG()
             startPlayback()
         }
         .onReceive(Timer.publish(every: 15, on: .main, in: .common).autoconnect()) { value in
@@ -211,7 +213,6 @@ struct PlayerScreen: View {
         .onDisappear {
             saveProgress()
             sleepTask?.cancel()
-            epgTask?.cancel()
             watchdogTask?.cancel()
             model.stop()
             NotificationCenter.default.post(name: .haizerPlayerClosed, object: nil)
@@ -996,52 +997,38 @@ struct PlayerScreen: View {
     }
 
     /// EPG du direct : chargé à l'ouverture puis rafraîchi toutes les 90 s.
-    private func startEPG() {
-        epgTask?.cancel()
+    /// EPG du direct : une seule requete, 10 s apres l'ouverture du flux,
+    /// sans handshake (il remplacerait le jeton du lecteur) et sans boucle
+    /// ni tache stockee : rien a annuler, donc rien qui puisse faire tomber
+    /// l'application au changement de chaine.
+    private func chargerEPG() async {
+        guard item.kind == .live else { return }
         epgCurrent = item.currentProgram
         epgNext = item.nextProgram
         epgStart = item.epgStart
         epgEnd = item.epgEnd
-        guard item.kind == .live else { return }
-        let sourceID = item.sourceID
-        let streamID = item.xtreamID
-        let channelID = item.id.hasPrefix("stk-") ? String(item.id.dropFirst(4)) : item.id
-        epgTask = Task { @MainActor in
-            // 2.51 : l'EPG ne doit PAS partir en meme temps que l'ouverture du
-            // flux. Le portail ne traite qu'une requete a la fois : la demande
-            // de guide retardait « preparation du flux » et la lecture.
-            try? await Task.sleep(nanoseconds: 6_000_000_000)
+        try? await Task.sleep(nanoseconds: 10_000_000_000)
+        guard !Task.isCancelled else { return }
+        guard let source = SettingsStoreRef.source(for: item.sourceID) else { return }
+        if source.kind == .stalker {
+            let channelID = item.id.hasPrefix("stk-") ? String(item.id.dropFirst(4)) : item.id
+            let info = await StalkerService(source: source).epg(channelID: channelID)
             guard !Task.isCancelled else { return }
-            guard let source = SettingsStoreRef.source(for: sourceID) else { return }
-            let stalker = StalkerService(source: source)
-            while !Task.isCancelled {
-                // 2.51 : Xtream a player_api, Stalker a get_short_epg. On
-                // interroge le bon service selon la source au lieu de
-                // n'en traiter qu'un seul.
-                if source.kind == .xtream, streamID > 0 {
-                    let info = await XtreamService(source: source).epg(streamID: streamID)
-                    if Task.isCancelled { return }
-                    if !info.current.isEmpty {
-                        epgCurrent = info.current
-                        epgNext = info.next
-                        epgStart = info.start
-                        epgEnd = info.end
-                    }
-                } else if source.kind == .stalker {
-                    let info = await stalker.epg(channelID: channelID)
-                    if Task.isCancelled { return }
-                    if !info.current.isEmpty {
-                        epgCurrent = info.current
-                        epgNext = info.next
-                        epgStart = info.start
-                        epgEnd = info.end
-                    }
-                }
-                try? await Task.sleep(nanoseconds: 180_000_000_000)
-            }
+            guard !info.current.isEmpty else { return }
+            epgCurrent = info.current
+            epgNext = info.next
+            epgStart = info.start
+            epgEnd = info.end
+        } else if source.kind == .xtream, item.xtreamID > 0 {
+            let info = await XtreamService(source: source).epg(streamID: item.xtreamID)
+            guard !Task.isCancelled else { return }
+            guard !info.current.isEmpty else { return }
+            epgCurrent = info.current
+            epgNext = info.next
+            epgStart = info.start
+            epgEnd = info.end
         }
     }
-
     private func saveProgress() {
         // F2 : on n'écrit pas dans les 5 premières secondes.
         guard item.kind != .live, model.position > 5 else { return }
