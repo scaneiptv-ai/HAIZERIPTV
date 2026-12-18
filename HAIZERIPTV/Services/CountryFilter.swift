@@ -37,7 +37,18 @@ enum CountryFilter {
                             "canada", "quebec", "québec", "dom tom", "dom-tom",
                             "guadeloupe", "martinique", "guyane", "reunion", "réunion",
                             "mayotte", "nouvelle caledonie", "nouvelle-calédonie",
-                            "antilles", "st pierre", "saint pierre"]
+                            "antilles", "st pierre", "saint pierre",
+                            // 2.50i : Espagne / Amerique latine / ex-Yougoslavie
+                            // encore visibles dans les bouquets.
+                            "espana", "españa", "espagnol", "espanol", "hispanique",
+                            "hispano", "latino", "latina", "castellano", "salvador",
+                            "honduras", "guatemala", "nicaragua", "costa rica", "panama",
+                            "panamá", "dominicana", "dominicain", "puerto rico", "cuba",
+                            "mexico", "méxico", "colombia", "perou", "peru", "chili",
+                            "argentine", "argentina", "venezuela", "equateur", "ecuador",
+                            "bolivie", "bolivia", "paraguay", "uruguay", "ex you",
+                            "ex yu", "ex-yu", "yugoslavia", "yougoslavie", "oslava",
+                            "jugoslav", "balkans", "balkan", "adria", "baltique"]
 
     /// Réglage mémorisé : filtre actif par défaut.
     static var isEnabled: Bool {
