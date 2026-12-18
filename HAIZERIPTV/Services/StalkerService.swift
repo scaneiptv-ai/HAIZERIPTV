@@ -13,6 +13,17 @@ struct StalkerService {
 
     let source: SourceConfig
 
+    private static var lienHeures: [Date] = []
+
+    /// Nombre de create_link envoyés dans les 60 dernières secondes (D3).
+    static var linksLast60: Int {
+        let now = Date()
+        lienHeures.removeAll { now.timeIntervalSince($0) > 60 }
+        return lienHeures.count
+    }
+
+    static func noteLink() { lienHeures.append(Date()) }
+
     private static var tokenCache: [UUID: String] = [:]
     private static var endpointCache: [UUID: String] = [:]
 
@@ -452,6 +463,7 @@ struct StalkerService {
             }
             if !token.isEmpty {
                 for form in [cmd, clean] where !form.isEmpty {
+                    Self.noteLink()
                     let reply = await ask(action: "create_link", cmd: form, id: "",
                                           token: token, endpoint: endpoint, type: type)
                     if !reply.url.isEmpty { return reply.url }
