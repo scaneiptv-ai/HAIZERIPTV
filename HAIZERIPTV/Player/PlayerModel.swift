@@ -41,6 +41,9 @@ final class PlayerModel: ObservableObject {
     @Published var position: Double = 0
     @Published var duration: Double = 0
     @Published var bufferAhead: Double = 0
+    /// D1 : remplissage du tampon en pourcentage (0-100). -1 = le lecteur
+    /// ne publie pas cette valeur (libVLC ne l'expose pas).
+    @Published var bufferPct: Int = -1
     @Published var audioTracks: [TrackChoice] = []
     @Published var subtitleTracks: [TrackChoice] = []
     @Published var selectedAudioID: String = "auto"
@@ -126,6 +129,9 @@ final class PlayerModel: ObservableObject {
     func load(title: String, subtitle: String, urls: [String], resumeAt: Double, isLive: Bool, autoFailover: Bool, aspect: VideoAspectMode, vlc: Bool = false) {
         lienCree = Date()
         lienHote = URL(string: urls.first ?? "")?.host ?? ""
+        bufferPct = -1
+        playStart = nil
+        pauseUtilisateur = false
         Diagnostics.shared.logPlayback("Opening \(title.prefix(18))")
         // Nouveau contenu demandé : la relance en cours sur l'ancien s'arrête ici.
         generation += 1
@@ -394,6 +400,8 @@ final class PlayerModel: ObservableObject {
     }
 
     func play() {
+        pauseUtilisateur = false
+        if playStart == nil { playStart = Date() }
         if useVLC {
             VLCEngine.shared.playNow()
             isPlaying = true
@@ -406,8 +414,13 @@ final class PlayerModel: ObservableObject {
         lastEvent = "Lecture"
     }
 
-    func pause() {
-        Diagnostics.shared.logPlayback("Paused (utilisateur)")
+    func pause(raison: String = "utilisateur") {
+        if raison == "utilisateur" { pauseUtilisateur = true }
+        if let debut = playStart {
+            derniereDureeLecture = Date().timeIntervalSince(debut)
+            playStart = nil
+        }
+        Diagnostics.shared.logPlayback("Paused (\(raison)) \(Int(position)) s")
         Diagnostics.shared.link(age: lienCree.map { Date().timeIntervalSince($0) }, host: lienHote)
 
         if useVLC {
@@ -512,6 +525,11 @@ final class PlayerModel: ObservableObject {
 
     private var lienCree: Date? = nil
     private var lienHote: String = ""
+    /// D1 : début de la lecture en cours et durée de la précédente.
+    private var playStart: Date? = nil
+    private var derniereDureeLecture: Double = 0
+    /// D5 : vrai après une pause demandée par l'utilisateur.
+    private var pauseUtilisateur = false
 
     private func handleFailure(_ message: String) {
         Diagnostics.shared.logPlayback("Error (lecteur) \(message.prefix(24))")
@@ -577,10 +595,14 @@ final class PlayerModel: ObservableObject {
         let currentGeneration = generation
         retryTask = Task { [weak self] in
             var attempt = 0
-            while !Task.isCancelled {
+            // D5 : trois essais seulement, une seconde d'écart, et jamais
+            // par-dessus une pause demandée par l'utilisateur.
+            while !Task.isCancelled, attempt < 3 {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
                 guard let self, !Task.isCancelled, currentGeneration == self.generation else { return }
                 attempt += 1
+                Diagnostics.shared.autoResume(attempt, max: 3)
+                if self.pauseUtilisateur { return }
                 // Une adresse fraîche toutes les 5 secondes : le fournisseur a pu
                 // changer de serveur, mais sonder à chaque essai saturerait le réseau.
                 if attempt % 5 == 1, let provider = self.resolveFresh {
@@ -597,6 +619,12 @@ final class PlayerModel: ObservableObject {
                 guard self.candidates.indices.contains(self.activeIndex),
                       let url = URL(string: self.candidates[self.activeIndex]) else { continue }
                 self.start(url: url, resumeAt: self.position)
+            }
+            guard let self, !Task.isCancelled, currentGeneration == self.generation else { return }
+            if !self.pauseUtilisateur {
+                self.isBuffering = false
+                self.errorText = "Chaine indisponible apres 3 essais."
+                self.lastEvent = "Abandon"
             }
         }
     }
@@ -664,6 +692,8 @@ final class PlayerModel: ObservableObject {
                 .map { CMTimeGetSeconds($0.start) + CMTimeGetSeconds($0.duration) - seconds }
                 .max() ?? 0
             bufferAhead = max(0, ahead)
+            // D1 : pourcentage de tampon, cible 10 s d'avance.
+            bufferPct = min(100, Int((max(0, ahead) / 10.0) * 100))
             if item.isPlaybackLikelyToKeepUp { isBuffering = false }
         }
         isPlaying = activePlayer.rate > 0
@@ -677,6 +707,7 @@ final class PlayerModel: ObservableObject {
                       ended === self.activePlayer.currentItem else { return }
                 self.isPlaying = false
                 self.lastEvent = "Fin de lecture"
+                Diagnostics.shared.logPlayback(String(format: "EndReached %.0f s", self.position))
                 self.onContentEnded?()
             }
         }
@@ -752,7 +783,14 @@ final class PlayerModel: ObservableObject {
         bumpOSD()
     }
 
-    func stop() {
+    func stop(raison: String = "app") {
+        // D1/D4 : dernier événement du journal, durée réellement lue et âge
+        // du lien au moment de l'arrêt.
+        let duree = playStart.map { Date().timeIntervalSince($0) } ?? derniereDureeLecture
+        if duree > 0 { derniereDureeLecture = duree }
+        playStart = nil
+        Diagnostics.shared.logPlayback(String(format: "Stopped (%@) %.0f s", raison, duree))
+        Diagnostics.shared.link(age: lienCree.map { Date().timeIntervalSince($0) }, host: lienHote)
         // Invalide toute préparation encore en vol : sans cela une bascule
         // lancée juste avant la fermeture continuait en arrière-plan.
         token += 1
