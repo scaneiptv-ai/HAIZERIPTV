@@ -307,13 +307,13 @@ struct StalkerService {
         guard !token.isEmpty, !endpoint.isEmpty else { return [:] }
         let url = "\(endpoint)?type=itv&action=get_epg_info&period=\(period)&JsHttpRequest=1-xml&token=\(enc(token))"
         guard let body = try? await Http.text(fresh(url), headers: authHeaders(token, endpoint: endpoint)) else {
-            Diagnostics.shared.epg("get_epg_info : pas de reponse")
+            await Diagnostics.shared.epg("get_epg_info : pas de reponse")
             return [:]
         }
         EpgStore.enregistrerCorps(body, source: source)
         let debut = Date()
         let resultat = Self.parseEpg(body)
-        Diagnostics.shared.epg(String(format: "guide %d Ko · %d chaines · %d programmes · parse %.0f ms",
+        await Diagnostics.shared.epg(String(format: "guide %d Ko · %d chaines · %d programmes · parse %.0f ms",
                                       body.utf8.count / 1024, resultat.count,
                                       resultat.values.reduce(0) { $0 + $1.count },
                                       Date().timeIntervalSince(debut) * 1000))
