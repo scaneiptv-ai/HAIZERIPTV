@@ -165,9 +165,13 @@ struct RootView: View {
                 reloadActive(force: !isNew)
             }
         case .settings:
-            GeneralSettingsView(settings: settings, library: library) {
+            GeneralSettingsView(settings: settings, library: library, onOpenLog: {
                 path.append(.logs)
-            }
+            }, onReload: {
+                // B5 : le filtre pays vient de changer, la liste locale est
+                // relue depuis le disque sans rien télécharger.
+                Task { await model.load(source: settings.activeSource, settings: settings.settings, force: true) }
+            })
         case .logs:
             LogView(log: log)
         case .remote:
