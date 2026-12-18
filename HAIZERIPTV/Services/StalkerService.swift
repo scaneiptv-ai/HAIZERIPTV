@@ -1196,6 +1196,12 @@ struct StalkerService {
         var perPage: Int = 0
         var ms: Double = 0
         var bytes: Int = 0
+        /// Nom du champ date trouvé (« added »…), vide si absent.
+        var dateField: String = ""
+        /// Valeur brute du premier titre, telle que reçue.
+        var dateRaw: String = ""
+        /// Tri réellement appliqué : added, ou number si refusé.
+        var sortby: String = "added"
         var failed: Bool = false
     }
 
@@ -1242,22 +1248,20 @@ struct StalkerService {
     /// Seuls id, nom et affiche sont conservés : la description de chaque titre
     /// pèse l'essentiel de la réponse et n'est lue qu'à l'ouverture de la fiche.
     func page(type: String, genre: String, page: Int, genreName: String,
-              search: String = "") async -> PageResult {
+              search: String = "", forceNumber: Bool = false) async -> PageResult {
         var result = PageResult()
         let depart = Date()
         guard let (token, endpoint) = await session() else {
             result.failed = true
             return result
         }
-        // « Tout » : genre vide et tri par numéro, comme la forme "tout" du
-        // portail. Une catégorie : category + genre (les deux formes sont
-        // rencontrées selon les portails) et tri par ajout récent.
+        // 2.44 : toutes les listes, films comme séries, sont demandées avec
+        // sortby=added (les plus récents d'abord) et l'ordre du portail est
+        // conservé tel quel, sans retri local.
+        let tri = forceNumber ? "number" : "added"
+        result.sortby = tri
         var url = "\(endpoint)?type=\(type)&action=get_ordered_list&p=\(page)"
-        if genre.isEmpty {
-            url += "&genre=&sortby=number"
-        } else {
-            url += "&genre=\(enc(genre))&category=\(enc(genre))&sortby=added"
-        }
+        url += "&genre=\(enc(genre))&category=\(enc(genre))&sortby=\(tri)"
         url += "&movie_id=0&season_id=0&episode_id=0&fav=0&hd=0&not_ended=0"
         if !search.isEmpty { url += "&search=\(enc(search))" }
         url += "&JsHttpRequest=1-xml&token=\(enc(token))"
@@ -1286,9 +1290,28 @@ struct StalkerService {
         for entry in rows {
             // Un portail mélange souvent séries et films dans la liste VOD.
             if type == "vod", entry.int("is_series") == 1 { continue }
-            if let item = shortItem(entry: entry, type: type, genreName: genreName) {
+            if var item = shortItem(entry: entry, type: type, genreName: genreName) {
+                for cle in AddedDate.keys where item.addedRaw == nil {
+                    if let valeur = entry[cle] { item.addedRaw = "\(valeur)" }
+                }
                 result.items.append(item)
             }
+        }
+        if let premier = rows.first {
+            for cle in AddedDate.keys where result.dateField.isEmpty {
+                if let valeur = premier[cle] {
+                    result.dateField = cle
+                    result.dateRaw = "\(valeur)"
+                }
+            }
+        }
+        // Séries : si le portail ignore sortby=added et ne rend rien, on
+        // revient à sortby=number et le diag l'indique.
+        if rows.isEmpty, type == "series", !forceNumber, page == 1 {
+            var secours = await page(type: type, genre: genre, page: page,
+                                     genreName: genreName, search: search, forceNumber: true)
+            secours.sortby = "number"
+            return secours
         }
         return result
     }
@@ -1332,6 +1355,12 @@ struct StalkerService {
         var decodeMs: Double = 0
         var groupMs: Double = 0
         var bytes: Int = 0
+        /// Nom du champ date trouvé (« added »…), vide si absent.
+        var dateField: String = ""
+        /// Valeur brute du premier titre, telle que reçue.
+        var dateRaw: String = ""
+        /// Tri réellement appliqué : added, ou number si refusé.
+        var sortby: String = "added"
         var gzip = false
         var totalAnnounced = 0
     }
