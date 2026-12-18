@@ -302,7 +302,8 @@ struct StalkerService {
         guard !channelID.isEmpty, let (token, endpoint) = await session() else { return info }
         let headers = authHeaders(token, endpoint: endpoint)
         let essais = [
-            "\(endpoint)?type=itv&action=get_short_epg&channel_id=\(enc(channelID))&limit=2&JsHttpRequest=1-xml&token=\(enc(token))",
+            "\(endpoint)?type=itv&action=get_short_epg&channel_id=\(enc(channelID))&limit=4&JsHttpRequest=1-xml&token=\(enc(token))",
+            "\(endpoint)?type=itv&action=get_short_epg&ch_id=\(enc(channelID))&limit=4&JsHttpRequest=1-xml&token=\(enc(token))",
             "\(endpoint)?type=itv&action=get_simple_data_table&channel_id=\(enc(channelID))&JsHttpRequest=1-xml&token=\(enc(token))"
         ]
         for url in essais {
@@ -311,11 +312,28 @@ struct StalkerService {
             let js = (json["js"] as? [String: Any]) ?? json
             let rows = (js["data"] as? [[String: Any]]) ?? (js["js"] as? [[String: Any]]) ?? []
             guard !rows.isEmpty else { continue }
-            let premier = rows[0]
-            info.current = cleanName(premier.string("name"))
-            info.start = Self.dateEpg(premier.string("start_timestamp")) ?? Self.dateEpg(premier.string("start"))
-            info.end = Self.dateEpg(premier.string("stop_timestamp")) ?? Self.dateEpg(premier.string("stop"))
-            if rows.count > 1 { info.next = cleanName(rows[1].string("name")) }
+            // 2.51 : le portail repond « js » sous forme de TABLEAU, avec
+            // « time » / « time_to » en texte. On choisit l'emission dont
+            // l'horaire encadre l'instant present, sinon la premiere.
+            let maintenant = Date()
+            var choisie: [String: Any] = rows[0]
+            for ligne in rows {
+                let debut = Self.dateEpg(ligne.string("time")) ?? Self.dateEpg(ligne.string("start_timestamp"))
+                let fin = Self.dateEpg(ligne.string("time_to")) ?? Self.dateEpg(ligne.string("stop_timestamp"))
+                if let debut, let fin, debut <= maintenant, maintenant < fin {
+                    choisie = ligne
+                    break
+                }
+            }
+            info.current = cleanName(choisie.string("name"))
+            info.start = Self.dateEpg(choisie.string("time")) ?? Self.dateEpg(choisie.string("start_timestamp"))
+            info.end = Self.dateEpg(choisie.string("time_to")) ?? Self.dateEpg(choisie.string("stop_timestamp"))
+            if let index = rows.firstIndex(where: { ($0["id"] as? String) == (choisie["id"] as? String) }),
+               index + 1 < rows.count {
+                info.next = cleanName(rows[index + 1].string("name"))
+            } else if rows.count > 1 {
+                info.next = cleanName(rows[1].string("name"))
+            }
             if !info.current.isEmpty { return info }
         }
         return info
