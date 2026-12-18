@@ -1,129 +1,51 @@
 import Foundation
 
-/// Guide des programmes, charge **en entier** une seule fois puis servi
-/// instantanement pour chaque chaine.
+/// Guide des programmes du direct, version legere.
 ///
-/// Mesures sur ce portail (18/12) : `get_epg_info&period=6` renvoie 5,98 Mo,
-/// 1 059 chaines, 8 417 programmes, en 1,19 s. `get_short_epg`, lui, ne repond
-/// que pour une partie des chaines — d'ou l'impression que « l'EPG ne marche
-/// pas ».
+/// Mesures sur ce portail (18/12) :
+///   get_short_epg&ch_id=13847 -> 4 236 octets, programmes presents
+///   get_short_epg&ch_id=79541 -> 9 octets, {"js":[]} : chaine sans guide
+///   get_simple_data_table     -> 0 octet, meme avec ch_id + date + p
+///   get_epg_info&period=6     -> 5,98 Mo, 1 059 chaines
 ///
-/// Le guide complet est donc mis en cache SUR DISQUE (Caches) pendant 3 h :
-/// au deuxieme lancement il n'y a plus aucune requete, et le portail n'est
-/// jamais derange pendant l'ouverture d'un flux.
+/// Le guide complet (5,98 Mo) est abandonne : telecharge pendant la lecture, il
+/// faisait tomber l'application. On interroge une seule chaine a la fois avec
+/// `get_short_epg&ch_id` (quelques kilo-octets), avec un cache memoire de
+/// 10 minutes.
 enum EpgStore {
 
-    struct Programme {
-        let titre: String
-        let debut: Date
-        let fin: Date
+    private struct Entree {
+        let courant: String
+        let suivant: String
+        let debut: Date?
+        let fin: Date?
+        let date: Date
     }
 
-    private static var tables: [UUID: [String: [Programme]]] = [:]
-    private static var dates: [UUID: Date] = [:]
-    private static var enCours: Set<UUID> = []
+    private static var cache: [String: Entree] = [:]
+    private static let verrou = NSLock()
+    private static let validite: TimeInterval = 10 * 60
 
-    private static let validite: TimeInterval = 3 * 3600
-
-    /// Programme en cours et suivant pour une chaine.
     static func maintenant(source: SourceConfig, canal: String) async -> (courant: String, suivant: String, debut: Date?, fin: Date?) {
-        let table = await table(source: source)
-        guard let liste = table[canal], !liste.isEmpty else {
-            // 2.51 : certaines chaines sont absentes du guide global. On tente
-            // alors le guide de la chaine seule (get_short_epg avec ch_id,
-            // puis get_simple_data_table avec date et p, comme le middleware).
-            let seul = await StalkerService(source: source).epg(channelID: canal)
-            if !seul.current.isEmpty {
-                await Diagnostics.shared.epg("canal \(canal) : \(seul.current) (requete unitaire, absent du guide global)")
-                return (seul.current, seul.next, seul.start, seul.end)
-            }
-            await Diagnostics.shared.epg("canal \(canal) : absent du guide (\(table.count) chaines) et requete unitaire vide")
-            return ("", "", nil, nil)
+        let cle = "\(source.id.uuidString)|\(canal)"
+        verrou.lock()
+        if let connu = cache[cle], Date().timeIntervalSince(connu.date) < validite {
+            verrou.unlock()
+            await Diagnostics.shared.epg("canal \(canal) : \(connu.courant) (memoire)")
+            return (connu.courant, connu.suivant, connu.debut, connu.fin)
         }
-        let instant = Date()
-        if let index = liste.firstIndex(where: { $0.debut <= instant && instant < $0.fin }) {
-            let suivant = index + 1 < liste.count ? liste[index + 1].titre : ""
-            await Diagnostics.shared.epg("canal \(canal) : \(liste[index].titre) · suivant \(suivant)")
-            return (liste[index].titre, suivant, liste[index].debut, liste[index].fin)
-        }
-        if let prochain = liste.first(where: { $0.debut > instant }) {
-            await Diagnostics.shared.epg("canal \(canal) : rien en cours, prochain \(prochain.titre)")
-            return (prochain.titre, "", prochain.debut, prochain.fin)
-        }
-        let dernier = liste[liste.count - 1]
-        await Diagnostics.shared.epg("canal \(canal) : guide termine (\(liste.count) programmes)")
-        return (dernier.titre, "", dernier.debut, dernier.fin)
-    }
-
-    // MARK: Cache disque du corps brut
-
-    private static func fichier(_ source: SourceConfig) -> URL? {
-        guard let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
-        let dossier = base.appendingPathComponent("EPG", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dossier, withIntermediateDirectories: true)
-        return dossier.appendingPathComponent("\(source.id.uuidString).json")
-    }
-
-    static func enregistrerCorps(_ corps: String, source: SourceConfig) {
-        guard let url = fichier(source) else { return }
-        try? corps.data(using: .utf8)?.write(to: url, options: .atomic)
-    }
-
-    private static func corpsEnCache(_ source: SourceConfig) -> String? {
-        guard let url = fichier(source),
-              let attributs = try? FileManager.default.attributesOfItem(atPath: url.path),
-              let date = attributs[.modificationDate] as? Date,
-              Date().timeIntervalSince(date) < validite,
-              let data = try? Data(contentsOf: url) else { return nil }
-        return String(data: data, encoding: .utf8)
-    }
-
-    private static func table(source: SourceConfig) async -> [String: [Programme]] {
-        if let connue = tables[source.id],
-           let chargee = dates[source.id],
-           Date().timeIntervalSince(chargee) < validite {
-            return connue
-        }
-        // 1) cache disque : aucune requete.
-        if let corps = corpsEnCache(source) {
-            let brut = StalkerService.parseEpg(corps)
-            if !brut.isEmpty {
-                let propre = convertir(brut)
-                tables[source.id] = propre
-                dates[source.id] = Date()
-                await Diagnostics.shared.epg("guide lu du disque · \(propre.count) chaines")
-                return propre
-            }
-        }
-        // 2) une seule requete a la fois par source.
-        if enCours.contains(source.id) {
-            for _ in 0 ..< 40 {
-                try? await Task.sleep(nanoseconds: 250_000_000)
-                if let connue = tables[source.id] { return connue }
-            }
-            return tables[source.id] ?? [:]
-        }
-        enCours.insert(source.id)
-        defer { enCours.remove(source.id) }
+        verrou.unlock()
 
         let debut = Date()
-        let brut = await StalkerService(source: source).epgAll(period: 6)
-        if brut.isEmpty {
-            await Diagnostics.shared.epg("guide vide · \(Int(Date().timeIntervalSince(debut) * 1000)) ms · session portail absente ?")
-            return [:]
+        let info = await StalkerService(source: source).epg(channelID: canal)
+        let ms = Date().timeIntervalSince(debut) * 1000
+        if info.current.isEmpty {
+            await Diagnostics.shared.epg("canal \(canal) : aucune reponse du portail · \(Int(ms)) ms")
+            return ("", "", nil, nil)
         }
-        let propre = convertir(brut)
-        tables[source.id] = propre
-        dates[source.id] = Date()
-        return propre
-    }
-
-    private static func convertir(_ brut: [String: [(titre: String, debut: Date, fin: Date)]]) -> [String: [Programme]] {
-        var propre: [String: [Programme]] = [:]
-        propre.reserveCapacity(brut.count)
-        for (canal, liste) in brut {
-            propre[canal] = liste.map { Programme(titre: $0.titre, debut: $0.debut, fin: $0.fin) }
-        }
-        return propre
+        let entree = Entree(courant: info.current, suivant: info.next, debut: info.start, fin: info.end, date: Date())
+        verrou.lock(); cache[cle] = entree; verrou.unlock()
+        await Diagnostics.shared.epg("canal \(canal) : \(info.current) · suivant \(info.next) · \(Int(ms)) ms")
+        return (info.current, info.next, info.start, info.end)
     }
 }
