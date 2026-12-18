@@ -30,10 +30,10 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     /// Tampon réseau du direct, en millisecondes. Une seule valeur, affichée
     /// par le bandeau de diagnostic : on peut donc la comparer au compteur de
     /// mises en tampon d'une session à l'autre.
-    static private(set) var liveCaching = 700
+    static private(set) var liveCaching = 3000
     private static var tampons: [Date] = []
     /// D6 : raison du dernier changement de palier.
-    static private(set) var raison = "depart 700 ms"
+    static private(set) var raison = "depart 3000 ms"
 
     /// 2.50 : nombre de blocages reels du direct (position figee alors que
     /// VLC se croit en lecture). Le modele s'en sert pour relancer.
@@ -95,8 +95,8 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         let now = Date()
         tampons = tampons.filter { now.timeIntervalSince($0) < 30 }
         tampons.append(now)
-        if tampons.count > 2, liveCaching < 1500 {
-            liveCaching = min(1500, liveCaching + 300)
+        if tampons.count > 2, liveCaching < 4000 {
+            liveCaching = min(4000, liveCaching + 500)
             raison = "montee a \(liveCaching) ms (\(tampons.count) tampons/30 s)"
             UserDefaults.standard.set(liveCaching, forKey: "vlcCacheMs")
         }
@@ -123,7 +123,7 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         super.init()
         player.delegate = self
         if let garde = UserDefaults.standard.object(forKey: "vlcCacheMs") as? Int, garde >= 700 {
-            Self.liveCaching = min(1500, garde)
+            Self.liveCaching = min(4000, max(3000, garde))
             // Sans cela le diag affichait « 1500 ms (depart 700 ms) ».
             Self.raison = "memoire \(Self.liveCaching) ms"
         }
@@ -180,6 +180,8 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         // suffisent sur un flux continu, et l'image arrive deux fois plus vite.
         media.addOption(":network-caching=\(live ? Self.liveCaching : 1500)")
         media.addOption(":file-caching=1500")
+        // 2.52 : reprise automatique de la connexion quand le direct coupe.
+        media.addOption(":http-reconnect")
         media.addOption(":no-sub-autodetect-file")
 
         player.stop()
