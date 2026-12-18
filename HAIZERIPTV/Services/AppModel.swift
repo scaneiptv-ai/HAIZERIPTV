@@ -48,6 +48,28 @@ final class AppModel: ObservableObject {
     /// lien de la chaîne suivante pendant que la chaîne en cours se lit ; on
     /// fait pareil (chaîne précédente et suivante), avec une validité courte
     /// car un lien de portail peut expirer.
+    /// B4 : categories masquees par le filtre pays (vide = tout afficher).
+    private var categoriesCacheesPays: Set<String> = []
+
+    /// Categories a masquer, calculees sur la liste complete. Renvoie un
+    /// ensemble vide si le filtre ne reconnait presque rien : mieux vaut
+    /// tout afficher que vider la playlist.
+    nonisolated static func hiddenCountries(_ items: [MediaItem]) -> Set<String> {
+        guard CountryFilter.isEnabled else { return [] }
+        let noms = Set(items.map { $0.category })
+        var ecartees: Set<String> = []
+        var inconnues = 0
+        for nom in noms {
+            switch CountryFilter.verdict(nom) {
+            case .ecarte: ecartees.insert(nom)
+            case .inconnu: inconnues += 1
+            case .garde: break
+            }
+        }
+        if !noms.isEmpty, Double(inconnues) / Double(noms.count) > 0.6 { return [] }
+        return ecartees
+    }
+
     private var prefetchedLinks: [String: (url: String, at: Date)] = [:]
     /// Requêtes de préchargement en cours, par contenu : annulées dès qu'on
     /// zappe ailleurs, sinon un zap rapide laisse dix requêtes inutiles.
@@ -406,11 +428,12 @@ final class AppModel: ObservableObject {
     /// liste des catégories.
     private func commitLive(_ chaines: [MediaItem], source: SourceConfig,
                             settings: AppSettings) async {
-        // 2.48 B4 : le filtre pays s'applique ICI, avant l'écriture sur le
-        // disque : on ne met en cache que les catégories gardées.
-        let gardees = chaines.filter { CountryFilter.keep(category: $0.category) }
-        let chaines = gardees
+        // B4 (2.50) : on n'ecrit PLUS le filtre pays sur le disque — le cache
+        // garde tout, le masquage se fait a l'affichage. Une categorie
+        // ecartee par erreur reste donc recuperable en desactivant le filtre.
         CatalogCache.save(chaines, for: source.id, complete: true)
+        categoriesCacheesPays = Self.hiddenCountries(chaines)
+        Diagnostics.shared.countryFilter(CountryFilter.report(chaines.map { $0.category }))
         publish(chaines, source: source)
         sourceCache[source.id] = chaines
         let keywords = SettingsStore.adultKeywords
@@ -527,6 +550,9 @@ final class AppModel: ObservableObject {
         let key = "f|\(kind.rawValue)|\(sort.rawValue)|\(radio.rawValue)|\(version)"
         if let cached = filterCache[key] { return cached }
         var list = items.filter { $0.kind == kind }
+        if kind == .live, !categoriesCacheesPays.isEmpty {
+            list = list.filter { !categoriesCacheesPays.contains($0.category) }
+        }
         if kind == .live {
             switch radio {
             case .tvOnly: list = list.filter { !$0.isRadio }
@@ -573,6 +599,14 @@ final class AppModel: ObservableObject {
     /// manque et le zapping repart par le chemin normal.
     private func prefetchLinks(around item: MediaItem, source: SourceConfig) {
         guard source.kind == .stalker else { return }
+        // D7 : le reglage est reellement respecte, et la raison d'un envoi
+        // nul est visible dans le diag.
+        let actif = UserDefaults.standard.object(forKey: "prefetchLinks") == nil
+            || UserDefaults.standard.bool(forKey: "prefetchLinks")
+        guard actif else {
+            Diagnostics.shared.prefetchNote("desactive")
+            return
+        }
         let sort = SettingsStoreRef.current?.settings.sortMode ?? .original
         // Deux chaînes avant, deux après : c'est ce qui couvre un zap en rafale
         // sans ouvrir dix requêtes sur le portail.
@@ -592,6 +626,12 @@ final class AppModel: ObservableObject {
             curseur = precedent
         }
 
+        if cibles.isEmpty {
+            Diagnostics.shared.prefetchNote("aucun voisin")
+            return
+        }
+        let avecCmd = cibles.filter { (($0.resolveCmd ?? "").isEmpty == false) }
+        Diagnostics.shared.prefetchNote("\(avecCmd.count)/\(cibles.count) voisin(s) avec cmd")
         let voulus = Set(cibles.map { $0.id })
         // Zap rapide : les préchargements devenus inutiles sont annulés.
         let obsoletes = prefetchTasks.keys.filter { !voulus.contains($0) }
@@ -606,13 +646,20 @@ final class AppModel: ObservableObject {
             let tache = Task.detached(priority: .utility) {
                 guard !Task.isCancelled,
                       let brut = try? await StalkerService(source: source)
-                        .resolve(cmd: cmd, type: "itv") else { return }
+                        .resolve(cmd: cmd, type: "itv") else {
+                    await MainActor.run { Diagnostics.shared.prefetchNote("create_link vide") }
+                    return
+                }
                 if Task.isCancelled { return }
                 let adresse = StreamAddress.normalize(brut) ?? brut
-                guard StreamAddress.isHTTP(adresse) else { return }
+                guard StreamAddress.isHTTP(adresse) else {
+                    await MainActor.run { Diagnostics.shared.prefetchNote("adresse refusee") }
+                    return
+                }
                 await MainActor.run {
                     self.prefetchedLinks[cible.id] = (adresse, Date())
                     self.prefetchTasks.removeValue(forKey: cible.id)
+                    Diagnostics.shared.prefetchSent()
                 }
             }
             prefetchTasks[cible.id] = tache
