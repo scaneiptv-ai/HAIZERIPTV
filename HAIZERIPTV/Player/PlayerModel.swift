@@ -115,36 +115,6 @@ final class PlayerModel: ObservableObject {
     }
 
     /// Sans session audio en `.playback`, tvOS peut couper le son du flux.
-    /// Demande a tvOS de passer la TV dans le mode du flux (HDR / Dolby
-    /// Vision / frequence d'images native). Non bloquant.
-    static func demanderPlageDynamique(_ item: AVPlayerItem) {
-        Task { @MainActor in
-            guard let asset = item.asset as? AVURLAsset else { return }
-            guard let piste = try? await asset.loadTracks(withMediaType: .video).first else { return }
-            guard let desc = try? await piste.load(.formatDescriptions).first else { return }
-            // 2.51 : n'appliquer le mode que sur un flux video reellement
-            // compatible. Une frequence a 0 faisait planter tvOS
-            // (AVDisplayCriteria exige une frequence valide).
-            let sousType = CMFormatDescriptionGetMediaSubType(desc)
-            guard sousType == kCMVideoCodecType_HEVC || sousType == kCMVideoCodecType_H264 else { return }
-            let fps = (try? await piste.load(.nominalFrameRate)) ?? 0
-            guard fps > 1 else { return }
-            let taux: Float = fps < 26 ? 24 : (fps < 32 ? 30 : (fps < 55 ? 50 : 60))
-            guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first,
-                  let fenetre = scene.windows.first(where: { $0.isKeyWindow }) else { return }
-            fenetre.avDisplayManager.preferredDisplayCriteria =
-                AVDisplayCriteria(refreshRate: taux, formatDescription: desc)
-        }
-    }
-
-    static func relacherPlageDynamique() {
-        Task { @MainActor in
-            guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first,
-                  let fenetre = scene.windows.first(where: { $0.isKeyWindow }) else { return }
-            fenetre.avDisplayManager.preferredDisplayCriteria = nil
-        }
-    }
-
     private func activateAudioSession() {
         do {
             let session = AVAudioSession.sharedInstance()
@@ -330,11 +300,7 @@ final class PlayerModel: ObservableObject {
         item.preferredForwardBufferDuration = isLive ? 4 : 6
 
         target.replaceCurrentItem(with: item)
-        // 2.51 : HDR / Dolby. On demande a l'ecran d'adopter le mode natif du
-        // flux (HDR10, Dolby Vision, 24/50/60 Hz) au lieu de le convertir :
-        // c'est ce qui distingue une image « la plus haute definition » d'un
-        // rendu SDR ecreme.
-        Self.demanderPlageDynamique(item)
+
         log?.info("LECTURE", "essai \(activeIndex + 1)/\(candidates.count) · \(shortAddress(url.absoluteString))")
         // Le son reste sur l'ancienne chaîne jusqu'à la bascule.
         target.isMuted = started
@@ -892,7 +858,7 @@ final class PlayerModel: ObservableObject {
     }
 
     func stop(raison: String = "app") {
-        Self.relacherPlageDynamique()
+
         // D1/D4 : dernier événement du journal, durée réellement lue et âge
         // du lien au moment de l'arrêt.
         let duree = playStart.map { Date().timeIntervalSince($0) } ?? derniereDureeLecture
