@@ -237,7 +237,14 @@ final class PlayerModel: ObservableObject {
                 self.errorText = nil
                 self.notice = nil
                 self.lastEvent = "Lecture"
+                self.reprisesVLC = 0
                 self.scheduleOSDHide()
+            }
+        }.store(in: &vlcBag)
+        engine.$stalls.sink { [weak self] value in
+            Task { @MainActor in
+                guard let self, self.useVLC, value > 0 else { return }
+                self.recoverVLC()
             }
         }.store(in: &vlcBag)
         engine.$failure.sink { [weak self] value in
@@ -530,6 +537,43 @@ final class PlayerModel: ObservableObject {
     private var derniereDureeLecture: Double = 0
     /// D5 : vrai après une pause demandée par l'utilisateur.
     private var pauseUtilisateur = false
+
+    /// 2.50 : le direct s'est fige (ou le serveur a coupe). On redemande un
+    /// lien neuf et on relance, trois fois au maximum, jamais pendant une
+    /// pause demandee par l'utilisateur.
+    private var reprisesVLC = 0
+
+    private func recoverVLC() {
+        guard useVLC, isLive, !pauseUtilisateur else { return }
+        reprisesVLC += 1
+        Diagnostics.shared.autoResume(min(reprisesVLC, 3), max: 3)
+        Diagnostics.shared.logPlayback("Stalled \(reprisesVLC)/3")
+        guard reprisesVLC <= 3 else {
+            isBuffering = false
+            errorText = "Chaine indisponible apres 3 relances."
+            lastEvent = "Abandon"
+            return
+        }
+        isBuffering = true
+        errorText = nil
+        let generationCourante = generation
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            guard generationCourante == self.generation, !self.pauseUtilisateur else { return }
+            if let fournisseur = self.resolveFresh {
+                let frais = await fournisseur()
+                guard generationCourante == self.generation else { return }
+                if !frais.isEmpty {
+                    self.candidates = frais
+                    self.candidateCount = frais.count
+                    self.activeIndex = 0
+                }
+            }
+            guard let adresse = self.candidates.first else { return }
+            VLCEngine.shared.open(url: adresse, headers: self.effectiveHeaders,
+                                  startAt: 0, live: true)
+        }
+    }
 
     private func handleFailure(_ message: String) {
         Diagnostics.shared.logPlayback("Error (lecteur) \(message.prefix(24))")
