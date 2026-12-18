@@ -324,6 +324,10 @@ private struct PagedGrid: View {
                          isFavorite: library.isFavorite(item.id)) {
                 onOpen(item)
             }
+            // A1 : la carte est identifiée par l'id du film, jamais par sa
+            // position. Quand le film change, la vue (et son affiche) est
+            // recréée.
+            .id(item.id)
             .onFocusChange { focused in
                 guard focused else { return }
                 focusedIndex = index
@@ -331,6 +335,7 @@ private struct PagedGrid: View {
             }
         } else {
             PendingTile(width: posterWidth, height: posterHeight)
+                .id("attente-\(index)")
                 .onFocusChange { focused in
                     guard focused else { return }
                     focusedIndex = index
