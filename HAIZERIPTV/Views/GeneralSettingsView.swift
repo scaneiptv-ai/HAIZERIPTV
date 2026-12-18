@@ -51,10 +51,7 @@ struct GeneralSettingsView: View {
                             settings.settings.showEPG = !settings.settings.showEPG
                         }
                         optionRow("Tri des chaînes", value: settings.settings.sortMode.title) {
-                            let modes = ChannelSortMode.allCases
-                            if let index = modes.firstIndex(of: settings.settings.sortMode) {
-                                settings.settings.sortMode = modes[(index + 1) % modes.count]
-                            }
+                            settings.settings.sortMode = settings.settings.sortMode.suivant
                         }
                     }
 
