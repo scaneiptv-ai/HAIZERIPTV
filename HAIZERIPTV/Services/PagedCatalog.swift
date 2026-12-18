@@ -298,7 +298,7 @@ final class PagedCatalog: ObservableObject {
 
     private static func keepMemory(_ key: String, _ result: StalkerService.PageResult) {
         memory[key] = result
-        memoryOrder.removeAll {  == key }
+        memoryOrder.removeAll { $0 == key }
         memoryOrder.append(key)
         while memoryOrder.count > 24 {
             let vieux = memoryOrder.removeFirst()
@@ -377,7 +377,7 @@ final class PagedCatalog: ObservableObject {
         guard search.isEmpty, perPage > 0 else { return }
         let base = (page - 1) * perPage
         guard base < slots.count else { return }
-        let slice = slots[base..<min(base + perPage, slots.count)].compactMap {  }
+        let slice = slots[base..<min(base + perPage, slots.count)].compactMap { $0 }
         guard !slice.isEmpty else { return }
         var result = StalkerService.PageResult()
         result.items = slice
