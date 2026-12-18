@@ -30,7 +30,7 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     /// Tampon réseau du direct, en millisecondes. Une seule valeur, affichée
     /// par le bandeau de diagnostic : on peut donc la comparer au compteur de
     /// mises en tampon d'une session à l'autre.
-    static let liveCaching = 450
+    static let liveCaching = 700
 
     static let shared = VLCEngine()
 
