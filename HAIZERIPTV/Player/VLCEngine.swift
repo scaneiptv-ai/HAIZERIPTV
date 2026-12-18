@@ -30,10 +30,12 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     /// Tampon réseau du direct, en millisecondes. Une seule valeur, affichée
     /// par le bandeau de diagnostic : on peut donc la comparer au compteur de
     /// mises en tampon d'une session à l'autre.
-    static private(set) var liveCaching = 3000
+    static private(set) var liveCaching = 700
     private static var tampons: [Date] = []
     /// D6 : raison du dernier changement de palier.
-    static private(set) var raison = "depart 3000 ms"
+    /// C2 : aucun tampon ne compte avant la premiere image.
+    static var premierJeu = false
+    static private(set) var raison = "depart 700 ms (plafond 2000)"
 
     /// 2.50 : nombre de blocages reels du direct (position figee alors que
     /// VLC se croit en lecture). Le modele s'en sert pour relancer.
@@ -95,8 +97,8 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         let now = Date()
         tampons = tampons.filter { now.timeIntervalSince($0) < 30 }
         tampons.append(now)
-        if tampons.count > 2, liveCaching < 4000 {
-            liveCaching = min(4000, liveCaching + 500)
+        if tampons.count > 2, premierJeu, liveCaching < 2000 {
+            liveCaching = min(2000, liveCaching + 500)
             raison = "montee a \(liveCaching) ms (\(tampons.count) tampons/30 s)"
             UserDefaults.standard.set(liveCaching, forKey: "vlcCacheMs")
         }
@@ -122,10 +124,10 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     override init() {
         super.init()
         player.delegate = self
-        if let garde = UserDefaults.standard.object(forKey: "vlcCacheMs") as? Int, garde >= 700 {
-            Self.liveCaching = min(4000, max(3000, garde))
+        // C1 : le palier repart TOUJOURS de 700 ms au lancement.
+        Self.liveCaching = 700
             // Sans cela le diag affichait « 1500 ms (depart 700 ms) ».
-            Self.raison = "memoire \(Self.liveCaching) ms"
+        Self.raison = "depart 700 ms (plafond 2000)"
         }
     }
 
@@ -212,6 +214,7 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         } else {
             player.play()
             isPlaying = true
+        Self.premierJeu = true
         }
     }
 
@@ -305,6 +308,7 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
             case .playing:
                 self.isBuffering = false
                 self.isPlaying = true
+            Self.premierJeu = true
                 if !self.started {
                     self.started = true
                     // Reprise de lecture : on se replace une fois la première
