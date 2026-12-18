@@ -145,7 +145,10 @@ struct PlayerScreen: View {
         .overlay(alignment: .topTrailing) {
             DebugOverlay(fontSize: 16)
         }
-        .focusable(true)
+        // 2.50j : quand le menu est ouvert, c'est lui qui recoit le focus de la
+        // telecommande. Avant, l'image gardait le focus et aucun bouton
+        // n'etait atteignable.
+        .focusable(panel == nil && !showKeypad)
         .onChange(of: model.isPlaying) { _, playing in
             if playing {
                 Diagnostics.shared.zapPlaying()
@@ -213,6 +216,14 @@ struct PlayerScreen: View {
 
     private func handleMove(_ direction: MoveCommandDirection) {
         guard panel == nil, !showKeypad else { return }
+
+        // 2.50j : fleche HAUT ouvre le menu de lecture (audio, sous-titres,
+        // format, favori). C'est le geste attendu sur une box.
+        if direction == .up {
+            model.showOSD = false
+            panel = .controls
+            return
+        }
 
         // DIRECT : le zapping se fait avec les flèches GAUCHE / DROITE, comme
         // sur toutes les box. Les flèches haut / bas ne changent plus de
@@ -536,8 +547,9 @@ struct PlayerScreen: View {
 
     @ViewBuilder
     private func panelOverlay(_ panel: Panel) -> some View {
-        ZStack {
-            Color.black.opacity(0.72).ignoresSafeArea()
+        // Menu en bas de l'ecran, comme sur les autres applications IPTV.
+        ZStack(alignment: .bottom) {
+            Color.black.opacity(0.55).ignoresSafeArea()
             VStack(alignment: .leading, spacing: 22) {
                 Text(title(for: panel))
                     .font(.system(size: 34, weight: .bold))
@@ -545,52 +557,64 @@ struct PlayerScreen: View {
 
                 switch panel {
                 case .controls:
-                    // 2.50i : une seule rangee, grandes touches. Gauche/droite
-                    // deplace le focus, OK valide, Menu ferme. Rien a lire,
-                    // rien a faire defiler.
-                    HStack(spacing: 12) {
-                        panelButton(model.isPlaying ? "Pause" : "Lecture",
-                                    model.isPlaying ? "pause.fill" : "play.fill") {
-                            model.togglePlayPause()
+                    // 2.50j : deux rangees, boutons larges et lisibles.
+                    // Rangee 1 : lecture. Rangee 2 : son, sous-titres, image.
+                    VStack(alignment: .leading, spacing: 16) {
+                        HStack(spacing: 16) {
+                            tuile(model.isPlaying ? "Pause" : "Lecture",
+                                  model.isPlaying ? "pause.fill" : "play.fill") {
+                                model.togglePlayPause()
+                            }
+                            if !model.isLive {
+                                tuile("− 30 s", "gobackward.30") { model.seek(by: -30) }
+                                tuile("+ 30 s", "goforward.30") { model.seek(by: 30) }
+                            }
+                            tuile(library.isFavorite(item.id) ? "Favori ✓" : "Favori", "star") {
+                                toggleFavorite()
+                            }
+                            tuile("Recharger", "arrow.clockwise") { model.reload() }
+                            tuile("Fermer", "xmark") { self.panel = nil }
                         }
-                        if !model.isLive {
-                            panelButton("− 30 s", "gobackward.30") { model.seek(by: -30) }
-                            panelButton("+ 30 s", "goforward.30") { model.seek(by: 30) }
+                        HStack(spacing: 16) {
+                            tuileLarge(sousTitreLabel, "captions.bubble", 380) { basculerSousTitres() }
+                            tuileLarge(audioLabel, "speaker.wave.2", 380) { self.panel = .audio }
+                            tuileLarge("Format : \(model.aspect.title)", "rectangle.on.rectangle", 380) {
+                                model.cycleAspect()
+                            }
                         }
-                        panelButton(sousTitreLabel, "captions.bubble") { basculerSousTitres() }
-                        panelButton(audioLabel, "speaker.wave.2") { self.panel = .audio }
-                        panelButton("Format : \(model.aspect.title)", "rectangle.on.rectangle") {
-                            model.cycleAspect()
-                        }
-                        panelButton(library.isFavorite(item.id) ? "Favori ✓" : "Favori", "star") {
-                            toggleFavorite()
-                        }
-                        panelButton("Recharger", "arrow.clockwise") { model.reload() }
-                        panelButton("Fermer", "xmark") { self.panel = nil }
                     }
                 case .audio:
-                    ForEach(model.audioTracks) { track in
-                        panelButton(track.label + (track.language.isEmpty ? "" : " · \(track.language)"),
-                                    track.id == model.selectedAudioID ? "checkmark.circle.fill" : "circle") {
-                            model.selectAudio(track)
-                            self.panel = nil
-                            model.bumpOSD()
+                    VStack(spacing: 12) {
+                        ForEach(model.audioTracks) { track in
+                            lignePiste(track.label + (track.language.isEmpty ? "" : " · \(track.language)"),
+                                       actif: track.id == model.selectedAudioID) {
+                                model.selectAudio(track)
+                                self.panel = nil
+                                model.bumpOSD()
+                            }
                         }
+                        lignePiste("Fermer", actif: false) { self.panel = nil }
                     }
+                    .frame(width: 720, alignment: .leading)
                 case .subtitles:
-                    ForEach(model.subtitleTracks) { track in
-                        panelButton(track.label + (track.language.isEmpty ? "" : " · \(track.language)"),
-                                    track.id == model.selectedSubtitleID ? "checkmark.circle.fill" : "circle") {
-                            model.selectSubtitle(track)
-                            self.panel = nil
-                            model.bumpOSD()
+                    VStack(spacing: 12) {
+                        ForEach(model.subtitleTracks) { track in
+                            lignePiste(track.label + (track.language.isEmpty ? "" : " · \(track.language)"),
+                                       actif: track.id == model.selectedSubtitleID) {
+                                model.selectSubtitle(track)
+                                self.panel = nil
+                                model.bumpOSD()
+                            }
                         }
+                        lignePiste("Fermer", actif: false) { self.panel = nil }
                     }
+                    .frame(width: 720, alignment: .leading)
                 }
             }
-            .padding(panel == .controls ? 34 : 46)
-            .frame(width: panel == .controls ? 1400 : 760, alignment: .leading)
+            .padding(panel == .controls ? 38 : 46)
+            .frame(width: panel == .controls ? 1500 : 820, alignment: .leading)
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 26))
+            .padding(.bottom, 46)
         }
     }
 
@@ -654,6 +678,49 @@ struct PlayerScreen: View {
                 Spacer(minLength: 0)
             }
             .padding(.vertical, 12).padding(.horizontal, 18)
+        }
+        .buttonStyle(.card)
+    }
+
+    /// Tuile carree de la rangee 1 : largeur fixe, texte jamais coupe.
+    private func tuile(_ label: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 8) {
+                Image(systemName: symbol).font(.system(size: 30, weight: .semibold))
+                Text(label).font(.system(size: 22, weight: .semibold)).lineLimit(1)
+            }
+            .frame(width: 210, height: 108)
+        }
+        .buttonStyle(.card)
+    }
+
+    /// Tuile large de la rangee 2 : « Sous-titres : desactives », « Audio : FR ».
+    private func tuileLarge(_ label: String, _ symbol: String, _ width: CGFloat,
+                            action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 14) {
+                Image(systemName: symbol).font(.system(size: 26, weight: .semibold))
+                Text(label).font(.system(size: 23, weight: .semibold)).lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 18)
+            .frame(width: width, height: 84)
+        }
+        .buttonStyle(.card)
+    }
+
+    /// Ligne de choix (piste audio / sous-titre) avec la coche a droite.
+    private func lignePiste(_ label: String, actif: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 14) {
+                Text(label).font(.system(size: 23, weight: .medium)).lineLimit(1)
+                Spacer(minLength: 0)
+                Image(systemName: actif ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 22))
+            }
+            .padding(.horizontal, 20)
+            .frame(height: 68)
+            .frame(maxWidth: .infinity)
         }
         .buttonStyle(.card)
     }
