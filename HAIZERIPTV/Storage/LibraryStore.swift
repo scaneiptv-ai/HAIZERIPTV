@@ -239,17 +239,25 @@ final class LibraryStore: ObservableObject {
     }
 
     /// Applique l'ordre personnalisé puis l'alphabet.
+    /// 2.51 : l'ordre du portail est conserve tel quel. L'ancien tri
+    /// alphabetique par `categoryOrder` ecrasait l'ordre du serveur ; il ne
+    /// s'applique plus que si l'utilisateur a lui-meme deplace une categorie.
     func ordered(_ categories: [Category]) -> [Category] {
+        guard UserDefaults.standard.bool(forKey: "categoriesMoved") else { return categories }
         let order = data.categoryOrder
-        return categories.sorted { a, b in
-            let ia = order.firstIndex(of: a.name) ?? Int.max
-            let ib = order.firstIndex(of: b.name) ?? Int.max
-            if ia != ib { return ia < ib }
-            return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
+        guard !order.isEmpty else { return categories }
+        var places: [Category] = []
+        var reste = categories
+        for nom in order {
+            if let index = reste.firstIndex(where: { $0.name == nom }) {
+                places.append(reste.remove(at: index))
+            }
         }
+        return places + reste
     }
 
     func moveCategory(_ name: String, up: Bool, all: [String]) {
+        UserDefaults.standard.set(true, forKey: "categoriesMoved")
         var order = data.categoryOrder
         for item in all where !order.contains(item) { order.append(item) }
         guard let index = order.firstIndex(of: name) else { return }
