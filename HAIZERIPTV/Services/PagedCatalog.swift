@@ -286,7 +286,7 @@ final class PagedCatalog: ObservableObject {
             if Calendar.current.isDateInToday(date) { auj += 1 }
             if Calendar.current.isDateInYesterday(date) { hier += 1 }
         }
-        let champ = result.dateField.isEmpty ? "champ date absent" : result.dateField
+        let champ = result.dateField.isEmpty ? (result.dateRaw.isEmpty ? "date absente" : "date: added") : "date: \(result.dateField)"
         // E1 : category_id demandée / reçue, clé de cache, et les trois
         // premières cartes (id, nom, fin de l'URL d'affiche).
         let cle = Self.diskURL(source: source.id, type: type, genre: genreID, page: page)?
@@ -295,13 +295,14 @@ final class PagedCatalog: ObservableObject {
             "\($0.id)|\($0.name.prefix(16))|\(String($0.logo.suffix(30)))"
         }.joined(separator: " ; ")
         let premierID = result.items.first?.id ?? ""
+        let recue = fromCache ? "cache" : (result.categoryID.isEmpty ? "?" : result.categoryID)
         let doublon = !Self.dernierFilm.isEmpty && Self.dernierFilm == premierID
             && Self.dernierTotal != total
         if page == 1 {
             Self.dernierFilm = premierID
             Self.dernierTotal = total
         }
-        Diagnostics.shared.page("\(type) cat \(genreID)/\(result.categoryID) · p\(page)/\(pages) · \(etat) · \(ko) Ko · \(result.items.count) titres · total \(total) · \(perPage)/page · \(loadedPages) p · \(Self.inFlight) vol · \(auj) auj · \(hier) hier · \(champ)=\(result.dateRaw) · tri \(result.sortby) · cle \(cle) · 3: \(trois)\(doublon ? " · ALERTE DOUBLON" : "")")
+        Diagnostics.shared.page("\(type) cat \(genreID)/\(recue) · p\(page)/\(pages) · \(etat) · \(ko) Ko · \(result.items.count) titres · total \(total) · \(perPage)/page · \(loadedPages) p · \(Self.inFlight) vol · \(auj) auj · \(hier) hier · \(champ) \(result.dateRaw) · tri \(result.sortby) · cle \(cle) · 3: \(trois)\(doublon ? " · ALERTE DOUBLON" : "")")
     }
 
     // MARK: Cache disque
