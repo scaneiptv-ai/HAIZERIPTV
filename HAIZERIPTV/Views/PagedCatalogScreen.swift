@@ -25,6 +25,10 @@ struct PagedCatalogScreen: View {
     @State private var openedKey = ""
     @State private var searchText = ""
     @State private var appliedSearch = ""
+    /// Préchargement lancé par le focus : annulé dès qu'on change de pastille.
+    @State private var prefetchTask: Task<Void, Never>? = nil
+    @State private var focusAt: Date? = nil
+    @State private var clickAt: Date? = nil
 
     private var source: SourceConfig? { settings.activeSource }
 
@@ -65,6 +69,7 @@ struct PagedCatalogScreen: View {
             if let source { await genres.load(source: source, kind: kind) }
         }
         .task(id: key) { await openCategory() }
+        .task(id: genres.genres.count) { await prefetchCategories() }
         .onDisappear { catalog?.stop() }
     }
 
@@ -144,6 +149,17 @@ struct PagedCatalogScreen: View {
             )
         }
         .buttonStyle(.plain)
+        .onFocusChange { focused in
+            guard focused, let source else { return }
+            // La page 1 part AVANT le clic : au clic, elle est en mémoire.
+            focusAt = Date()
+            prefetchTask?.cancel()
+            prefetchTask = Task(priority: .userInitiated) {
+                await PagedCatalog.prefetch(source: source, kind: kind,
+                                            genreID: genre?.id ?? "",
+                                            genreName: genre?.name ?? "")
+            }
+        }
     }
 
     // MARK: En-tête
@@ -218,11 +234,40 @@ struct PagedCatalogScreen: View {
         }
     }
 
+    /// Préchauffe la page 1 des huit premières catégories, deux à la fois,
+    /// priorité basse. Celles dont le cache a moins de 12 h sont sautées.
+    private func prefetchCategories() async {
+        guard let source, !genres.genres.isEmpty else { return }
+        let lot = Array(genres.genres.prefix(8))
+        var index = 0
+        while index < lot.count {
+            if Task.isCancelled { return }
+            let tranche = Array(lot[index..<min(index + 2, lot.count)])
+            await withTaskGroup(of: Void.self) { group in
+                for genre in tranche {
+                    group.addTask(priority: .utility) {
+                        if let disque = PagedCatalog.diskPage(source: source.id,
+                                                             type: kind == .series ? "series" : "vod",
+                                                             genre: genre.id, page: 1,
+                                                             lifetime: 12 * 3600) {
+                            _ = disque
+                            return
+                        }
+                        await PagedCatalog.prefetch(source: source, kind: kind,
+                                                    genreID: genre.id, genreName: genre.name)
+                    }
+                }
+            }
+            index += 2
+        }
+    }
+
     private func openCategory() async {
         guard let source else { return }
         let fresh = key
         guard fresh != openedKey else { return }
         openedKey = fresh
+        clickAt = Date()
         catalog?.stop()
         catalog = nil
         let paged = PagedCatalog(source: source, kind: kind,
@@ -231,6 +276,14 @@ struct PagedCatalogScreen: View {
                                  search: appliedSearch)
         catalog = paged
         await paged.start()
+        // t1 : la liste est visible (page 1 affichée). t2 (première affiche)
+        // dépend des images et n'est pas mesuré ici.
+        if let t0 = clickAt {
+            let t1 = Date().timeIntervalSince(t0) * 1000
+            let ecart = focusAt.map { t0.timeIntervalSince($0) * 1000 } ?? 0
+            Diagnostics.shared.open(String(format: "t1 %.0f ms · focus→clic %.0f ms · %d req. en vol",
+                                           t1, ecart, PagedCatalog.inFlight))
+        }
     }
 }
 
