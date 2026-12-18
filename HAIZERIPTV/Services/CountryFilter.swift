@@ -32,7 +32,12 @@ enum CountryFilter {
                             "china", "japon", "japan", "coree", "korea", "bresil",
                             "brazil", "mexique", "mexico", "albanie", "albania",
                             "serbie", "croatia", "slovenie", "bosnie", "kosovo",
-                            "roumain", "hongrie", "hungary", "tcheque", "czech"]
+                            "roumain", "hongrie", "hungary", "tcheque", "czech",
+                            // B3 : hors zone, meme s'ils parlent francais.
+                            "canada", "quebec", "québec", "dom tom", "dom-tom",
+                            "guadeloupe", "martinique", "guyane", "reunion", "réunion",
+                            "mayotte", "nouvelle caledonie", "nouvelle-calédonie",
+                            "antilles", "st pierre", "saint pierre"]
 
     /// Réglage mémorisé : filtre actif par défaut.
     static var isEnabled: Bool {
@@ -53,24 +58,67 @@ enum CountryFilter {
 
     /// Vrai si la catégorie appartient au monde arabe ou à la France, ou si
     /// elle ne dit rien d'un pays (neutre : « SPORT », « CINEMA »).
-    nonisolated static func keep(category: String) -> Bool {
-        guard isEnabled else { return true }
+    /// B1 : « TOUT », « FAVORIS »… toujours gardes, quel que soit le filtre.
+    static let neutralWords = ["all", "tout", "tous", "toutes", "favoris", "favorites",
+                               "favourite", "favourites", "fav", "accueil", "home"]
+
+    /// Resultat du filtre pour une categorie.
+    enum Verdict {
+        case garde        // monde arabe ou France
+        case ecarte       // autre pays, ou DOM-TOM / Canada
+        case inconnu      // la categorie ne dit rien d'un pays
+    }
+
+    /// B2 : « AR » et « FR » sont acceptes comme mots isoles n'importe ou,
+    /// pas seulement en prefixe (« BEIN | AR », « FR | CINEMA »).
+    nonisolated static func verdict(_ category: String) -> Verdict {
         let texte = normalized(category)
         let lower = texte.lowercased()
         let jetons = lower.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
         let premiers = texte.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map { $0.uppercased() }
 
-        // Codes : le premier jeton de la catégorie (« DZ | ... »).
-        if let code = premiers.first, code.count == 2 || code.count == 3 {
-            if keepCodes.contains(code) { return true }
+        if jetons.contains(where: { neutralWords.contains($0) }) { return .garde }
+        if let code = premiers.first, code.count == 2 || code.count == 3, keepCodes.contains(code) {
+            return .garde
         }
-        if dropCodes.contains(where: { $0.count > 2 && lower.hasPrefix($0.lowercased()) }) { return false }
-        if jetons.contains(where: { dropCodes.contains($0.uppercased()) }) { return false }
-        if jetons.contains(where: { keepCodes.contains($0.uppercased()) }) { return true }
+        if dropCodes.contains(where: { $0.count > 2 && lower.hasPrefix($0.lowercased()) }) { return .ecarte }
+        if jetons.contains(where: { dropCodes.contains($0.uppercased()) }) { return .ecarte }
+        if jetons.contains(where: { keepCodes.contains($0.uppercased()) }) { return .garde }
+        if keepWords.contains(where: { lower.contains($0) }) { return .garde }
+        if dropWords.contains(where: { lower.contains($0) }) { return .ecarte }
+        return .inconnu
+    }
 
-        if keepWords.contains(where: { lower.contains($0) }) { return true }
-        if dropWords.contains(where: { lower.contains($0) }) { return false }
-        return true
+    nonisolated static func keep(category: String) -> Bool {
+        guard isEnabled else { return true }
+        switch verdict(category) {
+        case .garde: return true
+        case .ecarte: return false
+        // Les categories muettes restent affichees : les masquer vidait les
+        // bouquets « SPORT », « CINEMA », « NETFLIX ». Elles sont listees
+        // dans le diag pour etre traitees une par une.
+        case .inconnu: return true
+        }
+    }
+
+    /// B8 : une ligne de diag qui dit ce que le filtre a vraiment fait.
+    nonisolated static func report(_ categories: [String]) -> String {
+        guard isEnabled else { return "inactif (tout affiche)" }
+        var gardees: [String] = []
+        var ecartees: [String] = []
+        var inconnues: [String] = []
+        for nom in Set(categories) {
+            switch verdict(nom) {
+            case .garde: gardees.append(nom)
+            case .ecarte: ecartees.append(nom)
+            case .inconnu: inconnues.append(nom)
+            }
+        }
+        gardees.sort()
+        ecartees.sort()
+        inconnues.sort()
+        let tete = { (liste: [String]) in liste.prefix(10).joined(separator: ", ") }
+        return "actif · gardees \(gardees.count) (\(tete(gardees))) · ecartees \(ecartees.count) (\(tete(ecartees))) · inconnues \(inconnues.count) (\(tete(inconnues)))"
     }
 
     static func keepAnyChannel(_ item: MediaItem) -> Bool {
