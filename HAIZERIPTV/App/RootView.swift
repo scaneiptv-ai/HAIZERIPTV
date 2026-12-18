@@ -46,6 +46,9 @@ struct RootView: View {
     @State private var toast: String? = nil
     @State private var didLaunch = false
     @State private var lastItem: MediaItem? = nil
+    /// 2.51 : ligne jaune d'avancement (ajout de liste, synchro, changement
+    /// de liste active), puis « c'est fait » et retour a l'accueil.
+    @State private var avancement: String? = nil
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -62,6 +65,21 @@ struct RootView: View {
         }
         .preferredColorScheme(.dark)
         .tint(Palette.green)
+        .onChange(of: settings.sources.count) { _, _ in
+            avancement = "Nouvelle liste ajoutee — synchronisation en cours…"
+        }
+        .onChange(of: settings.settings.lastSourceID) { _, _ in
+            avancement = "Changement de liste active — chargement…"
+        }
+        .onChange(of: model.status) { _, nouveau in
+            guard avancement != nil, !nouveau.isEmpty else { return }
+            avancement = "C'est fait · \(nouveau)"
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                avancement = nil
+                path.removeAll()
+            }
+        }
         .overlay(alignment: .top) {
             if resolving {
                 Text("Préparation du flux…")
@@ -69,6 +87,14 @@ struct RootView: View {
                     .padding(.horizontal, 22).padding(.vertical, 12)
                     .background(.ultraThinMaterial, in: Capsule())
                     .padding(.top, 30)
+            }
+            if let avancement {
+                Text(avancement)
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 22).padding(.vertical, 12)
+                    .background(Color.yellow.opacity(0.94), in: Capsule())
+                    .padding(.top, 76)
             }
             if let toast {
                 Text(toast)
