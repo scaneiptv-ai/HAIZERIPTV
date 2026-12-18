@@ -27,7 +27,7 @@ final class GenreStore: ObservableObject {
         guard loadedKey != key else { return }
         loadedKey = key
         if let cached = readCache(source: source, type: type) {
-            genres = cached
+            genres = cached.filter { CountryFilter.keep(category: $0.name) }
             ready = true
         }
         let frais = await StalkerService(source: source).genreList(type: type)
@@ -35,7 +35,10 @@ final class GenreStore: ObservableObject {
             ready = true
             return
         }
+        // 2.48 B4 : on ne garde que les catégories du monde arabe et de la
+        // France ; les autres ne sont ni affichées ni préchargées.
         genres = frais.map { PortalGenre(id: $0.id, name: $0.name) }
+            .filter { CountryFilter.keep(category: $0.name) }
         ready = true
         writeCache(source: source, type: type)
     }
