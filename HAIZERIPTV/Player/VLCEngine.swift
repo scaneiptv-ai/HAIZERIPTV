@@ -35,6 +35,16 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     /// D6 : raison du dernier changement de palier.
     static private(set) var raison = "depart 700 ms"
 
+    /// 2.50 : nombre de blocages reels du direct (position figee alors que
+    /// VLC se croit en lecture). Le modele s'en sert pour relancer.
+    @Published private(set) var stalls = 0
+    private var dernierTick: (pos: Double, at: Date) = (0, Date())
+    private var direct = false
+    /// Reprise de lecture : un MKV en HTTP refuse souvent le premier saut,
+    /// on retente deux fois avant d'abandonner.
+    private var seekReprises = 0
+    private var seekDepuis = Date()
+
     /// D2 : plus de 2 mises en tampon en 30 s et le cache réseau monte de
     /// 300 ms, jusqu'à 1 500 ms. Valeur mémorisée par appareil.
     static func noteBuffering() {
@@ -70,6 +80,8 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         player.delegate = self
         if let garde = UserDefaults.standard.object(forKey: "vlcCacheMs") as? Int, garde >= 700 {
             Self.liveCaching = min(1500, garde)
+            // Sans cela le diag affichait « 1500 ms (depart 700 ms) ».
+            Self.raison = "memoire \(Self.liveCaching) ms"
         }
     }
 
@@ -85,6 +97,10 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         }
         currentAddress = propre
         currentHeaders = headers
+        direct = live
+        dernierTick = (0, Date())
+        seekReprises = 0
+        seekDepuis = Date()
         self.startAt = max(0, startAt)
         started = false
         failure = nil
@@ -189,6 +205,27 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
             if self.started, self.isBuffering, self.player.isPlaying {
                 self.isBuffering = false
             }
+            // Reprise : si la position reste loin du point demande, on refait
+            // le saut (deux essais espaces de 2 s).
+            if !self.direct, self.startAt > 5, self.started,
+               self.seekReprises < 2,
+               ms / 1000 < self.startAt - 10,
+               Date().timeIntervalSince(self.seekDepuis) > 2 {
+                self.seekReprises += 1
+                self.seekDepuis = Date()
+                self.player.time = VLCTime(int: Int32(min(self.startAt, 86_400) * 1000))
+            }
+
+            // 2.50 : position figee plus de 6 s alors que VLC joue -> blocage.
+            let secondes = ms / 1000
+            if self.player.isPlaying, self.started {
+                if secondes > self.dernierTick.pos + 0.3 {
+                    self.dernierTick = (secondes, Date())
+                } else if Date().timeIntervalSince(self.dernierTick.at) > 6 {
+                    self.dernierTick = (secondes, Date())
+                    self.stalls += 1
+                }
+            }
         }
     }
 
@@ -224,6 +261,9 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
             case .ended:
                 self.isPlaying = false
                 self.isBuffering = false
+                // Un direct qui « se termine » ne finit jamais : c'est le
+                // serveur qui a coupé. On le traite comme un blocage.
+                if self.direct { self.stalls += 1 }
             case .error:
                 self.isPlaying = false
                 self.isBuffering = false
