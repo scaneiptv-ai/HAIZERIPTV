@@ -29,7 +29,15 @@ enum EpgStore {
     static func maintenant(source: SourceConfig, canal: String) async -> (courant: String, suivant: String, debut: Date?, fin: Date?) {
         let table = await table(source: source)
         guard let liste = table[canal], !liste.isEmpty else {
-            await Diagnostics.shared.epg("canal \(canal) : absent du guide (\(table.count) chaines en table)")
+            // 2.51 : certaines chaines sont absentes du guide global. On tente
+            // alors le guide de la chaine seule (get_short_epg avec ch_id,
+            // puis get_simple_data_table avec date et p, comme le middleware).
+            let seul = await StalkerService(source: source).epg(channelID: canal)
+            if !seul.current.isEmpty {
+                await Diagnostics.shared.epg("canal \(canal) : \(seul.current) (requete unitaire, absent du guide global)")
+                return (seul.current, seul.next, seul.start, seul.end)
+            }
+            await Diagnostics.shared.epg("canal \(canal) : absent du guide (\(table.count) chaines) et requete unitaire vide")
             return ("", "", nil, nil)
         }
         let instant = Date()
