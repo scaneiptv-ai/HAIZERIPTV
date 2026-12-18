@@ -38,6 +38,50 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     /// 2.50 : nombre de blocages reels du direct (position figee alors que
     /// VLC se croit en lecture). Le modele s'en sert pour relancer.
     @Published private(set) var stalls = 0
+
+    /// 2.50l : pistes audio et sous-titres du fichier lu par libVLC.
+    /// AVPlayer les exposait deja ; pour un MKV c'est VLC qui les connait,
+    /// et sans cela le menu Audio / Sous-titres restait vide sur les films.
+    struct Piste: Identifiable, Hashable {
+        let id: Int32
+        let nom: String
+    }
+
+    @Published private(set) var pistesAudio: [Piste] = []
+    @Published private(set) var pistesSousTitres: [Piste] = []
+    @Published private(set) var audioActif: Int32 = 0
+    @Published private(set) var sousTitreActif: Int32 = -1
+
+    func rafraichirPistes() {
+        let nomsA = (player.audioTrackNames as? [Any])?.compactMap { $0 as? String } ?? []
+        let idxA = (player.audioTrackIndexes as? [Any])?.compactMap { ($0 as? NSNumber)?.int32Value } ?? []
+        var listeA: [Piste] = []
+        for (i, nom) in nomsA.enumerated() where i < idxA.count {
+            listeA.append(Piste(id: idxA[i], nom: nom))
+        }
+        if !listeA.isEmpty { pistesAudio = listeA }
+
+        let nomsS = (player.videoSubTitlesNames as? [Any])?.compactMap { $0 as? String } ?? []
+        let idxS = (player.videoSubTitlesIndexes as? [Any])?.compactMap { ($0 as? NSNumber)?.int32Value } ?? []
+        var listeS: [Piste] = []
+        for (i, nom) in nomsS.enumerated() where i < idxS.count {
+            listeS.append(Piste(id: idxS[i], nom: nom))
+        }
+        if !listeS.isEmpty { pistesSousTitres = listeS }
+
+        audioActif = player.currentAudioTrackIndex
+        sousTitreActif = player.currentVideoSubTitleIndex
+    }
+
+    func choisirAudio(_ index: Int32) {
+        player.currentAudioTrackIndex = index
+        rafraichirPistes()
+    }
+
+    func choisirSousTitre(_ index: Int32) {
+        player.currentVideoSubTitleIndex = index
+        rafraichirPistes()
+    }
     private var dernierTick: (pos: Double, at: Date) = (0, Date())
     private var direct = false
     /// Reprise de lecture : un MKV en HTTP refuse souvent le premier saut,
@@ -99,6 +143,9 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         currentHeaders = headers
         direct = live
         dernierTick = (0, Date())
+        pistesAudio = []
+        pistesSousTitres = []
+        sousTitreActif = -1
         seekReprises = 0
         seekDepuis = Date()
         self.startAt = max(0, startAt)
@@ -204,6 +251,11 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
             self.isPlaying = self.player.isPlaying
             if self.started, self.isBuffering, self.player.isPlaying {
                 self.isBuffering = false
+            }
+            // Les pistes audio / sous-titres n'existent qu'une fois le fichier
+            // ouvert : on relit la liste tant qu'elle est vide.
+            if self.started, self.pistesAudio.isEmpty || self.pistesSousTitres.isEmpty {
+                self.rafraichirPistes()
             }
             // Reprise : si la position reste loin du point demande, on refait
             // le saut (deux essais espaces de 2 s).
