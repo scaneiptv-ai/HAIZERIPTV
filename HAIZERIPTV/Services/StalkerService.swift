@@ -1202,6 +1202,8 @@ struct StalkerService {
         var dateRaw: String = ""
         /// Tri réellement appliqué : added, ou number si refusé.
         var sortby: String = "added"
+        /// category_id réellement demandée, pour vérifier la réponse (A4).
+        var categoryID: String = ""
         var failed: Bool = false
     }
 
@@ -1259,6 +1261,7 @@ struct StalkerService {
         // sortby=added (les plus récents d'abord) et l'ordre du portail est
         // conservé tel quel, sans retri local.
         let tri = forceNumber ? "number" : "added"
+        result.categoryID = genre
         result.sortby = tri
         var url = "\(endpoint)?type=\(type)&action=get_ordered_list&p=\(page)"
         url += "&genre=\(enc(genre))&category=\(enc(genre))&sortby=\(tri)"
@@ -1361,6 +1364,8 @@ struct StalkerService {
         var dateRaw: String = ""
         /// Tri réellement appliqué : added, ou number si refusé.
         var sortby: String = "added"
+        /// category_id réellement demandée, pour vérifier la réponse (A4).
+        var categoryID: String = ""
         var gzip = false
         var totalAnnounced = 0
     }
