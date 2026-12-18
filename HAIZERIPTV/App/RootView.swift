@@ -65,6 +65,9 @@ struct RootView: View {
         }
         .preferredColorScheme(.dark)
         .tint(Palette.green)
+        .onChange(of: library.data.pinned) { _, liste in
+            model.setPinned(Set(liste))
+        }
         .onChange(of: settings.sources.count) { _, _ in
             avancement = "Nouvelle liste ajoutee — synchronisation en cours…"
         }
@@ -129,6 +132,7 @@ struct RootView: View {
         .task {
             // 2c : au lancement, l'ordre affiche est celui du serveur.
             settings.settings.sortMode = .original
+            model.setPinned(Set(library.data.pinned))
             Diagnostics.shared.boot()
             SettingsStoreRef.current = settings
             model.log = log
