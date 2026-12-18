@@ -521,9 +521,18 @@ final class AppModel: ObservableObject {
         // liste affichee : les bouquets etrangers ne sont plus ecrits. La
         // reponse brute reste dans LiveCache, donc un rafraichissement avec
         // « Tout afficher » les retrouve.
-        let gardees = CountryFilter.isEnabled
-            ? chaines.filter { CountryFilter.keep(category: $0.category) }
-            : chaines
+        // 2.51 : on evalue le filtre PAR CATEGORIE (quelques dizaines) et non
+        // par chaine (12 196) : c'est ce qui prenait une dizaine de secondes.
+        let gardees: [MediaItem]
+        if CountryFilter.isEnabled {
+            var autorisees = Set<String>()
+            for categorie in Set(chaines.map { $0.category }) where CountryFilter.keep(category: categorie) {
+                autorisees.insert(categorie)
+            }
+            gardees = chaines.filter { autorisees.contains($0.category) }
+        } else {
+            gardees = chaines
+        }
         CatalogCache.save(gardees, for: source.id, complete: true)
         categoriesCacheesPays = Self.hiddenCountries(chaines)
         Diagnostics.shared.countryFilter(CountryFilter.report(chaines.map { $0.category }))
