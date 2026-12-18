@@ -1,18 +1,40 @@
 import Foundation
 import Combine
 
-/// 2.53 : un seul cache de guide, observable, indexe par le ch_id du portail.
-/// Le volet de droite ET le diag lisent exactement la meme table.
+/// 2.53 : un seul guide, observable, indexe par ch_id du portail.
+/// Le volet de droite, le lecteur et le diag lisent la MEME table.
 @MainActor
 final class EpgLive: ObservableObject {
 
     static let shared = EpgLive()
 
-    /// Guide par ch_id (« 443 »), jamais par numero ni par identifiant interne.
-    @Published var courants: [String: EpgStore.Detail] = [:]
+    /// Index global (get_epg_info), cle = ch_id du portail.
+    @Published private(set) var index: [String: [EpgProgramme]] = [:]
 
-    /// Ce que le volet de droite affiche reellement, avec la cle lue.
+    /// Mesures du dernier chargement global, reprises dans le diag.
+    @Published private(set) var mesuresIndex = EpgIndex.Mesures()
+
+    /// Secours par chaine (get_short_epg), meme cle.
+    @Published private(set) var courants: [String: EpgStore.Detail] = [:]
+
+    /// Ce que le volet affiche vraiment.
     @Published var lecture: String = "rien"
+
+    func indexExistant() -> [String: [EpgProgramme]]? {
+        index.isEmpty ? nil : index
+    }
+
+    /// Charge l'index (disque < 30 min, sinon reseau). Priorite basse.
+    func charger(source: SourceConfig, forcer: Bool = false) async {
+        let (idx, mes) = await EpgIndex.charger(source: source, forcer: forcer)
+        if !idx.isEmpty { index = idx }
+        mesuresIndex = mes
+        await Diagnostics.shared.epg(rapport(mes))
+    }
+
+    func rapport(_ mes: EpgIndex.Mesures) -> String {
+        "guide global period \(mes.period) · \(mes.octets / 1024) Ko · reseau \(mes.reseauMs) ms · decodage \(mes.decodageMs) ms · \(mes.chaines) chaines · \(mes.programmes) prog · cles \(mes.premieresCles) · \(mes.depuisCache ? "disque" : mes.raison) · volet \(lecture)"
+    }
 
     func publier(_ detail: EpgStore.Detail, cle: String) {
         courants[cle] = detail
