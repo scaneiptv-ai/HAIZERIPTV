@@ -159,6 +159,8 @@ struct PlayerScreen: View {
             model.osdDuration = settings.settings.osdDuration
             model.resolveFresh = onResolveFresh
             startEPG()
+            // F9 : ce que l'appareil a reellement en memoire pour ce contenu.
+            Diagnostics.shared.resume("cle \(item.id) · enregistree \(Int(library.progress(for: item.id))) s · duree connue \(Int(model.duration)) s")
             preparerReprise()
             startSleepTimerIfNeeded()
         }
