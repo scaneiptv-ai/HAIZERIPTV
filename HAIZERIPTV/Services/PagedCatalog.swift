@@ -287,7 +287,21 @@ final class PagedCatalog: ObservableObject {
             if Calendar.current.isDateInYesterday(date) { hier += 1 }
         }
         let champ = result.dateField.isEmpty ? "champ date absent" : result.dateField
-        Diagnostics.shared.page("\(type) p\(page)/\(pages) · \(etat) · \(ko) Ko · \(result.items.count) titres · total \(total) · \(perPage)/page · \(loadedPages) pages · \(Self.inFlight) en vol · \(auj) auj · \(hier) hier · \(champ) = \(result.dateRaw) · tri \(result.sortby)")
+        // E1 : category_id demandée / reçue, clé de cache, et les trois
+        // premières cartes (id, nom, fin de l'URL d'affiche).
+        let cle = Self.diskURL(source: source.id, type: type, genre: genreID, page: page)?
+            .lastPathComponent ?? "-"
+        let trois = result.items.prefix(3).map {
+            "\($0.id)|\($0.name.prefix(16))|\(String($0.logo.suffix(30)))"
+        }.joined(separator: " ; ")
+        let premierID = result.items.first?.id ?? ""
+        let doublon = !Self.dernierFilm.isEmpty && Self.dernierFilm == premierID
+            && Self.dernierTotal != total
+        if page == 1 {
+            Self.dernierFilm = premierID
+            Self.dernierTotal = total
+        }
+        Diagnostics.shared.page("\(type) cat \(genreID)/\(result.categoryID) · p\(page)/\(pages) · \(etat) · \(ko) Ko · \(result.items.count) titres · total \(total) · \(perPage)/page · \(loadedPages) p · \(Self.inFlight) vol · \(auj) auj · \(hier) hier · \(champ)=\(result.dateRaw) · tri \(result.sortby) · cle \(cle) · 3: \(trois)\(doublon ? " · ALERTE DOUBLON" : "")")
     }
 
     // MARK: Cache disque
@@ -298,6 +312,9 @@ final class PagedCatalog: ObservableObject {
     private static var memoryOrder: [String] = []
     /// Requêtes en vol, toutes catégories confondues : plafond 6.
     private(set) static var inFlight = 0
+    /// Détection de doublon entre deux catégories (E1).
+    private static var dernierFilm = ""
+    private static var dernierTotal = 0
 
     static func memoryKey(_ source: UUID, _ type: String, _ genre: String) -> String {
         "\(source.uuidString)|\(type)|\(genre)"
@@ -320,7 +337,7 @@ final class PagedCatalog: ObservableObject {
     static func diskURL(source: UUID, type: String, genre: String, page: Int) -> URL? {
         guard let dir = CatalogCache.pagesFolder() else { return nil }
         let g = genre.isEmpty ? "all" : genre
-        return dir.appendingPathComponent("\(source.uuidString)-\(type)-\(g)-p\(page).json")
+        return dir.appendingPathComponent("\(source.uuidString)-\(type)-\(g)-added-p\(page).json")
     }
 
     static func diskPage(source: UUID, type: String, genre: String, page: Int,
@@ -330,6 +347,7 @@ final class PagedCatalog: ObservableObject {
               let box = try? JSONDecoder().decode(Box.self, from: data) else { return nil }
         let age = Date().timeIntervalSince(box.savedAt)
         guard age < lifetime else { return nil }
+        if let cid = box.categoryID, cid != genre { return nil }
         var result = StalkerService.PageResult()
         result.items = box.items
         result.total = box.total
@@ -342,7 +360,7 @@ final class PagedCatalog: ObservableObject {
         guard result.perPage > 0 || !result.items.isEmpty,
               let url = diskURL(source: source, type: type, genre: genre, page: page) else { return }
         let perPage = result.perPage > 0 ? result.perPage : result.items.count
-        let box = Box(page: page, total: result.total, perPage: perPage,
+        let box = Box(page: page, categoryID: genre, total: result.total, perPage: perPage,
                       savedAt: Date(), items: result.items)
         guard let data = try? JSONEncoder().encode(box) else { return }
         DispatchQueue.global(qos: .utility).async { try? data.write(to: url, options: .atomic) }
@@ -399,6 +417,7 @@ final class PagedCatalog: ObservableObject {
 
     private struct Box: Codable {
         var page: Int
+        var categoryID: String? = nil
         var total: Int
         var perPage: Int
         var savedAt: Date
