@@ -1007,18 +1007,21 @@ struct PlayerScreen: View {
         epgNext = item.nextProgram
         epgStart = item.epgStart
         epgEnd = item.epgEnd
-        try? await Task.sleep(nanoseconds: 10_000_000_000)
+        try? await Task.sleep(nanoseconds: 4_000_000_000)
         guard !Task.isCancelled else { return }
         guard let source = SettingsStoreRef.source(for: item.sourceID) else { return }
         if source.kind == .stalker {
             let channelID = item.id.hasPrefix("stk-") ? String(item.id.dropFirst(4)) : item.id
-            let info = await StalkerService(source: source).epg(channelID: channelID)
+            // 2.51 : une seule requete pour TOUTES les chaines (get_epg_info),
+            // puis lecture locale : le guide existe aussi sur les chaines
+            // ou get_short_epg repond vide.
+            let info = await EpgStore.maintenant(source: source, canal: channelID)
             guard !Task.isCancelled else { return }
-            guard !info.current.isEmpty else { return }
-            epgCurrent = info.current
-            epgNext = info.next
-            epgStart = info.start
-            epgEnd = info.end
+            guard !info.courant.isEmpty else { return }
+            epgCurrent = info.courant
+            epgNext = info.suivant
+            epgStart = info.debut
+            epgEnd = info.fin
         } else if source.kind == .xtream, item.xtreamID > 0 {
             let info = await XtreamService(source: source).epg(streamID: item.xtreamID)
             guard !Task.isCancelled else { return }
