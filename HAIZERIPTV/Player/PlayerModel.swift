@@ -124,6 +124,9 @@ final class PlayerModel: ObservableObject {
     // MARK: Lecture
 
     func load(title: String, subtitle: String, urls: [String], resumeAt: Double, isLive: Bool, autoFailover: Bool, aspect: VideoAspectMode, vlc: Bool = false) {
+        lienCree = Date()
+        lienHote = URL(string: urls.first ?? "")?.host ?? ""
+        Diagnostics.shared.logPlayback("Opening \(title.prefix(18))")
         // Nouveau contenu demandé : la relance en cours sur l'ancien s'arrête ici.
         generation += 1
         retryTask?.cancel()
@@ -213,7 +216,9 @@ final class PlayerModel: ObservableObject {
         engine.$isBuffering.sink { [weak self] value in
             Task { @MainActor in
                 guard let self, self.useVLC else { return }
-                self.isBuffering = value && !self.started
+                if value { VLCEngine.noteBuffering(); Diagnostics.shared.logPlayback("Buffering") }
+            if !value { Diagnostics.shared.logPlayback("Playing") }
+            self.isBuffering = value && !self.started
             }
         }.store(in: &vlcBag)
         engine.$started.sink { [weak self] value in
@@ -402,6 +407,9 @@ final class PlayerModel: ObservableObject {
     }
 
     func pause() {
+        Diagnostics.shared.logPlayback("Paused (utilisateur)")
+        Diagnostics.shared.link(age: lienCree.map { Date().timeIntervalSince($0) }, host: lienHote)
+
         if useVLC {
             VLCEngine.shared.pauseNow()
             isPlaying = false
@@ -502,7 +510,13 @@ final class PlayerModel: ObservableObject {
         start(url: url, resumeAt: position)
     }
 
+    private var lienCree: Date? = nil
+    private var lienHote: String = ""
+
     private func handleFailure(_ message: String) {
+        Diagnostics.shared.logPlayback("Error (lecteur) \(message.prefix(24))")
+        Diagnostics.shared.link(age: lienCree.map { Date().timeIntervalSince($0) }, host: lienHote)
+
         let readable = friendly(message)
         let failed = candidates.indices.contains(activeIndex) ? candidates[activeIndex] : ""
         log?.error("LECTURE", "\(title) : \(readable) [\(shortAddress(failed))]")
