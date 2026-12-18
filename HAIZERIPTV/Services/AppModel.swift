@@ -54,6 +54,18 @@ final class AppModel: ObservableObject {
     /// Categories a masquer, calculees sur la liste complete. Renvoie un
     /// ensemble vide si le filtre ne reconnait presque rien : mieux vaut
     /// tout afficher que vider la playlist.
+    /// 2e : les 5 premieres categories dans l'ordre du serveur.
+    nonisolated static func firstCategories(_ items: [MediaItem]) -> String {
+        var vues: [String] = []
+        var set = Set<String>()
+        for item in items where !set.contains(item.category) {
+            set.insert(item.category)
+            vues.append("\(vues.count + 1).\(item.category)")
+            if vues.count == 5 { break }
+        }
+        return vues.joined(separator: " | ")
+    }
+
     nonisolated static func hiddenCountries(_ items: [MediaItem]) -> Set<String> {
         guard CountryFilter.isEnabled else { return [] }
         let noms = Set(items.map { $0.category })
@@ -95,8 +107,8 @@ final class AppModel: ObservableObject {
         async let ser = service.page(type: "series", genre: "", page: 1, genreName: "", forceNumber: false)
         let (v, s) = await (vod, ser)
         let ms = Date().timeIntervalSince(debut) * 1000
-        if v.totalAnnounced > 0 { vodTotal = v.totalAnnounced }
-        if s.totalAnnounced > 0 { seriesTotal = s.totalAnnounced }
+        if v.total > 0 { vodTotal = v.total }
+        if s.total > 0 { seriesTotal = s.total }
         UserDefaults.standard.set(["vod": vodTotal ?? 0, "series": seriesTotal ?? 0,
                                    "t": Date().timeIntervalSince1970], forKey: cle)
         Diagnostics.shared.home(String(format: "films %d · series %d · portail total_items · %.0f ms",
@@ -482,14 +494,19 @@ final class AppModel: ObservableObject {
     /// liste des catégories.
     private func commitLive(_ chaines: [MediaItem], source: SourceConfig,
                             settings: AppSettings) async {
-        // B4 (2.50) : on n'ecrit PLUS le filtre pays sur le disque — le cache
-        // garde tout, le masquage se fait a l'affichage. Une categorie
-        // ecartee par erreur reste donc recuperable en desactivant le filtre.
-        CatalogCache.save(chaines, for: source.id, complete: true)
+        // 1e (2.51) : le filtre pays s'applique AVANT la mise en cache de la
+        // liste affichee : les bouquets etrangers ne sont plus ecrits. La
+        // reponse brute reste dans LiveCache, donc un rafraichissement avec
+        // « Tout afficher » les retrouve.
+        let gardees = CountryFilter.isEnabled
+            ? chaines.filter { CountryFilter.keep(category: $0.category) }
+            : chaines
+        CatalogCache.save(gardees, for: source.id, complete: true)
         categoriesCacheesPays = Self.hiddenCountries(chaines)
         Diagnostics.shared.countryFilter(CountryFilter.report(chaines.map { $0.category }))
-        publish(chaines, source: source)
-        sourceCache[source.id] = chaines
+        publish(gardees, source: source)
+        sourceCache[source.id] = gardees
+        Diagnostics.shared.order("serveur · \(Set(gardees.map { $0.category }).count) categories · \(Self.firstCategories(gardees))")
         let keywords = SettingsStore.adultKeywords
         let visible = await Self.applyFilters(chaines, adult: settings.adultFilter, keywords: keywords)
         guard !Task.isCancelled else { return }
