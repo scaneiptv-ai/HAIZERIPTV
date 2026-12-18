@@ -122,10 +122,18 @@ final class PlayerModel: ObservableObject {
             guard let asset = item.asset as? AVURLAsset else { return }
             guard let piste = try? await asset.loadTracks(withMediaType: .video).first else { return }
             guard let desc = try? await piste.load(.formatDescriptions).first else { return }
+            // 2.51 : n'appliquer le mode que sur un flux video reellement
+            // compatible. Une frequence a 0 faisait planter tvOS
+            // (AVDisplayCriteria exige une frequence valide).
+            let sousType = CMFormatDescriptionGetMediaSubType(desc)
+            guard sousType == kCMVideoCodecType_HEVC || sousType == kCMVideoCodecType_H264 else { return }
+            let fps = (try? await piste.load(.nominalFrameRate)) ?? 0
+            guard fps > 1 else { return }
+            let taux: Float = fps < 26 ? 24 : (fps < 32 ? 30 : (fps < 55 ? 50 : 60))
             guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first,
                   let fenetre = scene.windows.first(where: { $0.isKeyWindow }) else { return }
             fenetre.avDisplayManager.preferredDisplayCriteria =
-                AVDisplayCriteria(refreshRate: 0, formatDescription: desc)
+                AVDisplayCriteria(refreshRate: taux, formatDescription: desc)
         }
     }
 
