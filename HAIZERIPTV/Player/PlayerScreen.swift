@@ -1007,7 +1007,13 @@ struct PlayerScreen: View {
         let streamID = item.xtreamID
         let channelID = item.id.hasPrefix("stk-") ? String(item.id.dropFirst(4)) : item.id
         epgTask = Task { @MainActor in
+            // 2.51 : l'EPG ne doit PAS partir en meme temps que l'ouverture du
+            // flux. Le portail ne traite qu'une requete a la fois : la demande
+            // de guide retardait « preparation du flux » et la lecture.
+            try? await Task.sleep(nanoseconds: 6_000_000_000)
+            guard !Task.isCancelled else { return }
             guard let source = SettingsStoreRef.source(for: sourceID) else { return }
+            let stalker = StalkerService(source: source)
             while !Task.isCancelled {
                 // 2.51 : Xtream a player_api, Stalker a get_short_epg. On
                 // interroge le bon service selon la source au lieu de
@@ -1022,7 +1028,7 @@ struct PlayerScreen: View {
                         epgEnd = info.end
                     }
                 } else if source.kind == .stalker {
-                    let info = await StalkerService(source: source).epg(channelID: channelID)
+                    let info = await stalker.epg(channelID: channelID)
                     if Task.isCancelled { return }
                     if !info.current.isEmpty {
                         epgCurrent = info.current
@@ -1031,7 +1037,7 @@ struct PlayerScreen: View {
                         epgEnd = info.end
                     }
                 }
-                try? await Task.sleep(nanoseconds: 120_000_000_000)
+                try? await Task.sleep(nanoseconds: 180_000_000_000)
             }
         }
     }
