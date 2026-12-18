@@ -178,7 +178,9 @@ final class LibraryStore: ObservableObject {
             clearProgress(for: id)
             return
         }
-        if duration > 0, seconds >= duration - 25 { value = 0 }
+        // L'ancienne regle « duration - 25 » effacait le point de reprise des
+        // que la duree estimee par libVLC etait trop courte. Seul le seuil de
+        // 95 % (vraie fin) remet le film a zero, et il est traite plus haut.
         data.progress[id] = value
         if let index = data.recents.firstIndex(where: { $0.id == id }) {
             var recents = data.recents
