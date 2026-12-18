@@ -306,8 +306,24 @@ struct StalkerService {
         let endpoint = Self.endpointCache[source.id] ?? ""
         guard !token.isEmpty, !endpoint.isEmpty else { return [:] }
         let url = "\(endpoint)?type=itv&action=get_epg_info&period=\(period)&JsHttpRequest=1-xml&token=\(enc(token))"
-        guard let body = try? await Http.text(fresh(url), headers: authHeaders(token, endpoint: endpoint)),
-              let json = StalkerService.object(from: body) else { return [:] }
+        guard let body = try? await Http.text(fresh(url), headers: authHeaders(token, endpoint: endpoint)) else {
+            Diagnostics.shared.epg("get_epg_info : pas de reponse")
+            return [:]
+        }
+        EpgStore.enregistrerCorps(body, source: source)
+        let debut = Date()
+        let resultat = Self.parseEpg(body)
+        Diagnostics.shared.epg(String(format: "guide %d Ko · %d chaines · %d programmes · parse %.0f ms",
+                                      body.utf8.count / 1024, resultat.count,
+                                      resultat.values.reduce(0) { $0 + $1.count },
+                                      Date().timeIntervalSince(debut) * 1000))
+        return resultat
+    }
+
+    /// Analyse du guide complet. Statique pour pouvoir rejouer la reponse
+    /// mise en cache disque sans refaire la requete.
+    static func parseEpg(_ body: String) -> [String: [(titre: String, debut: Date, fin: Date)]] {
+        guard let json = StalkerService.object(from: body) else { return [:] }
         let js = (json["js"] as? [String: Any]) ?? json
         let data = (js["data"] as? [String: Any]) ?? [:]
         var resultat: [String: [(titre: String, debut: Date, fin: Date)]] = [:]
