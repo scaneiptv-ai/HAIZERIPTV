@@ -40,6 +40,23 @@ final class ImageStore {
         return folder.appendingPathComponent(empreinte + ".img")
     }
 
+    /// Redessine une petite image a 2x, en interpolation haute, pour un
+    /// rendu net sur grand ecran.
+    private static func agrandir(_ image: UIImage) -> UIImage {
+        let largeur = image.size.width * image.scale
+        let hauteur = image.size.height * image.scale
+        guard max(largeur, hauteur) < 1200 else { return image }
+        let cible = CGSize(width: largeur * 2, height: hauteur * 2)
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        format.opaque = false
+        let renderer = UIGraphicsImageRenderer(size: cible, format: format)
+        return renderer.image { contexte in
+            contexte.cgContext.interpolationQuality = .high
+            image.draw(in: CGRect(origin: .zero, size: cible))
+        }
+    }
+
     func image(_ url: String) async -> UIImage? {
         guard !url.isEmpty else { return nil }
         if let hit = cached(url) { return hit }
@@ -51,9 +68,13 @@ final class ImageStore {
         guard let link = URL(string: url) else { return nil }
         guard let (data, _) = try? await session.data(from: link) else { return nil }
         guard let image = UIImage(data: data) else { return nil }
-        cache.setObject(image, forKey: url as NSString)
+        // 2.51 : les affiches du portail sont petites (≈ 200 px). Sur un
+        // ecran 4K elles etaient floues : on les redessine en haute
+        // interpolation avant de les mettre en cache, une seule fois.
+        let haute = Self.agrandir(image)
+        cache.setObject(haute, forKey: url as NSString)
         if let fichier = Self.diskURL(url) { try? data.write(to: fichier, options: .atomic) }
-        return image
+        return haute
     }
 }
 
