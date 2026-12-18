@@ -33,6 +33,17 @@ enum LiveCache {
         }.value
     }
 
+    /// 2.51 : ordre des genres tel que le portail l'envoie. Un dictionnaire
+    /// ne conserve pas l'ordre : on le garde a part, en clair.
+    static func saveGenreOrder(_ noms: [String], for id: UUID) {
+        guard !noms.isEmpty else { return }
+        UserDefaults.standard.set(noms, forKey: "gorder-\(id.uuidString)")
+    }
+
+    static func genreOrder(for id: UUID) -> [String] {
+        UserDefaults.standard.stringArray(forKey: "gorder-\(id.uuidString)") ?? []
+    }
+
     static func save(_ items: [MediaItem], genres: [String: String], for id: UUID) {
         guard let url = url(id), !items.isEmpty else { return }
         let box = Box(savedAt: Date(), items: items, genres: genres)
