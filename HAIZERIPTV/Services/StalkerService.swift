@@ -24,8 +24,11 @@ struct StalkerService {
 
     static func noteLink() { lienHeures.append(Date()) }
 
-    private static var tokenCache: [UUID: String] = [:]
-    private static var endpointCache: [UUID: String] = [:]
+    /// Requetes HTTP en cours, pour la ligne « live ouverture » du diag.
+    static var requetesEnCours = 0
+
+    static var tokenCache: [UUID: String] = [:]
+    static var endpointCache: [UUID: String] = [:]
 
     // MARK: Session conservée entre deux lancements
 
@@ -135,7 +138,7 @@ struct StalkerService {
 
     /// Ajoute un paramètre unique à l'adresse. Sans lui, le proxy peut resservir
     /// une réponse vide déjà en cache au lieu d'interroger le portail.
-    private func fresh(_ url: String) -> String {
+    func fresh(_ url: String) -> String {
         url + (url.contains("?") ? "&" : "?") + "_=" + stamp
     }
 
@@ -207,7 +210,7 @@ struct StalkerService {
         return token
     }
 
-    private func authHeaders(_ token: String, endpoint: String) -> [String: String] {
+    func authHeaders(_ token: String, endpoint: String) -> [String: String] {
         var result = baseHeaders
         result["Authorization"] = "Bearer \(token)"
         result["Cookie"] = "mac=\(macAddress); stb_lang=fr; timezone=Europe/Paris; token=\(token)"
