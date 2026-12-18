@@ -125,6 +125,8 @@ enum EpgStore {
         detail.diag = brut.diag
         detail.ok = !brut.courant.isEmpty || !brut.suivant.isEmpty
         if detail.ok {
+            await EpgLive.shared.publier(detail, cle: canal)
+            detail.diag = detail.diag + " · cle ecrite \(canal) · cle lue \(EpgLive.shared.lecture)"
             verrou.lock(); cache[cle] = (detail, Date()); verrou.unlock()
         }
         await Diagnostics.shared.epg(detail.diag)
