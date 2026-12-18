@@ -105,7 +105,24 @@ enum CountryFilter {
         case inconnu            // aucun mot reconnu
     }
 
+    /// 2.51 : memoisation. Le direct compte 12 196 chaines : sans cache, la
+    /// normalisation regex etait refaite pour chaque chaine (≈ 10 s avant
+    /// d'afficher les categories).
+    private static var memo: [String: Decision] = [:]
+    private static let verrou = NSLock()
+
     static func verdict(_ category: String) -> Decision {
+        verrou.lock()
+        if let connu = memo[category] { verrou.unlock(); return connu }
+        verrou.unlock()
+        let decision = calculer(category)
+        verrou.lock()
+        memo[category] = decision
+        verrou.unlock()
+        return decision
+    }
+
+    private static func calculer(_ category: String) -> Decision {
         let mots = words(category)
         guard !mots.isEmpty else { return .inconnu }
         if mots.contains(where: { neutralWords.contains($0) }) { return .garde("tout/favoris") }
