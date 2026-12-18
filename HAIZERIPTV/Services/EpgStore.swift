@@ -29,21 +29,21 @@ enum EpgStore {
     static func maintenant(source: SourceConfig, canal: String) async -> (courant: String, suivant: String, debut: Date?, fin: Date?) {
         let table = await table(source: source)
         guard let liste = table[canal], !liste.isEmpty else {
-            Diagnostics.shared.epg("canal \(canal) : absent du guide (\(table.count) chaines en table)")
+            await Diagnostics.shared.epg("canal \(canal) : absent du guide (\(table.count) chaines en table)")
             return ("", "", nil, nil)
         }
         let instant = Date()
         if let index = liste.firstIndex(where: { $0.debut <= instant && instant < $0.fin }) {
             let suivant = index + 1 < liste.count ? liste[index + 1].titre : ""
-            Diagnostics.shared.epg("canal \(canal) : \(liste[index].titre) · suivant \(suivant)")
+            await Diagnostics.shared.epg("canal \(canal) : \(liste[index].titre) · suivant \(suivant)")
             return (liste[index].titre, suivant, liste[index].debut, liste[index].fin)
         }
         if let prochain = liste.first(where: { $0.debut > instant }) {
-            Diagnostics.shared.epg("canal \(canal) : rien en cours, prochain \(prochain.titre)")
+            await Diagnostics.shared.epg("canal \(canal) : rien en cours, prochain \(prochain.titre)")
             return (prochain.titre, "", prochain.debut, prochain.fin)
         }
         let dernier = liste[liste.count - 1]
-        Diagnostics.shared.epg("canal \(canal) : guide termine (\(liste.count) programmes)")
+        await Diagnostics.shared.epg("canal \(canal) : guide termine (\(liste.count) programmes)")
         return (dernier.titre, "", dernier.debut, dernier.fin)
     }
 
@@ -83,7 +83,7 @@ enum EpgStore {
                 let propre = convertir(brut)
                 tables[source.id] = propre
                 dates[source.id] = Date()
-                Diagnostics.shared.epg("guide lu du disque · \(propre.count) chaines")
+                await Diagnostics.shared.epg("guide lu du disque · \(propre.count) chaines")
                 return propre
             }
         }
@@ -101,7 +101,7 @@ enum EpgStore {
         let debut = Date()
         let brut = await StalkerService(source: source).epgAll(period: 6)
         if brut.isEmpty {
-            Diagnostics.shared.epg("guide vide · \(Int(Date().timeIntervalSince(debut) * 1000)) ms · session portail absente ?")
+            await Diagnostics.shared.epg("guide vide · \(Int(Date().timeIntervalSince(debut) * 1000)) ms · session portail absente ?")
             return [:]
         }
         let propre = convertir(brut)
