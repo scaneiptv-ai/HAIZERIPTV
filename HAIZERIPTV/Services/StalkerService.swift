@@ -297,6 +297,39 @@ struct StalkerService {
         var end: Date? = nil
     }
 
+    /// 2.51 : guide COMPLET du portail en une seule requete.
+    /// `get_epg_info` renvoie toutes les chaines d'un coup (≈5 Mo), ce que
+    /// `get_short_epg` ne fait pas : sur ce portail il ne repond que pour
+    /// certaines chaines, d'ou « zero EPG » sur les autres.
+    func epgAll(period: Int = 6) async -> [String: [(titre: String, debut: Date, fin: Date)]] {
+        let token = Self.tokenCache[source.id] ?? ""
+        let endpoint = Self.endpointCache[source.id] ?? ""
+        guard !token.isEmpty, !endpoint.isEmpty else { return [:] }
+        let url = "\(endpoint)?type=itv&action=get_epg_info&period=\(period)&JsHttpRequest=1-xml&token=\(enc(token))"
+        guard let body = try? await Http.text(fresh(url), headers: authHeaders(token, endpoint: endpoint)),
+              let json = StalkerService.object(from: body) else { return [:] }
+        let js = (json["js"] as? [String: Any]) ?? json
+        let data = (js["data"] as? [String: Any]) ?? [:]
+        var resultat: [String: [(titre: String, debut: Date, fin: Date)]] = [:]
+        resultat.reserveCapacity(data.count)
+        for (canal, brut) in data {
+            guard let lignes = brut as? [[String: Any]] else { continue }
+            var programmes: [(titre: String, debut: Date, fin: Date)] = []
+            for ligne in lignes {
+                let nom = cleanName(ligne.string("name"))
+                guard !nom.isEmpty else { continue }
+                guard let debut = Self.dateEpg(ligne.string("time")),
+                      let fin = Self.dateEpg(ligne.string("time_to")) else { continue }
+                programmes.append((nom, debut, fin))
+            }
+            if !programmes.isEmpty {
+                programmes.sort { $0.debut < $1.debut }
+                resultat[canal] = programmes
+            }
+        }
+        return resultat
+    }
+
     func epg(channelID: String) async -> EpgInfo {
         var info = EpgInfo()
         guard !channelID.isEmpty else { return info }
