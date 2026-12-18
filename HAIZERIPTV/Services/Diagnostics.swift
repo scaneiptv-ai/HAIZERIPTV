@@ -234,6 +234,12 @@ final class Diagnostics: ObservableObject {
         rebuild()
     }
 
+    /// 3a : rapport des categories films / series.
+    func catalogPage(_ text: String) {
+        pageLine = "categories : \(text)"
+        rebuild()
+    }
+
     func page(_ text: String) {
         pageLine = "page : " + text
         rebuild()
