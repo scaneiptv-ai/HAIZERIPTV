@@ -88,7 +88,14 @@ enum LiveLanguageFilter {
         "paraguay", "uruguay", "cuba", "israel", "israël", "iran", "afghanistan", "sri lanka",
         "nepal", "myanmar", "cambodia", "mongolia", "armenia", "armenie", "georgia", "georgie",
         "azerbaijan", "kazakhstan", "uzbekistan", "belarus", "ukraine", "moldova", "lithuania",
-        "latvia", "estonia",
+         "latvia", "estonia",
+        // 2.50i : Espagne et Amerique latine, tres presents en direct.
+        "espana", "españa", "espanol", "español", "castellano", "hispano", "latino",
+        "salvador", "honduras", "guatemala", "nicaragua", "costa rica", "panama",
+        "panamá", "dominicana", "dominican", "puerto rico", "cuba", "mexico", "méxico",
+        "colombia", "peru", "perú", "chile", "argentina", "venezuela", "ecuador",
+        "bolivia", "paraguay", "uruguay", "ex yu", "ex-yu", "yugoslavia", "oslava",
+        "jugoslav", "balkan", "adria",
         // Ajouts : pays et bouquets explicitement hors zone (France + monde arabe).
         "deutschland", "german tv", "shqip", "shqiptar", "kosovo", "kosova", "bosnia", "bosnie",
         "macedonia", "macédoine", "macedoine", "montenegro", "monténégro", "moldavie", "tchéquie",
