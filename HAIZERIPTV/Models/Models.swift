@@ -204,6 +204,16 @@ enum ChannelSortMode: String, Codable, CaseIterable, Identifiable {
         case .favoritesFirst: return "Favoris d'abord"
         }
     }
+
+    /// 2c : le bouton de tri enchaine Defaut, A→Z, Z→A (sans passer par
+    /// « Favoris d'abord »).
+    var suivant: ChannelSortMode {
+        switch self {
+        case .original: return .nameAsc
+        case .nameAsc: return .nameDesc
+        case .nameDesc, .favoritesFirst: return .original
+        }
+    }
 }
 
 enum TvRadioFilter: String, Codable, CaseIterable, Identifiable {
