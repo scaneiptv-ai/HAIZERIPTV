@@ -51,6 +51,8 @@ final class Diagnostics: ObservableObject {
     private var journalLine = "journal : —"
     /// D4 : âge du lien et hôte du flux.
     private var linkLine = "lien : —"
+    /// F9 : reprise de lecture.
+    private var resumeLine = "reprise : —"
     private var journalStart = Date()
     private var journal: [String] = []
     /// Ouverture d'une catégorie : t1 et écart focus → clic.
@@ -142,6 +144,11 @@ final class Diagnostics: ObservableObject {
         journal.append(String(format: "%@ +%.0fs %@", heure, ecoule, text))
         if journal.count > 5 { journal.removeFirst(journal.count - 5) }
         journalLine = "journal : " + journal.joined(separator: " | ")
+        rebuild()
+    }
+
+    func resume(_ text: String) {
+        resumeLine = "reprise : " + text
         rebuild()
     }
 
@@ -241,6 +248,7 @@ final class Diagnostics: ObservableObject {
         out.append(openLine)
         out.append(journalLine)
         out.append(linkLine)
+        out.append(resumeLine)
         out.append(pageLine)
         out.append(zapLine)
         out.append(playLine)
