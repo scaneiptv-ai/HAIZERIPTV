@@ -10,7 +10,17 @@ struct DebugOverlay: View {
     @ObservedObject var diag = Diagnostics.shared
     var fontSize: CGFloat = 19
 
+    /// 2.50 : le diagnostic se masque. Il reste disponible via
+    /// Réglages → « Afficher le diagnostic » pour les prochaines mesures.
+    private var visible: Bool { UserDefaults.standard.bool(forKey: "diagVisible") }
+
     var body: some View {
+        if visible {
+            contenu
+        }
+    }
+
+    private var contenu: some View {
         VStack(alignment: .leading, spacing: 3) {
             ForEach(Array(diag.lines.enumerated()), id: \.offset) { _, line in
                 Text(line)
