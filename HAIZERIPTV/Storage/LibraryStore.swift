@@ -77,9 +77,42 @@ final class LibraryStore: ObservableObject {
         }
     }
 
+    /// F4 : dernière écriture contrôlée par relecture.
+    static private(set) var lastWriteError: String? = nil
+    static private(set) var lastBytes: Int = 0
+
     private func persist() {
-        guard let raw = try? JSONEncoder().encode(data) else { return }
+        guard let raw = try? JSONEncoder().encode(data) else {
+            Self.lastWriteError = "encodage"
+            return
+        }
         UserDefaults.standard.set(raw, forKey: Self.key)
+        Self.lastBytes = raw.count
+        // Relecture immédiate : une écriture refusée par tvOS passerait
+        // sinon inaperçue jusqu'au prochain lancement.
+        guard let relu = UserDefaults.standard.data(forKey: Self.key) else {
+            Self.lastWriteError = "relecture vide"
+            return
+        }
+        if let decode = try? JSONDecoder().decode(LibraryData.self, from: relu) {
+            if decode.progress.count != data.progress.count {
+                Self.lastWriteError = "relecture \(decode.progress.count)/\(data.progress.count)"
+            } else {
+                Self.lastWriteError = nil
+            }
+            Self.reported()
+        } else {
+            Self.lastWriteError = "relecture illisible"
+            Self.reported()
+        }
+    }
+
+    /// F9 : une seule ligne de diag, alimentée à chaque écriture.
+    static func reported() {
+        let ko = Double(lastBytes) / 1024
+        Diagnostics.shared.progress(kb: ko, entries: (try? UserDefaults.standard.data(forKey: key))
+            .flatMap { try? JSONDecoder().decode(LibraryData.self, from: $0) }?.progress.count ?? 0,
+            error: lastWriteError)
     }
 
     // MARK: Favoris
@@ -100,6 +133,9 @@ final class LibraryStore: ObservableObject {
 
     func markOpened(_ item: MediaItem) {
         var recents = data.recents
+        // La progression est une fraction 0…1 : on reprend celle deja
+        // enregistree au lieu d'y copier la position brute en secondes.
+        let ancienne = recents.first(where: { $0.id == item.id })?.progress ?? 0
         recents.removeAll { $0.id == item.id }
         recents.insert(RecentRef(
             id: item.id,
@@ -107,7 +143,7 @@ final class LibraryStore: ObservableObject {
             kindRaw: item.kind.rawValue,
             logo: item.logo,
             date: Date(),
-            progress: data.progress[item.id] ?? 0
+            progress: ancienne
         ), at: 0)
         if recents.count > Self.maxRecents { recents = Array(recents.prefix(Self.maxRecents)) }
         data.recents = recents
@@ -137,6 +173,11 @@ final class LibraryStore: ObservableObject {
     func saveProgress(_ seconds: Double, for id: String, duration: Double) {
         guard seconds.isFinite, seconds > 5 else { return }
         var value = seconds
+        // F7 : a 95 % le film est vu, le point de reprise disparait.
+        if duration > 0, seconds >= duration * 0.95 {
+            clearProgress(for: id)
+            return
+        }
         if duration > 0, seconds >= duration - 25 { value = 0 }
         data.progress[id] = value
         if let index = data.recents.firstIndex(where: { $0.id == id }) {
@@ -144,6 +185,22 @@ final class LibraryStore: ObservableObject {
             recents[index].progress = duration > 0 ? min(1, value / duration) : 0
             data.recents = recents
         }
+        // F4 : 300 entrees au maximum, les plus recemment ouvertes d'abord.
+        if data.progress.count > 300 {
+            var gardes: [String: Double] = [:]
+            for ref in data.recents {
+                if let point = data.progress[ref.id] { gardes[ref.id] = point }
+            }
+            for (cle, point) in data.progress where gardes.count < 300 {
+                if gardes[cle] == nil { gardes[cle] = point }
+            }
+            data.progress = gardes
+        }
+    }
+
+    /// F9 : contenus commences, du plus recent au plus ancien.
+    func continueWatching(limit: Int = 12) -> [RecentRef] {
+        data.recents.filter { $0.kind != .live && ($0.progress > 0.02) }.prefix(limit).map { $0 }
     }
 
     // MARK: Catégories
