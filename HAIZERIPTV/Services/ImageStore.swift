@@ -53,6 +53,7 @@ struct RemoteImage: View {
                 Color.clear
             }
         }
+        .id(url)
         .onAppear {
             if image == nil { image = ImageStore.shared.cached(url) }
         }
