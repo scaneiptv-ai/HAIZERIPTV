@@ -174,7 +174,8 @@ final class LibraryStore: ObservableObject {
         guard seconds.isFinite, seconds > 5 else { return }
         var value = seconds
         // F7 : a 95 % le film est vu, le point de reprise disparait.
-        if duration > 0, seconds >= duration * 0.95 {
+        // 5g : vu = 95 % OU moins de 2 minutes restantes.
+        if duration > 0, seconds >= duration * 0.95 || (duration - seconds) < 120 {
             clearProgress(for: id)
             return
         }
