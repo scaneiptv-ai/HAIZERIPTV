@@ -9,6 +9,7 @@ struct GeneralSettingsView: View {
     var onReload: (() -> Void)? = nil
 
     @State private var filtrePays = CountryFilter.isEnabled
+    @State private var diagVisible = UserDefaults.standard.bool(forKey: "diagVisible")
     @State private var precharge: Bool = UserDefaults.standard.object(forKey: "prefetchLinks") == nil
         || UserDefaults.standard.bool(forKey: "prefetchLinks")
 
@@ -66,6 +67,12 @@ struct GeneralSettingsView: View {
                             filtrePays.toggle()
                             CountryFilter.isEnabled = filtrePays
                             onReload?()
+                        }
+                        toggleRow("Afficher le diagnostic",
+                                  subtitle: "Bandeau de mesures techniques en haut de l'écran",
+                                  isOn: diagVisible) {
+                            diagVisible.toggle()
+                            UserDefaults.standard.set(diagVisible, forKey: "diagVisible")
                         }
                         toggleRow("Préchargement des liens",
                                   subtitle: "Demande le lien des 2 chaînes voisines pendant la lecture",
