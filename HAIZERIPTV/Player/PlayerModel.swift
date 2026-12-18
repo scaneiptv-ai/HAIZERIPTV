@@ -241,6 +241,19 @@ final class PlayerModel: ObservableObject {
                 self.scheduleOSDHide()
             }
         }.store(in: &vlcBag)
+        engine.$pistesAudio.sink { [weak self] liste in
+            Task { @MainActor in
+                guard let self, self.useVLC else { return }
+                self.audioTracks = liste.map { TrackChoice(id: "vlc:\($0.id)", label: $0.nom, language: "") }
+            }
+        }.store(in: &vlcBag)
+        engine.$pistesSousTitres.sink { [weak self] liste in
+            Task { @MainActor in
+                guard let self, self.useVLC else { return }
+                self.subtitleTracks = liste.map { TrackChoice(id: "vlc:\($0.id)", label: $0.nom, language: "") }
+                if VLCEngine.shared.sousTitreActif < 0 { self.selectedSubtitleID = "off" }
+            }
+        }.store(in: &vlcBag)
         engine.$stalls.sink { [weak self] value in
             Task { @MainActor in
                 guard let self, self.useVLC, value > 0 else { return }
@@ -796,6 +809,12 @@ final class PlayerModel: ObservableObject {
 
     func selectAudio(_ choice: TrackChoice) {
         selectedAudioID = choice.id
+        // Piste d'un fichier lu par libVLC (« vlc:2 »).
+        if useVLC, choice.id.hasPrefix("vlc:"), let index = Int32(choice.id.dropFirst(4)) {
+            VLCEngine.shared.choisirAudio(index)
+            bumpOSD()
+            return
+        }
         guard let item = activePlayer.currentItem,
               let group = item.asset.mediaSelectionGroup(forMediaCharacteristic: .audible) else { return }
         if choice.id == "auto" {
@@ -808,6 +827,15 @@ final class PlayerModel: ObservableObject {
 
     func selectSubtitle(_ choice: TrackChoice) {
         selectedSubtitleID = choice.id
+        if useVLC {
+            if choice.id == "off" {
+                VLCEngine.shared.choisirSousTitre(-1)
+            } else if choice.id.hasPrefix("vlc:"), let index = Int32(choice.id.dropFirst(4)) {
+                VLCEngine.shared.choisirSousTitre(index)
+            }
+            bumpOSD()
+            return
+        }
         guard let item = activePlayer.currentItem,
               let group = item.asset.mediaSelectionGroup(forMediaCharacteristic: .legible) else { return }
         if choice.id == "off" {
