@@ -5,6 +5,12 @@ struct GeneralSettingsView: View {
     @ObservedObject var settings: SettingsStore
     @ObservedObject var library: LibraryStore
     var onOpenLog: (() -> Void)? = nil
+    /// B5 : recharge la liste après un changement de filtre pays.
+    var onReload: (() -> Void)? = nil
+
+    @State private var filtrePays = CountryFilter.isEnabled
+    @State private var precharge: Bool = UserDefaults.standard.object(forKey: "prefetchLinks") == nil
+        || UserDefaults.standard.bool(forKey: "prefetchLinks")
 
     var body: some View {
         ZStack {
@@ -52,6 +58,21 @@ struct GeneralSettingsView: View {
                     }
 
                     section("FILTRES") {
+                        // B5 / D7 : deux réglages qui changent vraiment le
+                        // comportement, avec la valeur courante affichée.
+                        toggleRow("Filtre pays : arabe + français",
+                                  subtitle: "Garde le monde arabe et la France ; les autres bouquets sont masqués",
+                                  isOn: filtrePays) {
+                            filtrePays.toggle()
+                            CountryFilter.isEnabled = filtrePays
+                            onReload?()
+                        }
+                        toggleRow("Préchargement des liens",
+                                  subtitle: "Demande le lien des 2 chaînes voisines pendant la lecture",
+                                  isOn: precharge) {
+                            precharge.toggle()
+                            UserDefaults.standard.set(precharge, forKey: "prefetchLinks")
+                        }
                         optionRow("TV / Radio", value: settings.settings.tvRadio.title) {
                             switch settings.settings.tvRadio {
                             case .all: settings.settings.tvRadio = .tvOnly
