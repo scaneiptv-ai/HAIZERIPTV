@@ -21,7 +21,7 @@ final class Diagnostics: ObservableObject {
     /// Toutes les lignes affichées, dans l'ordre.
     @Published private(set) var lines: [String] = []
 
-    let version = "2.51-partiel"
+    let version = "2.52-diag"
 
     private var launch = Date()
     private var zapStart: Date?
@@ -64,6 +64,7 @@ final class Diagnostics: ObservableObject {
     private var accueilLine = "accueil : —"
     private var menuLine = "menu : —"
     private var epgLine = "epg : —"
+    private var ouvertureLine = "live ouverture : —"
     private var prefetchNoteText = "aucun envoi"
     private var prefetchSends = 0
 
@@ -205,6 +206,11 @@ final class Diagnostics: ObservableObject {
 
     /// 2.51 : tout ce qui concerne le guide des programmes, pour voir ou ca
     /// bloque (session, requete, chaine absente, programme trouve).
+    func ouverture(_ text: String) {
+        ouvertureLine = "live ouverture : \(text)"
+        rebuild()
+    }
+
     func epg(_ text: String) {
         epgLine = "epg : \(text)"
         rebuild()
@@ -330,6 +336,7 @@ final class Diagnostics: ObservableObject {
         out.append(accueilLine)
         out.append(menuLine)
         out.append(epgLine)
+        out.append(ouvertureLine)
         out.append(pageLine)
         out.append(zapLine)
         out.append(playLine)
