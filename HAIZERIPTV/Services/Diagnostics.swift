@@ -63,6 +63,7 @@ final class Diagnostics: ObservableObject {
     private var orderLine = "ordre : —"
     private var accueilLine = "accueil : —"
     private var menuLine = "menu : —"
+    private var epgLine = "epg : —"
     private var prefetchNoteText = "aucun envoi"
     private var prefetchSends = 0
 
@@ -202,6 +203,13 @@ final class Diagnostics: ObservableObject {
         rebuild()
     }
 
+    /// 2.51 : tout ce qui concerne le guide des programmes, pour voir ou ca
+    /// bloque (session, requete, chaine absente, programme trouve).
+    func epg(_ text: String) {
+        epgLine = "epg : \(text)"
+        rebuild()
+    }
+
     func menu(_ text: String) {
         menuLine = "menu : \(text)"
         rebuild()
@@ -321,6 +329,7 @@ final class Diagnostics: ObservableObject {
         out.append(orderLine)
         out.append(accueilLine)
         out.append(menuLine)
+        out.append(epgLine)
         out.append(pageLine)
         out.append(zapLine)
         out.append(playLine)
