@@ -77,6 +77,11 @@ struct PlayerScreen: View {
     @State private var epgEnd: Date? = nil
     @State private var now = Date()
     @State private var favoritePulse = false
+    /// F5 : dialogue de reprise avant lecture d'un film ou d'un episode.
+    @State private var repriseDialog = false
+    @State private var repriseCible: Double = 0
+    @State private var repriseTache: Task<Void, Never>? = nil
+    @Environment(\.scenePhase) private var scenePhase
 
     enum Panel: String, Identifiable {
         case controls, audio, subtitles
@@ -131,6 +136,11 @@ struct PlayerScreen: View {
             if let error = model.errorText {
                 errorOverlay(error)
             }
+
+            if repriseDialog {
+                reprisePanel
+                    .transition(.opacity)
+            }
         }
         .animation(.easeInOut(duration: 0.18), value: model.showOSD)
         .animation(.easeInOut(duration: 0.15), value: model.seekHint)
@@ -149,7 +159,7 @@ struct PlayerScreen: View {
             model.osdDuration = settings.settings.osdDuration
             model.resolveFresh = onResolveFresh
             startEPG()
-            startPlayback()
+            preparerReprise()
             startSleepTimerIfNeeded()
         }
         .onChange(of: item.id) { _, _ in
@@ -166,11 +176,15 @@ struct PlayerScreen: View {
         .onChange(of: model.isPlaying) { _, playing in
             if !playing { saveProgress() }
         }
+        .onChange(of: scenePhase) { _, phase in
+            // F2 : tvOS peut endormir l'app sans passer par onDisappear.
+            if phase != .active { saveProgress() }
+        }
         .onDisappear {
+            saveProgress()
             sleepTask?.cancel()
             epgTask?.cancel()
             watchdogTask?.cancel()
-            saveProgress()
             model.stop()
             NotificationCenter.default.post(name: .haizerPlayerClosed, object: nil)
         }
@@ -647,6 +661,90 @@ struct PlayerScreen: View {
         return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
     }
 
+    /// F5 : un film ou un episode deja commence demande confirmation, avec
+    /// « Reprendre » par defaut. Sans reponse en 8 s, on reprend.
+    private func preparerReprise() {
+        repriseCible = resumeAt
+        guard item.kind != .live, resumeAt > 5 else {
+            startPlayback()
+            return
+        }
+        // On reprend 5 s avant le point enregistre : le decodeur retrouve
+        // son contexte au lieu de tomber sur l'image exacte de l'arret.
+        repriseCible = max(0, resumeAt - 5)
+        repriseDialog = true
+        repriseTache?.cancel()
+        repriseTache = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 8_000_000_000)
+            guard !Task.isCancelled, repriseDialog else { return }
+            validerReprise(reprendre: true)
+        }
+    }
+
+    private func validerReprise(reprendre: Bool) {
+        repriseTache?.cancel()
+        repriseDialog = false
+        if !reprendre {
+            library.clearProgress(for: item.id)
+            repriseCible = 0
+        }
+        startPlayback()
+        verifierReprise(essai: 1)
+    }
+
+    /// F6 : trois secondes plus tard, la position relue doit correspondre.
+    /// Un seul nouvel essai, puis on le dit a l'ecran.
+    private func verifierReprise(essai: Int) {
+        let cible = repriseCible
+        guard item.kind != .live, cible > 5 else { return }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            let obtenue = model.position
+            if abs(obtenue - cible) < 10 {
+                Diagnostics.shared.resume("cle \(item.id) · demandee \(Int(cible)) s · obtenue \(Int(obtenue)) s · seek oui")
+                return
+            }
+            if essai == 1 {
+                model.seek(to: cible)
+                verifierReprise(essai: 2)
+            } else {
+                Diagnostics.shared.resume("cle \(item.id) · demandee \(Int(cible)) s · obtenue \(Int(obtenue)) s · seek non")
+                model.notice = "Reprise impossible a \(horodatage(cible)) : lecture depuis le debut."
+            }
+        }
+    }
+
+    private var reprisePanel: some View {
+        VStack(spacing: 30) {
+            Text("Reprendre la lecture ?").font(.system(size: 38, weight: .bold))
+            Text(item.name).font(.system(size: 24)).foregroundColor(.secondary).lineLimit(2)
+            HStack(spacing: 40) {
+                Button {
+                    validerReprise(reprendre: true)
+                } label: {
+                    Text("Reprendre a \(horodatage(repriseCible))")
+                        .font(.system(size: 26, weight: .semibold))
+                        .padding(.horizontal, 30).padding(.vertical, 16)
+                }
+                Button {
+                    validerReprise(reprendre: false)
+                } label: {
+                    Text("Depuis le debut")
+                        .font(.system(size: 26, weight: .semibold))
+                        .padding(.horizontal, 30).padding(.vertical, 16)
+                }
+            }
+        }
+        .padding(56)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 26))
+    }
+
+    private func horodatage(_ secondes: Double) -> String {
+        let t = Int(max(0, secondes))
+        let h = t / 3600, m = (t % 3600) / 60, s = t % 60
+        return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%02d:%02d", m, s)
+    }
+
     private func startPlayback() {
         // Les en-têtes du portail doivent être posés avant la création de
         // l'élément à lire, sinon le lecteur part avec l'agent d'Apple.
@@ -655,7 +753,7 @@ struct PlayerScreen: View {
             title: item.name,
             subtitle: item.currentProgram.isEmpty ? item.category : item.currentProgram,
             urls: urls,
-            resumeAt: resumeAt,
+            resumeAt: repriseCible,
             isLive: item.kind == .live,
             autoFailover: settings.settings.autoFailover,
             aspect: model.aspect,
