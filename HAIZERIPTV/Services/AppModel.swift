@@ -70,6 +70,18 @@ final class AppModel: ObservableObject {
         return ecartees
     }
 
+    private var paysVersion = -1
+
+    /// Recalcule une seule fois par version de catalogue.
+    private func ensureCountryFilter() {
+        guard paysVersion != version else { return }
+        paysVersion = version
+        guard !items.isEmpty else { return }
+        // Pas de publication ici : cette fonction est appelee pendant le calcul
+        // d'une vue. Le rapport est ecrit par commitLive.
+        categoriesCacheesPays = Self.hiddenCountries(items)
+    }
+
     private var prefetchedLinks: [String: (url: String, at: Date)] = [:]
     /// Requêtes de préchargement en cours, par contenu : annulées dès qu'on
     /// zappe ailleurs, sinon un zap rapide laisse dix requêtes inutiles.
@@ -549,6 +561,10 @@ final class AppModel: ObservableObject {
     func filtered(kind: ContentKind, sort: ChannelSortMode = .original, radio: TvRadioFilter = .all) -> [MediaItem] {
         let key = "f|\(kind.rawValue)|\(sort.rawValue)|\(radio.rawValue)|\(version)"
         if let cached = filterCache[key] { return cached }
+        // 2.50i : le masquage doit aussi s'appliquer quand le direct vient du
+        // cache disque (aucun commit ne l'avait calcule) : c'est pour cela que
+        // les bouquets etrangers restaient visibles au demarrage.
+        ensureCountryFilter()
         var list = items.filter { $0.kind == kind }
         if kind == .live, !categoriesCacheesPays.isEmpty {
             list = list.filter { !categoriesCacheesPays.contains($0.category) }
