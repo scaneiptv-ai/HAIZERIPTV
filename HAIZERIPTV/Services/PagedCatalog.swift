@@ -178,8 +178,13 @@ final class PagedCatalog: ObservableObject {
         guard let last = lastLoadedIndex else { return }
         // Moins de 5 titres restants : on demande la page suivante, et rien de
         // plus (deux pages d'avance au maximum).
+        // 2.51 : trois pages d'avance au lieu d'une, et la page suivante
+        // demarre des le premier element de la page courante. Le portail
+        // reste limite a une requete a la fois, mais la liste ne « troue »
+        // plus quand on defile vite.
+        enqueue(page + 1, urgent: false)
         if index >= last - 5 {
-            enqueue(page + 1, urgent: false)
+            enqueue(page + 2, urgent: false)
         }
     }
 
