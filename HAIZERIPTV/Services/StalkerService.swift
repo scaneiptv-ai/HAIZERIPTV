@@ -1366,6 +1366,8 @@ struct StalkerService {
         /// tv_genre_id -> chaînes. Un seul passage, jamais un filtre global.
         var groups: [String: [MediaItem]] = [:]
         var genreNames: [String: String] = [:]
+        /// 2.51 : noms des genres DANS L'ORDRE de la reponse du portail.
+        var genreOrder: [String] = []
         var networkMs: Double = 0
         var decodeMs: Double = 0
         var groupMs: Double = 0
