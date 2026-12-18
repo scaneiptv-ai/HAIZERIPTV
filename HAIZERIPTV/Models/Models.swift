@@ -131,6 +131,9 @@ struct MediaItem: Identifiable, Hashable, Codable {
     var number: Int = 0
     var currentProgram: String = ""
     var nextProgram: String = ""
+    /// Date d'ajout telle que le portail la donne, gardée BRUTE dans le
+    /// cache : le badge est calculé à l'affichage, jamais stocké.
+    var addedRaw: String? = nil
     var epgStart: Date? = nil
     var epgEnd: Date? = nil
     var extensionHint: String = ""
