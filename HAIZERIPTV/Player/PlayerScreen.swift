@@ -83,6 +83,8 @@ struct PlayerScreen: View {
     @State private var favoritePulse = false
     /// F5 : dialogue de reprise avant lecture d'un film ou d'un episode.
     @State private var repriseDialog = false
+    /// 5d : bandeau de reprise avec le bouton « Depuis le debut ».
+    @State private var bandeauReprise: Double? = nil
     @State private var repriseCible: Double = 0
     @State private var repriseTache: Task<Void, Never>? = nil
     @Environment(\.scenePhase) private var scenePhase
@@ -153,6 +155,26 @@ struct PlayerScreen: View {
         // telecommande. Avant, l'image gardait le focus et aucun bouton
         // n'etait atteignable.
         .focusable(panel == nil && !showKeypad)
+        // 5d : « Reprise a hh:mm:ss » + « Depuis le debut » pendant 5 s.
+        .overlay(alignment: .bottomLeading) {
+            if let cible = bandeauReprise {
+                HStack(spacing: 22) {
+                    Text("Reprise a \(horodatage(cible))")
+                        .font(.system(size: 24, weight: .semibold))
+                    Button {
+                        model.seek(to: 0)
+                        bandeauReprise = nil
+                        Diagnostics.shared.resume("depuis le debut · \(item.id)")
+                    } label: {
+                        Text("Depuis le debut").font(.system(size: 22, weight: .medium))
+                    }
+                    .buttonStyle(.card)
+                }
+                .padding(.horizontal, 26).padding(.vertical, 16)
+                .background(.ultraThinMaterial, in: Capsule())
+                .padding(.leading, 60).padding(.bottom, 70)
+            }
+        }
         .onChange(of: model.isPlaying) { _, playing in
             if playing {
                 Diagnostics.shared.zapPlaying()
@@ -202,9 +224,11 @@ struct PlayerScreen: View {
             model.togglePlayPause()
             model.bumpOSD()
         }
-        .onMoveCommand { direction in
-            handleMove(direction)
-        }
+        // 4b : quand le menu est ouvert, les fleches doivent aller au focus
+        // des boutons. Un onMoveCommand laisse en place les CONSOMME : c'est
+        // pour cela qu'on ne pouvait rien selectionner. Le modificateur
+        // n'est donc pose que menu ferme.
+        .modifier(FlechesLecteur(actif: panel == nil && !showKeypad, action: handleMove))
         // 2.50i : OK pendant un film ouvre la barre de lecture, Menu la ferme.
         .onTapGesture {
             guard panel == nil, !showKeypad else { return }
@@ -798,18 +822,19 @@ struct PlayerScreen: View {
     /// 2.50i : plus aucune question a l'ouverture. Le film repart directement
     /// au point enregistre, 5 s avant, avec un simple bandeau « Reprise a … ».
     private func preparerReprise() {
-        guard item.kind != .live, resumeAt > 5 else {
+        // 5d : reprise seulement au-dela de 30 s et avant 95 % de la duree.
+        guard item.kind != .live, resumeAt > 30 else {
             repriseCible = 0
             startPlayback()
             return
         }
         repriseCible = max(0, resumeAt - 5)
         startPlayback()
-        let texte = "Reprise a \(horodatage(repriseCible))"
-        model.notice = texte
+        // 5d : bandeau 5 s avec le choix « Depuis le debut ».
+        bandeauReprise = repriseCible
         Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 3_000_000_000)
-            if model.notice == texte { model.notice = nil }
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            bandeauReprise = nil
         }
         verifierReprise(essai: 1)
     }
@@ -962,6 +987,22 @@ struct PlayerScreen: View {
                     onClose()
                 }
             }
+        }
+    }
+}
+
+/// Applique onMoveCommand seulement quand le lecteur doit gerer les fleches.
+/// Menu ouvert, on ne l'applique pas du tout : le focus circule entre les
+/// boutons au lieu d'etre avale par le lecteur.
+struct FlechesLecteur: ViewModifier {
+    let actif: Bool
+    let action: (MoveCommandDirection) -> Void
+
+    func body(content: Content) -> some View {
+        if actif {
+            content.onMoveCommand(perform: action)
+        } else {
+            content
         }
     }
 }
