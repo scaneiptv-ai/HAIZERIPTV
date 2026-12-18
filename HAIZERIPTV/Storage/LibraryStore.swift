@@ -88,6 +88,11 @@ final class LibraryStore: ObservableObject {
         }
         UserDefaults.standard.set(raw, forKey: Self.key)
         Self.lastBytes = raw.count
+        // 5c : double sauvegarde iCloud cle-valeur, sans bloquer l'interface.
+        // Desactivee par defaut (elle exige l'autorisation iCloud du profil).
+        if UserDefaults.standard.bool(forKey: "icloudResume") {
+            NSUbiquitousKeyValueStore.default.set(raw, forKey: "haizer.library.v2")
+        }
         // Relecture immédiate : une écriture refusée par tvOS passerait
         // sinon inaperçue jusqu'au prochain lancement.
         guard let relu = UserDefaults.standard.data(forKey: Self.key) else {
