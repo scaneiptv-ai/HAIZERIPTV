@@ -53,6 +53,47 @@ final class Diagnostics: ObservableObject {
     private var linkLine = "lien : —"
     /// F9 : reprise de lecture.
     private var resumeLine = "reprise : —"
+    /// D5 : compteur de reprises automatiques du direct.
+    private var autoLine = "reprise auto : 0/3"
+    /// D7 : état réel du préchargement de liens.
+    private var progressLine = "reprise stockage : —"
+    /// B8 : ce que le filtre pays a garde, ecarte, ou n'a pas reconnu.
+    private var paysLine = "filtre pays : —"
+    private var prefetchNoteText = "aucun envoi"
+    private var prefetchSends = 0
+
+    var prefetchState: String {
+        let actif = UserDefaults.standard.object(forKey: "prefetchLinks") == nil
+            || UserDefaults.standard.bool(forKey: "prefetchLinks")
+        return actif ? "ON (\(prefetchSends) lien(s) · \(prefetchNoteText))" : "OFF"
+    }
+
+    func prefetchNote(_ texte: String) {
+        prefetchNoteText = texte
+        rebuild()
+    }
+
+    func prefetchSent() {
+        prefetchSends += 1
+        prefetchNoteText = "lien obtenu"
+        rebuild()
+    }
+
+    func countryFilter(_ text: String) {
+        paysLine = "filtre pays : " + text
+        rebuild()
+    }
+
+    func progress(kb: Double, entries: Int, error: String?) {
+        let taille = String(format: "%.1f Ko", kb)
+        progressLine = "reprise stockage : \(taille) · \(entries) entree(s) · erreur \(error ?? "aucune")"
+        rebuild()
+    }
+
+    func autoResume(_ n: Int, max maximum: Int) {
+        autoLine = "reprise auto : \(n)/\(maximum)"
+        rebuild()
+    }
     private var journalStart = Date()
     private var journal: [String] = []
     /// Ouverture d'une catégorie : t1 et écart focus → clic.
@@ -142,7 +183,7 @@ final class Diagnostics: ObservableObject {
         let ecoule = Date().timeIntervalSince(journalStart)
         let heure = Self.heure.string(from: Date())
         journal.append(String(format: "%@ +%.0fs %@", heure, ecoule, text))
-        if journal.count > 5 { journal.removeFirst(journal.count - 5) }
+        if journal.count > 6 { journal.removeFirst(journal.count - 6) }
         journalLine = "journal : " + journal.joined(separator: " | ")
         rebuild()
     }
@@ -222,12 +263,12 @@ final class Diagnostics: ObservableObject {
         if let last = lastBufferAt, now.timeIntervalSince(last) < 1.5 { return }
         lastBufferAt = now
         bufferEvents += 1
-        playLine = "lecture : \(bufferEvents) mise(s) en tampon · cache VLC \(VLCEngine.liveCaching) ms (\(VLCEngine.raison)) · liens 60 s \(StalkerService.linksLast60) · prechargement \(UserDefaults.standard.object(forKey: "prefetchLinks") == nil || UserDefaults.standard.bool(forKey: "prefetchLinks") ? "ON" : "OFF")"
+        playLine = "lecture : \(bufferEvents) mise(s) en tampon · cache VLC \(VLCEngine.liveCaching) ms (\(VLCEngine.raison)) · liens 60 s \(StalkerService.linksLast60) · prechargement \(prefetchState)"
         rebuild()
     }
 
     func playing() {
-        playLine = "lecture : stable · \(bufferEvents) mise(s) en tampon · cache VLC \(VLCEngine.liveCaching) ms (\(VLCEngine.raison)) · liens 60 s \(StalkerService.linksLast60) · prechargement \(UserDefaults.standard.object(forKey: "prefetchLinks") == nil || UserDefaults.standard.bool(forKey: "prefetchLinks") ? "ON" : "OFF")"
+        playLine = "lecture : stable · \(bufferEvents) mise(s) en tampon · cache VLC \(VLCEngine.liveCaching) ms (\(VLCEngine.raison)) · liens 60 s \(StalkerService.linksLast60) · prechargement \(prefetchState)"
         rebuild()
     }
 
@@ -249,6 +290,9 @@ final class Diagnostics: ObservableObject {
         out.append(journalLine)
         out.append(linkLine)
         out.append(resumeLine)
+        out.append(autoLine)
+        out.append(progressLine)
+        out.append(paysLine)
         out.append(pageLine)
         out.append(zapLine)
         out.append(playLine)
