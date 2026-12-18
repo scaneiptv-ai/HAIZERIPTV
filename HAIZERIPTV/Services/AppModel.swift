@@ -58,15 +58,9 @@ final class AppModel: ObservableObject {
         guard CountryFilter.isEnabled else { return [] }
         let noms = Set(items.map { $0.category })
         var ecartees: Set<String> = []
-        var inconnues = 0
         for nom in noms {
-            switch CountryFilter.verdict(nom) {
-            case .ecarte: ecartees.insert(nom)
-            case .inconnu: inconnues += 1
-            case .garde: break
-            }
+            if case .ecarte = CountryFilter.verdict(nom) { ecartees.insert(nom) }
         }
-        if !noms.isEmpty, Double(inconnues) / Double(noms.count) > 0.6 { return [] }
         return ecartees
     }
 
