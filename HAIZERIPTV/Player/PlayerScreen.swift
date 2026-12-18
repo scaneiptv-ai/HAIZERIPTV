@@ -1002,14 +1002,21 @@ struct PlayerScreen: View {
     /// ni tache stockee : rien a annuler, donc rien qui puisse faire tomber
     /// l'application au changement de chaine.
     private func chargerEPG() async {
-        guard item.kind == .live else { return }
+        await Diagnostics.shared.epg("demarrage · type \(item.kind.rawValue) · id \(item.id)")
+        guard item.kind == .live else {
+            await Diagnostics.shared.epg("ignore : contenu \(item.kind.rawValue), pas de guide")
+            return
+        }
         epgCurrent = item.currentProgram
         epgNext = item.nextProgram
         epgStart = item.epgStart
         epgEnd = item.epgEnd
         try? await Task.sleep(nanoseconds: 8_000_000_000)
         guard !Task.isCancelled else { return }
-        guard let source = SettingsStoreRef.source(for: item.sourceID) else { return }
+        guard let source = SettingsStoreRef.source(for: item.sourceID) else {
+            await Diagnostics.shared.epg("source \(item.sourceID) introuvable")
+            return
+        }
         if source.kind == .stalker {
             let channelID = item.id.hasPrefix("stk-") ? String(item.id.dropFirst(4)) : item.id
             // 2.51 : une seule requete pour TOUTES les chaines (get_epg_info),
