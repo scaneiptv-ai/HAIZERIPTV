@@ -358,10 +358,17 @@ struct StalkerService {
         let endpoint = Self.endpointCache[source.id] ?? ""
         guard !token.isEmpty, !endpoint.isEmpty else { return info }
         let headers = authHeaders(token, endpoint: endpoint)
+        // 2.51 : d'apres le middleware Stalker (epg.class.php), l'action
+        // get_simple_data_table exige `date` (yyyy-MM-dd) et `p`, et les deux
+        // actions utilisent `ch_id`. Sans ces parametres la reponse est vide.
+        let jour = DateFormatter()
+        jour.locale = Locale(identifier: "en_US_POSIX")
+        jour.dateFormat = "yyyy-MM-dd"
+        let date = jour.string(from: Date())
         let essais = [
-            "\(endpoint)?type=itv&action=get_short_epg&channel_id=\(enc(channelID))&limit=4&JsHttpRequest=1-xml&token=\(enc(token))",
             "\(endpoint)?type=itv&action=get_short_epg&ch_id=\(enc(channelID))&limit=4&JsHttpRequest=1-xml&token=\(enc(token))",
-            "\(endpoint)?type=itv&action=get_simple_data_table&channel_id=\(enc(channelID))&JsHttpRequest=1-xml&token=\(enc(token))"
+            "\(endpoint)?type=itv&action=get_short_epg&channel_id=\(enc(channelID))&limit=4&JsHttpRequest=1-xml&token=\(enc(token))",
+            "\(endpoint)?type=itv&action=get_simple_data_table&ch_id=\(enc(channelID))&date=\(date)&p=1&JsHttpRequest=1-xml&token=\(enc(token))"
         ]
         for url in essais {
             guard let body = try? await Http.text(fresh(url), headers: headers),
@@ -391,7 +398,10 @@ struct StalkerService {
             } else if rows.count > 1 {
                 info.next = cleanName(rows[1].string("name"))
             }
-            if !info.current.isEmpty { return info }
+            if !info.current.isEmpty {
+                await Diagnostics.shared.epg("canal \(channelID) : \(info.current) (direct portail)")
+                return info
+            }
         }
         return info
     }
