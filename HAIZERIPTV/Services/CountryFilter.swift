@@ -97,6 +97,9 @@ enum CountryFilter {
         if jetons.contains(where: { keepCodes.contains($0.uppercased()) }) { return .garde }
         if keepWords.contains(where: { lower.contains($0) }) { return .garde }
         if dropWords.contains(where: { lower.contains($0) }) { return .ecarte }
+        // 2.50k : « AUSTRALIA », « AUSTRIA », « ASIA CHANNELS »… sont dans la
+        // liste des pays du direct, on la reutilise telle quelle.
+        if foreignWords.contains(where: { $0.count > 2 && lower.contains($0) }) { return .ecarte }
         return .inconnu
     }
 
@@ -110,6 +113,13 @@ enum CountryFilter {
         // dans le diag pour etre traitees une par une.
         case .inconnu: return true
         }
+    }
+
+    /// 2.50k : tous les mots « pays / langue etrangere » deja utilises pour le
+    /// direct. Une categorie qui en contient un est ecartee, sans liste a
+    /// maintenir en double.
+    static var foreignWords: [String] {
+        LiveLanguageFilter.foreignCountries + LiveLanguageFilter.foreignLanguageWords
     }
 
     /// B8 : une ligne de diag qui dit ce que le filtre a vraiment fait.
