@@ -159,6 +159,13 @@ struct PlayerScreen: View {
         .onReceive(Timer.publish(every: 15, on: .main, in: .common).autoconnect()) { value in
             now = value
         }
+        // F2 : toutes les 10 s pendant la lecture, et à la mise en pause.
+        .onReceive(Timer.publish(every: 10, on: .main, in: .common).autoconnect()) { _ in
+            if model.isPlaying { saveProgress() }
+        }
+        .onChange(of: model.isPlaying) { _, playing in
+            if !playing { saveProgress() }
+        }
         .onDisappear {
             sleepTask?.cancel()
             epgTask?.cancel()
@@ -703,8 +710,13 @@ struct PlayerScreen: View {
     }
 
     private func saveProgress() {
-        guard item.kind != .live, model.duration > 0 else { return }
-        library.saveProgress(model.position, for: item.id, duration: model.duration)
+        // F2 : on n'écrit pas dans les 5 premières secondes.
+        guard item.kind != .live, model.position > 5 else { return }
+        // libVLC ne donne pas toujours la durée d'un TS : on enregistre
+        // quand même la position, sinon un film n'est jamais repris.
+        library.saveProgress(model.position, for: item.id, duration: max(0, model.duration))
+        let duree = model.duration > 0 ? String(format: "%.0f s", model.duration) : "—"
+        Diagnostics.shared.resume("cle \(item.id) · pos \(Int(model.position)) s · duree \(duree) · demandee \(Int(resumeAt)) s · obtenue \(Int(model.position)) s · seek \(model.duration > 0 && abs(model.position - resumeAt) < 10 ? "oui" : "non")")
     }
 
     private func startSleepTimerIfNeeded() {
