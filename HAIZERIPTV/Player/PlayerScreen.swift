@@ -137,10 +137,7 @@ struct PlayerScreen: View {
                 errorOverlay(error)
             }
 
-            if repriseDialog {
-                reprisePanel
-                    .transition(.opacity)
-            }
+
         }
         .animation(.easeInOut(duration: 0.18), value: model.showOSD)
         .animation(.easeInOut(duration: 0.15), value: model.seekHint)
@@ -199,6 +196,12 @@ struct PlayerScreen: View {
         }
         .onMoveCommand { direction in
             handleMove(direction)
+        }
+        // 2.50i : OK pendant un film ouvre la barre de lecture, Menu la ferme.
+        .onTapGesture {
+            guard panel == nil, !showKeypad else { return }
+            model.showOSD = false
+            panel = .controls
         }
         .onLongPressGesture(minimumDuration: 0.7) {
             model.showOSD = false
@@ -542,33 +545,27 @@ struct PlayerScreen: View {
 
                 switch panel {
                 case .controls:
-                    VStack(spacing: 12) {
-                        // Favori en premier : accessible en un clic depuis n'importe
-                        // quelle chaîne, film ou série.
-                        panelButton(library.isFavorite(item.id) ? "Retirer des favoris" : "Ajouter aux favoris",
-                                    library.isFavorite(item.id) ? "star.fill" : "star") {
-                            toggleFavorite()
+                    // 2.50i : une seule rangee, grandes touches. Gauche/droite
+                    // deplace le focus, OK valide, Menu ferme. Rien a lire,
+                    // rien a faire defiler.
+                    HStack(spacing: 12) {
+                        panelButton(model.isPlaying ? "Pause" : "Lecture",
+                                    model.isPlaying ? "pause.fill" : "play.fill") {
+                            model.togglePlayPause()
                         }
                         if !model.isLive {
-                            HStack(spacing: 12) {
-                                panelButton("− 30 s", "gobackward.30") { model.seek(by: -30) }
-                                panelButton("+ 30 s", "goforward.30") { model.seek(by: 30) }
-                            }
+                            panelButton("− 30 s", "gobackward.30") { model.seek(by: -30) }
+                            panelButton("+ 30 s", "goforward.30") { model.seek(by: 30) }
                         }
+                        panelButton(sousTitreLabel, "captions.bubble") { basculerSousTitres() }
+                        panelButton(audioLabel, "speaker.wave.2") { self.panel = .audio }
                         panelButton("Format : \(model.aspect.title)", "rectangle.on.rectangle") {
                             model.cycleAspect()
                         }
-                        panelButton("Piste audio", "speaker.wave.2") { self.panel = .audio }
-                        panelButton("Sous-titres", "captions.bubble") { self.panel = .subtitles }
-                        panelButton("Pavé numérique", "square.grid.3x3.topleft.filled") {
-                            self.panel = nil
-                            self.showKeypad = true
+                        panelButton(library.isFavorite(item.id) ? "Favori ✓" : "Favori", "star") {
+                            toggleFavorite()
                         }
-                        panelButton("Dernière chaîne", "arrow.uturn.backward.circle") {
-                            self.panel = nil
-                            onLastChannel()
-                        }
-                        panelButton("Recharger le flux", "arrow.clockwise") { model.reload() }
+                        panelButton("Recharger", "arrow.clockwise") { model.reload() }
                         panelButton("Fermer", "xmark") { self.panel = nil }
                     }
                 case .audio:
@@ -576,6 +573,8 @@ struct PlayerScreen: View {
                         panelButton(track.label + (track.language.isEmpty ? "" : " · \(track.language)"),
                                     track.id == model.selectedAudioID ? "checkmark.circle.fill" : "circle") {
                             model.selectAudio(track)
+                            self.panel = nil
+                            model.bumpOSD()
                         }
                     }
                 case .subtitles:
@@ -583,13 +582,48 @@ struct PlayerScreen: View {
                         panelButton(track.label + (track.language.isEmpty ? "" : " · \(track.language)"),
                                     track.id == model.selectedSubtitleID ? "checkmark.circle.fill" : "circle") {
                             model.selectSubtitle(track)
+                            self.panel = nil
+                            model.bumpOSD()
                         }
                     }
                 }
             }
-            .padding(46)
-            .frame(width: 760, alignment: .leading)
+            .padding(panel == .controls ? 34 : 46)
+            .frame(width: panel == .controls ? 1400 : 760, alignment: .leading)
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 26))
+        }
+    }
+
+    /// « ST : desactives » / « ST : FR » : l'etat est lisible sans ouvrir.
+    private var sousTitreLabel: String {
+        guard model.selectedSubtitleID != "off" else { return "ST : desactives" }
+        if let choix = model.subtitleTracks.first(where: { $0.id == model.selectedSubtitleID }) {
+            return "ST : \(choix.language.isEmpty ? choix.label : choix.language)"
+        }
+        return "ST : actifs"
+    }
+
+    private var audioLabel: String {
+        if let choix = model.audioTracks.first(where: { $0.id == model.selectedAudioID }) {
+            return "Audio : \(choix.language.isEmpty ? choix.label : choix.language)"
+        }
+        return "Audio"
+    }
+
+    /// Une seule touche : coupe les sous-titres s'ils sont actifs, sinon
+    /// reactive la premiere piste disponible (ou ouvre la liste s'il n'y en a
+    /// qu'une a choisir).
+    private func basculerSousTitres() {
+        if model.selectedSubtitleID != "off" {
+            model.selectSubtitle(TrackChoice(id: "off", label: "Desactives", language: ""))
+            model.bumpOSD()
+            return
+        }
+        if let piste = model.subtitleTracks.first(where: { $0.id != "off" }) {
+            model.selectSubtitle(piste)
+            model.bumpOSD()
+        } else {
+            self.panel = .subtitles
         }
     }
 
@@ -663,24 +697,23 @@ struct PlayerScreen: View {
         return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
     }
 
-    /// F5 : un film ou un episode deja commence demande confirmation, avec
-    /// « Reprendre » par defaut. Sans reponse en 8 s, on reprend.
+    /// 2.50i : plus aucune question a l'ouverture. Le film repart directement
+    /// au point enregistre, 5 s avant, avec un simple bandeau « Reprise a … ».
     private func preparerReprise() {
-        repriseCible = resumeAt
         guard item.kind != .live, resumeAt > 5 else {
+            repriseCible = 0
             startPlayback()
             return
         }
-        // On reprend 5 s avant le point enregistre : le decodeur retrouve
-        // son contexte au lieu de tomber sur l'image exacte de l'arret.
         repriseCible = max(0, resumeAt - 5)
-        repriseDialog = true
-        repriseTache?.cancel()
-        repriseTache = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 8_000_000_000)
-            guard !Task.isCancelled, repriseDialog else { return }
-            validerReprise(reprendre: true)
+        startPlayback()
+        let texte = "Reprise a \(horodatage(repriseCible))"
+        model.notice = texte
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            if model.notice == texte { model.notice = nil }
         }
+        verifierReprise(essai: 1)
     }
 
     private func validerReprise(reprendre: Bool) {
