@@ -39,6 +39,11 @@ final class GenreStore: ObservableObject {
         // France ; les autres ne sont ni affichées ni préchargées.
         genres = frais.map { PortalGenre(id: $0.id, name: $0.name) }
             .filter { CountryFilter.keep(category: $0.name) }
+        // 3a : preuve que toutes les categories du portail sont recues, et
+        // combien le filtre en garde. « Tout afficher » doit donner
+        // recu = affiche.
+        let rapport = CountryFilter.report(frais.map { $0.name })
+        Diagnostics.shared.catalogPage("\(type) : recu \(frais.count) · affiche \(genres.count) · \(rapport)")
         ready = true
         writeCache(source: source, type: type)
     }
