@@ -202,7 +202,13 @@ final class AppModel: ObservableObject {
             if source.kind == .stalker {
                 Task { await self.refreshLiveInBackground(source: source, settings: settings) }
                 // 3b : compteurs d'accueil en arriere-plan, jamais bloquants.
-                Task { await self.loadHomeTotals(source: source) }
+                // 3b : compteurs d'accueil, mais APRES le demarrage. Sur ce
+                // portail une requete bloque les autres : lancee tout de suite,
+                // elle retardait l'ouverture de la premiere chaine.
+                Task {
+                    try? await Task.sleep(nanoseconds: 30_000_000_000)
+                    await self.loadHomeTotals(source: source)
+                }
             }
             return
         }
