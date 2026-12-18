@@ -57,14 +57,60 @@ final class AppModel: ObservableObject {
     nonisolated static func hiddenCountries(_ items: [MediaItem]) -> Set<String> {
         guard CountryFilter.isEnabled else { return [] }
         let noms = Set(items.map { $0.category })
-        var ecartees: Set<String> = []
+        var cachees: Set<String> = []
         for nom in noms {
-            if case .ecarte = CountryFilter.verdict(nom) { ecartees.insert(nom) }
+            // 2.51 : écartées ET non reconnues sont masquées ; seules les
+            // catégories contenant un mot arabe/français restent visibles.
+            if !CountryFilter.keep(category: nom) { cachees.insert(nom) }
         }
-        return ecartees
+        return cachees
+    }
+
+    /// 3b : compteurs de l'accueil (films et series), calcules par le
+    /// portail lui-meme (total_items d'une page 1). nil = « ... » a l'ecran,
+    /// jamais « 0 ».
+    @Published var vodTotal: Int? = nil
+    @Published var seriesTotal: Int? = nil
+    private var totauxCharges = false
+
+    /// 3b : une requete par type, en arriere-plan, sans bloquer l'accueil.
+    func loadHomeTotals(source: SourceConfig) async {
+        guard source.kind == .stalker else { return }
+        let cle = "totaux|\(source.id.uuidString)"
+        if let cache = UserDefaults.standard.dictionary(forKey: cle),
+           let date = cache["t"] as? Double,
+           Date().timeIntervalSince1970 - date < 12 * 3600,
+           let v = cache["vod"] as? Int, let s = cache["series"] as? Int {
+            vodTotal = v
+            seriesTotal = s
+            totauxCharges = true
+            Diagnostics.shared.home("films \(v) · series \(s) · source cache 12 h")
+            return
+        }
+        guard !totauxCharges else { return }
+        totauxCharges = true
+        let debut = Date()
+        let service = StalkerService(source: source)
+        async let vod = service.page(type: "vod", genre: "", page: 1, genreName: "", forceNumber: false)
+        async let ser = service.page(type: "series", genre: "", page: 1, genreName: "", forceNumber: false)
+        let (v, s) = await (vod, ser)
+        let ms = Date().timeIntervalSince(debut) * 1000
+        if v.totalAnnounced > 0 { vodTotal = v.totalAnnounced }
+        if s.totalAnnounced > 0 { seriesTotal = s.totalAnnounced }
+        UserDefaults.standard.set(["vod": vodTotal ?? 0, "series": seriesTotal ?? 0,
+                                   "t": Date().timeIntervalSince1970], forKey: cle)
+        Diagnostics.shared.home(String(format: "films %d · series %d · portail total_items · %.0f ms",
+                                       vodTotal ?? -1, seriesTotal ?? -1, ms))
     }
 
     private var paysVersion = -1
+
+    /// 2.51 : ordre exact du serveur. Le portail renvoie ses genres dans un
+    /// ordre precis ; on le memorise pour ne plus trier alphabetiquement, et
+    /// on garde aussi l'index d'origine de chaque contenu.
+    private var genreIndex: [String: Int] = [:]
+    private var genreOrdre: [String] = []
+    private var itemIndex: [String: Int] = [:]
 
     /// Recalcule une seule fois par version de catalogue.
     private func ensureCountryFilter() {
@@ -132,6 +178,8 @@ final class AppModel: ObservableObject {
             // rafraîchie derrière, sans jamais bloquer l'écran.
             if source.kind == .stalker {
                 Task { await self.refreshLiveInBackground(source: source, settings: settings) }
+                // 3b : compteurs d'accueil en arriere-plan, jamais bloquants.
+                Task { await self.loadHomeTotals(source: source) }
             }
             return
         }
@@ -459,6 +507,11 @@ final class AppModel: ObservableObject {
     /// du thread principal.
     private func publish(_ visible: [MediaItem], source: SourceConfig) {
         items = visible
+        // 2b : index d'origine de chaque contenu, tel que recu du portail.
+        var table: [String: Int] = [:]
+        table.reserveCapacity(visible.count)
+        for (i, item) in visible.enumerated() where table[item.id] == nil { table[item.id] = i }
+        itemIndex = table
         version += 1
         filterCache.removeAll()
         categoryCache.removeAll()
@@ -540,13 +593,24 @@ final class AppModel: ObservableObject {
         let key = "c|\(kind.rawValue)|\(sort.rawValue)|\(radio.rawValue)|\(version)|\(hidden.count)"
         if let cached = categoryCache[key] { return cached }
         var counts: [String: Int] = [:]
+        // 2a : ordre d'apparition dans la reponse du portail. Le premier
+        // passage suffit ; aucun tri alphabetique n'intervient plus.
+        var apparition: [String: Int] = [:]
         for item in filtered(kind: kind, sort: sort, radio: radio) {
             counts[item.category, default: 0] += 1
+            if apparition[item.category] == nil { apparition[item.category] = apparition.count }
         }
+        // 2.51 : ordre EXACT du portail (index du genre), plus jamais
+        // alphabetique. Les genres inconnus du portail passent a la fin.
         let result = counts
             .filter { !hidden.contains($0.key) }
             .map { Category(name: $0.key, count: $0.value) }
-            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+            .sorted { a, b in
+                let ia = genreIndex[a.name] ?? apparition[a.name] ?? Int.max
+                let ib = genreIndex[b.name] ?? apparition[b.name] ?? Int.max
+                if ia != ib { return ia < ib }
+                return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
+            }
         if categoryCache.count > 24 { categoryCache.removeAll() }
         categoryCache[key] = result
         return result
@@ -572,7 +636,8 @@ final class AppModel: ObservableObject {
         }
         switch sort {
         case .original:
-            list.sort { ($0.number == 0 ? Int.max : $0.number) < ($1.number == 0 ? Int.max : $1.number) }
+            // 2b : ordre exact du tableau renvoye par get_all_channels.
+            list.sort { (itemIndex[$0.id] ?? Int.max) < (itemIndex[$1.id] ?? Int.max) }
         case .nameAsc:
             list.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         case .nameDesc:
