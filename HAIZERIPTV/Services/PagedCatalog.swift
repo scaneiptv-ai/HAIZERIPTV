@@ -276,7 +276,15 @@ final class PagedCatalog: ObservableObject {
             etat = String(format: "%.0f ms", result.ms)
         }
         let pages = pageCount > 0 ? String(pageCount) : "?"
-        Diagnostics.shared.page("\(type) p\(page)/\(pages) · \(etat) · \(ko) Ko · \(result.items.count) titres · total \(total) · \(perPage)/page · \(loadedPages) pages · \(Self.inFlight) en vol")
+        var auj = 0
+        var hier = 0
+        for item in result.items {
+            guard let date = AddedDate.parse(item.addedRaw) else { continue }
+            if Calendar.current.isDateInToday(date) { auj += 1 }
+            if Calendar.current.isDateInYesterday(date) { hier += 1 }
+        }
+        let champ = result.dateField.isEmpty ? "champ date absent" : result.dateField
+        Diagnostics.shared.page("\(type) p\(page)/\(pages) · \(etat) · \(ko) Ko · \(result.items.count) titres · total \(total) · \(perPage)/page · \(loadedPages) pages · \(Self.inFlight) en vol · \(auj) auj · \(hier) hier · \(champ) = \(result.dateRaw) · tri \(result.sortby)")
     }
 
     // MARK: Cache disque
