@@ -69,7 +69,7 @@ struct PlayerScreen: View {
     @State private var panel: Panel? = nil
     /// 4a : focus explicite sur le premier bouton du menu, et fermeture
     /// automatique apres 8 s sans action.
-    @FocusState private var focusMenu: Bool
+    @FocusState private var focusMenu: MenuID?
     @State private var menuTask: Task<Void, Never>? = nil
     @State private var showKeypad = false
     @State private var sleepTask: Task<Void, Never>? = nil
@@ -228,7 +228,9 @@ struct PlayerScreen: View {
         // des boutons. Un onMoveCommand laisse en place les CONSOMME : c'est
         // pour cela qu'on ne pouvait rien selectionner. Le modificateur
         // n'est donc pose que menu ferme.
-        .modifier(FlechesLecteur(actif: panel == nil && !showKeypad, action: handleMove))
+        .onMoveCommand { direction in
+            handleMove(direction)
+        }
         // 2.50i : OK pendant un film ouvre la barre de lecture, Menu la ferme.
         .onTapGesture {
             guard panel == nil, !showKeypad else { return }
@@ -244,7 +246,14 @@ struct PlayerScreen: View {
     // MARK: Télécommande
 
     private func handleMove(_ direction: MoveCommandDirection) {
-        guard panel == nil, !showKeypad else { return }
+        // 4c : menu ouvert, on deplace NOUS-MEMES le focus d'un bouton a
+        // l'autre. Le moteur de focus de tvOS ne suffisait pas : les fleches
+        // restaient sans effet dans le panneau.
+        if panel != nil {
+            deplacerFocus(direction)
+            return
+        }
+        guard !showKeypad else { return }
 
         // 2.50j : fleche HAUT ouvre le menu de lecture (audio, sous-titres,
         // format, favori). C'est le geste attendu sur une box.
@@ -591,59 +600,58 @@ struct PlayerScreen: View {
                     VStack(alignment: .leading, spacing: 16) {
                         HStack(spacing: 16) {
                             tuile(model.isPlaying ? "Pause" : "Lecture",
-                                  model.isPlaying ? "pause.fill" : "play.fill") {
+                                  model.isPlaying ? "pause.fill" : "play.fill", id: .lecture) {
                                 model.togglePlayPause()
                             }
-                            .focused($focusMenu)
                             if !model.isLive {
-                                tuile("− 30 s", "gobackward.30") { model.seek(by: -30) }
-                                tuile("+ 30 s", "goforward.30") { model.seek(by: 30) }
+                                tuile("− 30 s", "gobackward.30", id: .moins) { model.seek(by: -30) }
+                                tuile("+ 30 s", "goforward.30", id: .plus) { model.seek(by: 30) }
                             }
-                            tuile(library.isFavorite(item.id) ? "Favori ✓" : "Favori", "star") {
+                            tuile(library.isFavorite(item.id) ? "Favori ✓" : "Favori", "star", id: .favori) {
                                 toggleFavorite()
                             }
-                            tuile("Recharger", "arrow.clockwise") { model.reload() }
-                            tuile("Fermer", "xmark") { self.panel = nil }
+                            tuile("Recharger", "arrow.clockwise", id: .recharger) { model.reload() }
+                            tuile("Fermer", "xmark", id: .fermer) { self.panel = nil }
                         }
                         HStack(spacing: 16) {
-                            tuileLarge(sousTitreLabel, "captions.bubble", 380) { basculerSousTitres() }
-                            tuileLarge(audioLabel, "speaker.wave.2", 380) { ouvrirMenu(.audio) }
-                            tuileLarge("Format : \(model.aspect.title)", "rectangle.on.rectangle", 380) {
+                            tuileLarge(sousTitreLabel, "captions.bubble", 380, id: .st) { basculerSousTitres() }
+                            tuileLarge(audioLabel, "speaker.wave.2", 380, id: .audio) { ouvrirMenu(.audio) }
+                            tuileLarge("Format : \(model.aspect.title)", "rectangle.on.rectangle", 380, id: .format) {
                                 model.cycleAspect()
                             }
                         }
                     }
                 case .audio:
                     VStack(spacing: 12) {
-                        ForEach(model.audioTracks) { track in
+                        ForEach(Array(model.audioTracks.enumerated()), id: \.element.id) { index, track in
                             lignePiste(track.label + (track.language.isEmpty ? "" : " · \(track.language)"),
-                                       actif: track.id == model.selectedAudioID) {
+                                       actif: track.id == model.selectedAudioID, id: .piste(index)) {
                                 model.selectAudio(track)
                                 self.panel = nil
                                 model.bumpOSD()
                             }
                         }
-                        lignePiste("Fermer", actif: false) { self.panel = nil }
+                        lignePiste("Fermer", actif: false, id: .fermer) { self.panel = nil }
                     }
                     .frame(width: 720, alignment: .leading)
                 case .subtitles:
                     VStack(spacing: 12) {
                         // Toujours proposer « Desactives » en tete, meme quand
                         // le fichier n'annonce aucune piste.
-                        lignePiste("Desactives", actif: model.selectedSubtitleID == "off") {
+                        lignePiste("Desactives", actif: model.selectedSubtitleID == "off", id: .piste(-1)) {
                             model.selectSubtitle(TrackChoice(id: "off", label: "Desactives", language: ""))
                             self.panel = nil
                             model.bumpOSD()
                         }
-                        ForEach(model.subtitleTracks) { track in
+                        ForEach(Array(model.subtitleTracks.enumerated()), id: \.element.id) { index, track in
                             lignePiste(track.label + (track.language.isEmpty ? "" : " · \(track.language)"),
-                                       actif: track.id == model.selectedSubtitleID) {
+                                       actif: track.id == model.selectedSubtitleID, id: .piste(index)) {
                                 model.selectSubtitle(track)
                                 self.panel = nil
                                 model.bumpOSD()
                             }
                         }
-                        lignePiste("Fermer", actif: false) { self.panel = nil }
+                        lignePiste("Fermer", actif: false, id: .fermer) { self.panel = nil }
                     }
                     .frame(width: 720, alignment: .leading)
                 }
@@ -706,12 +714,58 @@ struct PlayerScreen: View {
         }
     }
 
+    /// Identifiants de focus du menu : un par bouton.
+    enum MenuID: Hashable {
+        case lecture, moins, plus, favori, recharger, fermer, st, audio, format, piste(Int)
+    }
+
+    /// Ordre des boutons du panneau courant (navigation lineaire).
+    private func idsMenu() -> [MenuID] {
+        switch panel {
+        case .controls:
+            var ids: [MenuID] = [.lecture]
+            if !model.isLive { ids += [.moins, .plus] }
+            ids += [.favori, .recharger, .fermer, .st, .audio, .format]
+            return ids
+        case .audio:
+            return model.audioTracks.indices.map { MenuID.piste($0) } + [.fermer]
+        case .subtitles:
+            return [.piste(-1)] + model.subtitleTracks.indices.map { MenuID.piste($0) } + [.fermer]
+        case .none:
+            return []
+        }
+    }
+
+    private func deplacerFocus(_ direction: MoveCommandDirection) {
+        let ids = idsMenu()
+        guard !ids.isEmpty else { return }
+        let courant = focusMenu.flatMap { ids.firstIndex(of: $0) } ?? 0
+        var suivant = courant
+        switch direction {
+        case .left, .up: suivant = max(0, courant - 1)
+        case .right, .down: suivant = min(ids.count - 1, courant + 1)
+        default: break
+        }
+        focusMenu = ids[suivant]
+        let nom: String
+        switch direction {
+        case .up: nom = "haut"
+        case .down: nom = "bas"
+        case .left: nom = "gauche"
+        default: nom = "droite"
+        }
+        Diagnostics.shared.menu("focus \(suivant + 1)/\(ids.count) · touche \(nom) · audio \(model.audioTracks.count) · sous-titres \(model.subtitleTracks.count)")
+        relancerFermetureAuto()
+    }
+
     /// 4a/4c : ouvre le menu, donne le focus au premier bouton et arme la
     /// fermeture automatique de 8 s.
     private func ouvrirMenu(_ p: Panel) {
         panel = p
         Diagnostics.shared.menu("ouvert · audio \(model.audioTracks.count) · sous-titres \(model.subtitleTracks.count)")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { focusMenu = true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+            focusMenu = p == .controls ? .lecture : .piste(p == .subtitles ? -1 : 0)
+        }
         relancerFermetureAuto()
     }
 
@@ -738,7 +792,7 @@ struct PlayerScreen: View {
     }
 
     /// Tuile carree de la rangee 1 : largeur fixe, texte jamais coupe.
-    private func tuile(_ label: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+    private func tuile(_ label: String, _ symbol: String, id: MenuID, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 8) {
                 Image(systemName: symbol).font(.system(size: 30, weight: .semibold))
@@ -747,10 +801,11 @@ struct PlayerScreen: View {
             .frame(width: 210, height: 108)
         }
         .buttonStyle(.card)
+        .focused($focusMenu, equals: id)
     }
 
     /// Tuile large de la rangee 2 : « Sous-titres : desactives », « Audio : FR ».
-    private func tuileLarge(_ label: String, _ symbol: String, _ width: CGFloat,
+    private func tuileLarge(_ label: String, _ symbol: String, _ width: CGFloat, id: MenuID,
                             action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 14) {
@@ -762,10 +817,11 @@ struct PlayerScreen: View {
             .frame(width: width, height: 84)
         }
         .buttonStyle(.card)
+        .focused($focusMenu, equals: id)
     }
 
     /// Ligne de choix (piste audio / sous-titre) avec la coche a droite.
-    private func lignePiste(_ label: String, actif: Bool, action: @escaping () -> Void) -> some View {
+    private func lignePiste(_ label: String, actif: Bool, id: MenuID, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 14) {
                 Text(label).font(.system(size: 23, weight: .medium)).lineLimit(1)
@@ -778,6 +834,7 @@ struct PlayerScreen: View {
             .frame(maxWidth: .infinity)
         }
         .buttonStyle(.card)
+        .focused($focusMenu, equals: id)
     }
 
     private func errorOverlay(_ message: String) -> some View {
@@ -987,22 +1044,6 @@ struct PlayerScreen: View {
                     onClose()
                 }
             }
-        }
-    }
-}
-
-/// Applique onMoveCommand seulement quand le lecteur doit gerer les fleches.
-/// Menu ouvert, on ne l'applique pas du tout : le focus circule entre les
-/// boutons au lieu d'etre avale par le lecteur.
-struct FlechesLecteur: ViewModifier {
-    let actif: Bool
-    let action: (MoveCommandDirection) -> Void
-
-    func body(content: Content) -> some View {
-        if actif {
-            content.onMoveCommand(perform: action)
-        } else {
-            content
         }
     }
 }
