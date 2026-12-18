@@ -32,6 +32,8 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     /// mises en tampon d'une session à l'autre.
     static private(set) var liveCaching = 700
     private static var tampons: [Date] = []
+    /// D6 : raison du dernier changement de palier.
+    static private(set) var raison = "depart 700 ms"
 
     /// D2 : plus de 2 mises en tampon en 30 s et le cache réseau monte de
     /// 300 ms, jusqu'à 1 500 ms. Valeur mémorisée par appareil.
@@ -41,6 +43,7 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         tampons.append(now)
         if tampons.count > 2, liveCaching < 1500 {
             liveCaching = min(1500, liveCaching + 300)
+            raison = "montee a \(liveCaching) ms (\(tampons.count) tampons/30 s)"
             UserDefaults.standard.set(liveCaching, forKey: "vlcCacheMs")
         }
     }
