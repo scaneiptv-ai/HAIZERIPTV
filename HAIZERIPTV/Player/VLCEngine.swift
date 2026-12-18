@@ -160,9 +160,7 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         // refusent un client qui ne s'annonce pas comme VLC.
         let agent = headers["User-Agent"] ?? "VLC/3.0.20 LibVLC/3.0.20"
         media.addOption(":http-user-agent=\(agent)")
-        // 2.51 : decodage materiel (HDR10 / HEVC) pour les fichiers ouverts
-        // par libVLC, au lieu d'un decodage logiciel ecreme.
-        media.addOption(":avcodec-hw=any")
+
         // 5e : reprise par l'option de demarrage de VLC (plus fiable qu'un
         // seek apres la premiere image sur un MKV en HTTP).
         if !live, startAt > 3 {
