@@ -1308,7 +1308,7 @@ struct StalkerService {
         // Séries : si le portail ignore sortby=added et ne rend rien, on
         // revient à sortby=number et le diag l'indique.
         if rows.isEmpty, type == "series", !forceNumber, page == 1 {
-            var secours = await page(type: type, genre: genre, page: page,
+            var secours = await self.page(type: type, genre: genre, page: page,
                                      genreName: genreName, search: search, forceNumber: true)
             secours.sortby = "number"
             return secours
