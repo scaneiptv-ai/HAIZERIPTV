@@ -1393,7 +1393,7 @@ struct StalkerService {
         async let genresTask = liveGenres(token: token, endpoint: endpoint)
         let url = "\(endpoint)?type=itv&action=get_all_channels&force_ch_link_check=&JsHttpRequest=1-xml&token=\(enc(token))"
         let probe = try? await Http.probe(fresh(url), headers: headers)
-        let noms = await genresTask
+        let (noms, ordreGenres) = await genresTask
         guard let probe else { return load }
         load.bytes = probe.data.count
         load.gzip = probe.gzip
@@ -1437,20 +1437,26 @@ struct StalkerService {
         }
         load.groupMs = Date().timeIntervalSince(t1) * 1000
         load.genreNames = noms
+        load.genreOrder = ordreGenres
         return load
     }
 
-    private func liveGenres(token: String, endpoint: String) async -> [String: String] {
+    private func liveGenres(token: String, endpoint: String) async -> (noms: [String: String], ordre: [String]) {
         var noms: [String: String] = [:]
+        var ordre: [String] = []
         if let js = try? await call("get_genres", token: token, endpoint: endpoint) {
             let list = (js["js"] as? [[String: Any]]) ?? (js as? [[String: Any]]) ?? []
             for entry in list {
                 let id = entry.string("id")
                 let title = entry.string("title")
-                if !id.isEmpty, !title.isEmpty { noms[id] = cleanName(title).uppercased() }
+                guard !id.isEmpty, !title.isEmpty else { continue }
+                let nom = cleanName(title).uppercased()
+                noms[id] = nom
+                // 2.51 : ordre exact de get_genres, celui de la box.
+                if !ordre.contains(nom) { ordre.append(nom) }
             }
         }
-        return noms
+        return (noms, ordre)
     }
 
     /// Les trois requêtes d'accompagnement d'une catégorie VOD/séries,
