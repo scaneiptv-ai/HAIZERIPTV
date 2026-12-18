@@ -12,12 +12,9 @@ struct DebugOverlay: View {
 
     /// 2.50 : le diagnostic se masque. Il reste disponible via
     /// Réglages → « Afficher le diagnostic » pour les prochaines mesures.
-    private var visible: Bool {
-        // 2.51 : le diag est necessaire pour prouver les blocs. Il se masque
-        // dans Reglages des que tout est valide.
-        if UserDefaults.standard.object(forKey: "diagVisible") == nil { return true }
-        return UserDefaults.standard.bool(forKey: "diagVisible")
-    }
+    /// Masque par defaut : plus rien a l'ecran. Reactivable dans
+    /// Reglages -> « Afficher le diagnostic ».
+    private var visible: Bool { UserDefaults.standard.bool(forKey: "diagVisible") }
 
     var body: some View {
         if visible {
