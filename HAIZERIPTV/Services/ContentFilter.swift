@@ -36,7 +36,13 @@ enum LiveLanguageFilter {
         "algerie", "algeria", "tunisie", "tunisia", "egypte", "egypt", "saoudi", "saudi", "ksa",
         "emirat", "emirates", "uae", "dubai", "abu dhabi", "qatar", "koweit", "kuwait", "bahrein",
         "bahrain", "oman", "liban", "lebanon", "syrie", "syria", "irak", "iraq", "jordanie",
-        "jordan", "yemen", "palestine", "mauritanie", "soudan", "sudan", "mbc"
+        "jordan", "yemen", "palestine", "mauritanie", "soudan", "sudan", "mbc",
+        // 2.45 : bouquets arabes dont le nom ne dit pas le pays.
+        "ar", "arab", "bein", "osn", "shahid", "rotana", "jazeera", "arabiya",
+        "alkass", "ssc", "ad sport", "dubai", "abu dhabi", "lbc", "otv",
+        "al manar", "mayadeen", "ennahar", "echorouk", "nessma", "hannibal",
+        "watania", "samira", "tamazight", "canal algerie", "elhiwar", "chada",
+        "zitouna", "mosaique", "telvza", "assadissa", "aflam", "cinema ar"
     ]
 
     /// Marqueurs français (langue, pays, bouquets).
@@ -45,7 +51,12 @@ enum LiveLanguageFilter {
         "switzerland", "swiss", "canada", "quebec", "québec", "luxembourg", "monaco",
         "cote d ivoire", "côte d ivoire", "senegal", "sénégal", "cameroun", "congo", "madagascar",
         "togo", "benin", "bénin", "burkina", "mali", "guinee", "guinée", "niger", "tchad",
-        "gabon", "burundi", "rwanda", "djibouti", "haiti", "haïti", "canal plus"
+        "gabon", "burundi", "rwanda", "djibouti", "haiti", "haïti", "canal plus",
+        // 2.45 : chaînes françaises reconnaissables sans le mot « France ».
+        "tf1", "france 2", "france 3", "france 4", "france 5", "franceinfo",
+        "m6", "rmc", "bfm", "cnews", "lci", "arte", "tmc", "w9", "cstar",
+        "gulli", "tv5", "rtl", "europe 1", "francetv", "canal", "paris premiere",
+        "comedy", "serie club", "ushuaia", "rmc story", "rmc decouverte"
     ]
 
     /// Mots de langue étrangère : appliqués au nom ET à la catégorie.
@@ -157,5 +168,24 @@ enum LiveLanguageFilter {
 
         // Aucun indice : on garde la chaîne.
         return true
+    }
+
+    /// 2.45 : liste **blanche** pour le direct, à la demande.
+    ///
+    /// On ne garde que le monde arabe et les bouquets français ; tout le reste
+    /// est écarté, y compris les chaînes sans aucun indice de pays (c''est le
+    /// but : « supprime tous les autres pays »). Les films et séries ne
+    /// passent pas par ici : leur nom ne dit presque jamais le pays.
+    static func keepStrict(_ item: MediaItem) -> Bool {
+        let lower = (item.name + " " + item.category).lowercased()
+        if containsArabic(lower) { return true }
+
+        let flat = lower.replacingOccurrences(of: "-", with: " ")
+            .replacingOccurrences(of: "_", with: " ")
+        let words = Set(flat.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init))
+
+        if french.match(words: words, flat: flat) { return true }
+        if arabic.match(words: words, flat: flat) { return true }
+        return false
     }
 }
