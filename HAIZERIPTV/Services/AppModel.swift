@@ -406,6 +406,10 @@ final class AppModel: ObservableObject {
     /// liste des catégories.
     private func commitLive(_ chaines: [MediaItem], source: SourceConfig,
                             settings: AppSettings) async {
+        // 2.48 B4 : le filtre pays s'applique ICI, avant l'écriture sur le
+        // disque : on ne met en cache que les catégories gardées.
+        let gardees = chaines.filter { CountryFilter.keep(category: $0.category) }
+        let chaines = gardees
         CatalogCache.save(chaines, for: source.id, complete: true)
         publish(chaines, source: source)
         sourceCache[source.id] = chaines
