@@ -598,6 +598,13 @@ struct PlayerScreen: View {
                     .frame(width: 720, alignment: .leading)
                 case .subtitles:
                     VStack(spacing: 12) {
+                        // Toujours proposer « Desactives » en tete, meme quand
+                        // le fichier n'annonce aucune piste.
+                        lignePiste("Desactives", actif: model.selectedSubtitleID == "off") {
+                            model.selectSubtitle(TrackChoice(id: "off", label: "Desactives", language: ""))
+                            self.panel = nil
+                            model.bumpOSD()
+                        }
                         ForEach(model.subtitleTracks) { track in
                             lignePiste(track.label + (track.language.isEmpty ? "" : " · \(track.language)"),
                                        actif: track.id == model.selectedSubtitleID) {
