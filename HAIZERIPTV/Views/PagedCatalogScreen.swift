@@ -246,7 +246,7 @@ struct PagedCatalogScreen: View {
             await withTaskGroup(of: Void.self) { group in
                 for genre in tranche {
                     group.addTask(priority: .utility) {
-                        if let disque = PagedCatalog.diskPage(source: source.id,
+                        if let disque = await PagedCatalog.diskPage(source: source.id,
                                                              type: kind == .series ? "series" : "vod",
                                                              genre: genre.id, page: 1,
                                                              lifetime: 12 * 3600) {
