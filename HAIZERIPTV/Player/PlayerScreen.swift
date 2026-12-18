@@ -1002,22 +1002,36 @@ struct PlayerScreen: View {
         epgNext = item.nextProgram
         epgStart = item.epgStart
         epgEnd = item.epgEnd
-        guard item.kind == .live, item.xtreamID > 0 else { return }
+        guard item.kind == .live else { return }
         let sourceID = item.sourceID
         let streamID = item.xtreamID
+        let channelID = item.id.hasPrefix("stk-") ? String(item.id.dropFirst(4)) : item.id
         epgTask = Task { @MainActor in
-            guard let source = SettingsStoreRef.source(for: sourceID), source.kind == .xtream else { return }
-            let service = XtreamService(source: source)
+            guard let source = SettingsStoreRef.source(for: sourceID) else { return }
             while !Task.isCancelled {
-                let info = await service.epg(streamID: streamID)
-                if Task.isCancelled { return }
-                if !info.current.isEmpty {
-                    epgCurrent = info.current
-                    epgNext = info.next
-                    epgStart = info.start
-                    epgEnd = info.end
+                // 2.51 : Xtream a player_api, Stalker a get_short_epg. On
+                // interroge le bon service selon la source au lieu de
+                // n'en traiter qu'un seul.
+                if source.kind == .xtream, streamID > 0 {
+                    let info = await XtreamService(source: source).epg(streamID: streamID)
+                    if Task.isCancelled { return }
+                    if !info.current.isEmpty {
+                        epgCurrent = info.current
+                        epgNext = info.next
+                        epgStart = info.start
+                        epgEnd = info.end
+                    }
+                } else if source.kind == .stalker {
+                    let info = await StalkerService(source: source).epg(channelID: channelID)
+                    if Task.isCancelled { return }
+                    if !info.current.isEmpty {
+                        epgCurrent = info.current
+                        epgNext = info.next
+                        epgStart = info.start
+                        epgEnd = info.end
+                    }
                 }
-                try? await Task.sleep(nanoseconds: 90_000_000_000)
+                try? await Task.sleep(nanoseconds: 120_000_000_000)
             }
         }
     }
