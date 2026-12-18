@@ -67,6 +67,10 @@ struct PlayerScreen: View {
     var onResolveFresh: () async -> [String] = { [] }
 
     @State private var panel: Panel? = nil
+    /// 4a : focus explicite sur le premier bouton du menu, et fermeture
+    /// automatique apres 8 s sans action.
+    @FocusState private var focusMenu: Bool
+    @State private var menuTask: Task<Void, Never>? = nil
     @State private var showKeypad = false
     @State private var sleepTask: Task<Void, Never>? = nil
     @State private var epgTask: Task<Void, Never>? = nil
@@ -190,6 +194,7 @@ struct PlayerScreen: View {
             model.stop()
             NotificationCenter.default.post(name: .haizerPlayerClosed, object: nil)
         }
+        .onChange(of: focusMenu) { _, _ in relancerFermetureAuto() }
         .onExitCommand {
             if panel != nil { panel = nil } else { onClose() }
         }
@@ -221,7 +226,7 @@ struct PlayerScreen: View {
         // format, favori). C'est le geste attendu sur une box.
         if direction == .up {
             model.showOSD = false
-            panel = .controls
+            ouvrirMenu(.controls)
             return
         }
 
@@ -565,6 +570,7 @@ struct PlayerScreen: View {
                                   model.isPlaying ? "pause.fill" : "play.fill") {
                                 model.togglePlayPause()
                             }
+                            .focused($focusMenu)
                             if !model.isLive {
                                 tuile("− 30 s", "gobackward.30") { model.seek(by: -30) }
                                 tuile("+ 30 s", "goforward.30") { model.seek(by: 30) }
@@ -577,7 +583,7 @@ struct PlayerScreen: View {
                         }
                         HStack(spacing: 16) {
                             tuileLarge(sousTitreLabel, "captions.bubble", 380) { basculerSousTitres() }
-                            tuileLarge(audioLabel, "speaker.wave.2", 380) { self.panel = .audio }
+                            tuileLarge(audioLabel, "speaker.wave.2", 380) { ouvrirMenu(.audio) }
                             tuileLarge("Format : \(model.aspect.title)", "rectangle.on.rectangle", 380) {
                                 model.cycleAspect()
                             }
@@ -673,6 +679,24 @@ struct PlayerScreen: View {
         case .controls: return "Options de lecture"
         case .audio: return "Piste audio"
         case .subtitles: return "Sous-titres"
+        }
+    }
+
+    /// 4a/4c : ouvre le menu, donne le focus au premier bouton et arme la
+    /// fermeture automatique de 8 s.
+    private func ouvrirMenu(_ p: Panel) {
+        panel = p
+        Diagnostics.shared.menu("ouvert · audio \(model.audioTracks.count) · sous-titres \(model.subtitleTracks.count)")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { focusMenu = true }
+        relancerFermetureAuto()
+    }
+
+    private func relancerFermetureAuto() {
+        menuTask?.cancel()
+        menuTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 8_000_000_000)
+            guard !Task.isCancelled else { return }
+            self.panel = nil
         }
     }
 
