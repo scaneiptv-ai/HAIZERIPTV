@@ -523,7 +523,7 @@ final class AppModel: ObservableObject {
         // « Tout afficher » les retrouve.
         // 2.51 : on evalue le filtre PAR CATEGORIE (quelques dizaines) et non
         // par chaine (12 196) : c'est ce qui prenait une dizaine de secondes.
-        let gardees: [MediaItem]
+        var gardees: [MediaItem]
         if CountryFilter.isEnabled {
             var autorisees = Set<String>()
             for categorie in Set(chaines.map { $0.category }) where CountryFilter.keep(category: categorie) {
