@@ -607,7 +607,7 @@ final class AppModel: ObservableObject {
             // onglets Films et Séries. Toute la VOD est donc gardée, sans
             // limite, comme demandé.
             return list.filter { item in
-                item.kind == .live ? LiveLanguageFilter.keepStrict(item) : true
+                item.kind == .live ? LiveLanguageFilter.keep(item) : true
             }
         }.value
     }
