@@ -1384,12 +1384,37 @@ struct StalkerService {
 
     /// Session utilisable tout de suite : le jeton déjà connu évite un
     /// handshake supplémentaire à chaque page.
+    /// 2.67 : handshake brut par URLSession, identique a la requete qui
+    /// renvoie {"js":{"token":"…"}}. Secours quand la couche Http echoue.
+    func sessionBrute() async -> (String, String)? {
+        let mac = source.mac.trimmingCharacters(in: .whitespaces).uppercased()
+        guard !mac.isEmpty else { return nil }
+        let ck = "mac=" + mac.replacingOccurrences(of: ":", with: "%3A") + "; stb_lang=fr; timezone=Europe%2FParis; adid=328121453f12d30681f6beb6692575d5"
+        for ep in endpoints {
+            guard let url = URL(string: ep + "?type=stb&action=handshake&prehash=0&JsHttpRequest=1-xml") else { continue }
+            var req = URLRequest(url: url)
+            req.timeoutInterval = 12
+            req.setValue("Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 (KHTML, like Gecko) MAG200 stbapp ver: 2 rev: 250 Safari/533.3", forHTTPHeaderField: "User-Agent")
+            req.setValue("Model: MAG270; Link: WiFi", forHTTPHeaderField: "X-User-Agent")
+            req.setValue(ck, forHTTPHeaderField: "Cookie")
+            guard let (data, rep) = try? await URLSession.shared.data(for: req),
+                  (rep as? HTTPURLResponse)?.statusCode == 200,
+                  let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let js = j["js"] as? [String: Any],
+                  let tok = js["token"] as? String, !tok.isEmpty else { continue }
+            Self.remember(token: tok, endpoint: ep, for: source.id)
+            return (tok, ep)
+        }
+        return nil
+    }
+
     func session() async -> (token: String, endpoint: String)? {
         let endpoint = Self.endpointCache[source.id] ?? endpoints[0]
         var token = Self.tokenCache[source.id] ?? ""
         if token.isEmpty {
             token = (try? await handshake(endpoint: endpoint)) ?? ""
         }
+        if token.isEmpty, let brute = await sessionBrute(), !brute.0.isEmpty { return brute }
         guard !token.isEmpty else { return nil }
         Self.endpointCache[source.id] = endpoint
         return (token, endpoint)
