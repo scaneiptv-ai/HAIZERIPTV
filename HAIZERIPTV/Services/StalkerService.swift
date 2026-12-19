@@ -253,7 +253,7 @@ struct StalkerService {
         var headers = StalkerService(source: source).baseHeaders
         if !token.isEmpty {
             headers["Authorization"] = "Bearer \(token)"
-            headers["Cookie"] = "mac=\(source.mac.trimmingCharacters(in: .whitespaces).uppercased()); stb_lang=fr; timezone=Europe/Paris; token=\(token)"
+            headers["Cookie"] = "mac=\(source.mac.trimmingCharacters(in: .whitespaces).uppercased()); stb_lang=fr; timezone=Europe/Paris; adid=328121453f12d30681f6beb6692575d5; token=\(token)"
         }
         return headers
     }
@@ -656,10 +656,10 @@ struct StalkerService {
         var url: String
         if id.isEmpty {
             url = "\(endpoint)?type=\(type)&action=\(action)&cmd=\(enc(cmd))"
-                + "&series=0&forced_storage=&disable_ad=0&download=0&force_ch_link_check=0"
+                + "&series=0&forced_storage=&disable_ad=0&download=0&force_ch_link_check="
         } else {
             url = "\(endpoint)?type=\(type)&action=\(action)&id=\(enc(id))"
-                + "&cat_id=&series=&forced_storage=&disable_ad=0&download=0&force_ch_link_check=0"
+                + "&cat_id=&series=&forced_storage=&disable_ad=0&download=0&force_ch_link_check="
         }
         url += "&JsHttpRequest=1-xml&token=\(enc(token))"
 
