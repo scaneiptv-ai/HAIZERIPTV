@@ -10,7 +10,7 @@ struct GeneralSettingsView: View {
 
     @State private var filtrePays = CountryFilter.isEnabled
     @State private var diagVisible = UserDefaults.standard.bool(forKey: "diagAffiche")
-    @State private var precharge: Bool = UserDefaults.standard.object(forKey: "prefetchLinks") == nil
+    @State private var testEnCours = false`r`n    @State private var resultatTest: String? = nil`r`n    @State private var precharge: Bool = UserDefaults.standard.object(forKey: "prefetchLinks") == nil
         || UserDefaults.standard.bool(forKey: "prefetchLinks")
 
     var body: some View {
@@ -55,6 +55,25 @@ struct GeneralSettingsView: View {
                         }
                     }
 
+                    section("TEST PORTAIL") {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Button {
+                                guard let source = settings.activeSource else { return }
+                                testEnCours = true
+                                Task { @MainActor in
+                                    resultatTest = await StalkerService(source: source).testerPortail()
+                                    testEnCours = false
+                                }
+                            } label: {
+                                Text(testEnCours ? "Test en cours..." : "Tester ce portail")
+                            }
+                            if let resultatTest {
+                                Text(resultatTest)
+                                    .font(.system(size: 18))
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
                     section("FILTRES") {
                         // B5 / D7 : deux réglages qui changent vraiment le
                         // comportement, avec la valeur courante affichée.
