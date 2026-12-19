@@ -172,13 +172,8 @@ struct Sources2: View {
             }
         } else {
             let rang = index - settings.sources.count
-            let titre: String
-            let symbole: String
-            switch rang {
-            case 0: titre = "Ajouter une source"; symbole = "plus.circle.fill"
-            case 1: titre = "Actualiser"; symbole = "arrow.clockwise"
-            default: titre = "Retour"; symbole = "chevron.left"
-            }
+            let titre = rang == 0 ? "Ajouter une source" : (rang == 1 ? "Actualiser" : "Retour")
+            let symbole = rang == 0 ? "plus.circle.fill" : (rang == 1 ? "arrow.clockwise" : "chevron.left")
             rangeeSelectionnable(actif: actif) {
                 HStack(spacing: 14) {
                     Image(systemName: symbole)
