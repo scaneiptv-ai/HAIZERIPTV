@@ -44,6 +44,8 @@ final class GenreStore: ObservableObject {
         // recu = affiche.
         let rapport = CountryFilter.report(frais.map { $0.name })
         Diagnostics.shared.catalogPage("\(type) : recu \(frais.count) · affiche \(genres.count) · \(rapport)")
+        // 2.55 : si le filtre pays vide la liste des genres, on garde tout.
+        if genres.isEmpty { genres = frais.map { PortalGenre(id: $0.id, name: $0.name) } }
         ready = true
         writeCache(source: source, type: type)
     }
