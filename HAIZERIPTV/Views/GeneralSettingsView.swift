@@ -10,7 +10,9 @@ struct GeneralSettingsView: View {
 
     @State private var filtrePays = CountryFilter.isEnabled
     @State private var diagVisible = UserDefaults.standard.bool(forKey: "diagAffiche")
-    @State private var testEnCours = false`r`n    @State private var resultatTest: String? = nil`r`n    @State private var precharge: Bool = UserDefaults.standard.object(forKey: "prefetchLinks") == nil
+    @State private var testEnCours = false
+    @State private var resultatTest: String? = nil
+    @State private var precharge: Bool = UserDefaults.standard.object(forKey: "prefetchLinks") == nil
         || UserDefaults.standard.bool(forKey: "prefetchLinks")
 
     var body: some View {
