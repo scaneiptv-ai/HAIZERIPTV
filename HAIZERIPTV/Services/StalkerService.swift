@@ -105,7 +105,7 @@ struct StalkerService {
             "X-User-Agent": "Model: MAG270; Link: WiFi",
             "Referer": "\(base)/c/",
             "Accept": "*/*",
-            "Cookie": "mac=\(macAddress.replacingOccurrences(of: ":", with: "%3A")); stb_lang=fr; timezone=Europe/Paris",
+            "Cookie": "mac=\(macAddress.replacingOccurrences(of: ":", with: "%3A")); stb_lang=fr; timezone=Europe/Paris; adid=328121453f12d30681f6beb6692575d5",
             // Le portail est derrière un proxy qui met les réponses en cache
             // (« Cache-Control: public, max-age=1200 » côté serveur). Une réponse
             // vide mise en cache est ensuite resservie à tout le monde, ce qui
