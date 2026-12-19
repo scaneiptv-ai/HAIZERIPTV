@@ -1,47 +1,56 @@
 import SwiftUI
 
-/// Palette et metriques du nouveau design (v2).
+/// Palette et metriques validees de HAIZER IPTV 2.
 ///
-/// Valeurs relevees sur les photos de reference, corrigees de l'ecart
-/// habituel d'une photo de television (±10 %). Toutes les vues v2 lisent
-/// ces constantes : une seule source de verite pour les couleurs.
+/// Reproduit la maquette validee : panneau de verre bleu pose juste
+/// au-dessus des tuiles, curseur cyan + liseré violet, accent or.
 enum Theme2 {
 
-    // Fond : degrade diagonal du bleu nuit au bleu vif.
-    static let fondHaut = Color(hex: 0x0A2380)
-    static let fondBas = Color(hex: 0x1C4BD8)
+    // Panneau
+    static let panneauHaut = Color(hex: 0x12306E)
+    static let panneauBas = Color(hex: 0x0B1C46)
+    static let bordPanneau = Color(hex: 0x82B9FF).opacity(0.5)
 
-    /// Panneau de categories : bleu profond legerement translucide.
-    static let panneau = Color(hex: 0x123A9E).opacity(0.92)
-
-    /// Ligne de categorie au repos.
-    static let ligne = Color(hex: 0x1B45B4).opacity(0.85)
-    /// Ligne selectionnee : fond blanc, texte bleu fonce.
-    static let ligneActive = Color(hex: 0xF5F8FF)
-    static let texteSurActive = Color(hex: 0x0B2A6B)
-
+    // Lignes
+    static let ligneFond = Color.white.opacity(0.05)
+    static let ligneBord = Color(hex: 0x96BEF5).opacity(0.22)
+    static let ligneActiveFond = Color(hex: 0x123060)
     static let texte = Color.white
-    static let texteSecondaire = Color(hex: 0xA9BFEA)
-    static let etoile = Color(hex: 0xA9BFEA)
+    static let texteSecondaire = Color(hex: 0xCBDCF8)
 
-    // Metriques : exprimees en points pour une scene 1920x1080.
-    static let rayonPanneau: CGFloat = 14
-    static let rayonLigne: CGFloat = 8
-    static let rayonTuile: CGFloat = 12
+    // Curseur
+    static let curseurCyan = Color(hex: 0x78E2FF)
+    static let curseurViolet = Color(hex: 0xA078FF)
+    static let accentOr = Color(hex: 0xFFC62A)
+
+    // Metriques (scene 1920 x 1080)
+    static let largeurPanneau: CGFloat = 680
     static let hauteurLigne: CGFloat = 56
-    static let ecartLigne: CGFloat = 6
-    static let largeurPanneau: CGFloat = 730
+    static let ecartLigne: CGFloat = 8
+    static let margePanneau: CGFloat = 10
+    static let rayonPanneau: CGFloat = 16
+    static let rayonLigne: CGFloat = 10
+    static let ecartPanneauTuiles: CGFloat = 26
+
+    static let largeurTuile: CGFloat = 540
+    static let hauteurTuile: CGFloat = 206
+    static let ecartTuile: CGFloat = 30
+    static let rayonTuile: CGFloat = 14
 
     static let policeLigne: CGFloat = 21
-    static let policePetit: CGFloat = 14
-    static let policeTitre: CGFloat = 26
+    static let policeTuile: CGFloat = 34
 
     static var fond: some View {
-        LinearGradient(
-            colors: [fondHaut, fondBas],
-            startPoint: .topLeading,
-            endPoint: .bottomTrailing
-        )
+        ZStack {
+            Image("AccueilFond")
+                .resizable()
+                .scaledToFill()
+            LinearGradient(
+                colors: [Color.black.opacity(0.30), Color(hex: 0x0A1A3C).opacity(0.45)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        }
         .ignoresSafeArea()
     }
 }
