@@ -407,6 +407,25 @@ struct StalkerService {
         return nil
     }
 
+    /// 2.65 : test direct du portail, affiche dans Reglages. Reproduit
+    /// exactement la requete qui renvoie 7827 chaines en dehors de l'app.
+    func testerPortail() async -> String {
+        let t0 = Date()
+        guard let (token, endpoint) = await session() else {
+            return "ECHEC handshake : aucune session (MAC refuse ?)"
+        }
+        let ms = Int(Date().timeIntervalSince(t0) * 1000)
+        let url = "\(endpoint)?type=itv&action=get_all_channels&force_ch_link_check=&JsHttpRequest=1-xml&token=\(enc(token))"
+        guard let body = try? await Http.text(fresh(url), headers: authHeaders(token, endpoint: endpoint)) else {
+            return "handshake OK (\(ms) ms) mais get_all_channels : aucune reponse"
+        }
+        var total = "absent"
+        if let d = body.data(using: .utf8), let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
+            if let js = j["js"] as? [String: Any], let v = js["total_items"] { total = "\(v)" }
+            else if let js = j["js"] as? [[String: Any]] { total = "\(js.count) (tableau)" }
+        }
+        return "handshake \(ms) ms · \(body.utf8.count) o · total_items=\(total) · \(endpoint)"
+    }
     private func channels(token: String, endpoint: String) async throws -> [MediaItem] {
         var genres: [String: String] = [:]
         if let js = try? await call("get_genres", token: token, endpoint: endpoint) {
