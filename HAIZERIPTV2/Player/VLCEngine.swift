@@ -344,6 +344,25 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
 /// aucune erreur de compilation, et un message explicite à l'écran.
 final class VLCEngine: NSObject, ObservableObject {
 
+    // 2.69 : membres attendus par PlayerModel quand libVLC est absent.
+    struct Piste: Identifiable, Hashable {
+        let id: Int32
+        let nom: String
+    }
+
+    static private(set) var liveCaching = 700
+    static private(set) var raison = "sans libVLC"
+    static func noteBuffering() {}
+
+    @Published private(set) var pistesAudio: [Piste] = []
+    @Published private(set) var pistesSousTitres: [Piste] = []
+    @Published private(set) var audioActif: Int32 = 0
+    @Published private(set) var sousTitreActif: Int32 = -1
+    @Published private(set) var stalls = 0
+
+    func choisirAudio(_ index: Int32) {}
+    func choisirSousTitre(_ index: Int32) {}
+
     static let shared = VLCEngine()
 
     @Published var isPlaying = false
