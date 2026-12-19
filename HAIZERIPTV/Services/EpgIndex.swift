@@ -90,8 +90,8 @@ enum EpgIndex {
         let dernier = derniere[source.id]
         let deja = dernier.map { Date().timeIntervalSince($0) < validite } ?? false
         verrou.unlock()
-        if !forcer, deja, let connu = EpgLive.shared.indexExistant() {
-            return (connu, EpgLive.shared.mesuresIndex)
+        if !forcer, deja, let connu = await EpgLive.shared.indexExistant() {
+            return (connu, await EpgLive.shared.mesuresIndex)
         }
         if !forcer, let (index, mesures) = lireDisque(source) {
             return (index, mesures)
