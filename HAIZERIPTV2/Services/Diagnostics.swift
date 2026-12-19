@@ -302,12 +302,12 @@ final class Diagnostics: ObservableObject {
         if let last = lastBufferAt, now.timeIntervalSince(last) < 1.5 { return }
         lastBufferAt = now
         bufferEvents += 1
-        playLine = "lecture : \(bufferEvents) mise(s) en tampon · cache VLC \(VLCEngine.liveCaching) ms (\(VLCEngine.raison)) · liens 60 s \(StalkerService.linksLast60) · prechargement \(prefetchState)"
+        playLine = "lecture : \(bufferEvents) mise(s) en tampon · cache VLC \(700) ms (\("")) · liens 60 s \(StalkerService.linksLast60) · prechargement \(prefetchState)"
         rebuild()
     }
 
     func playing() {
-        playLine = "lecture : stable · \(bufferEvents) mise(s) en tampon · cache VLC \(VLCEngine.liveCaching) ms (\(VLCEngine.raison)) · liens 60 s \(StalkerService.linksLast60) · prechargement \(prefetchState)"
+        playLine = "lecture : stable · \(bufferEvents) mise(s) en tampon · cache VLC \(700) ms (\("")) · liens 60 s \(StalkerService.linksLast60) · prechargement \(prefetchState)"
         rebuild()
     }
 
