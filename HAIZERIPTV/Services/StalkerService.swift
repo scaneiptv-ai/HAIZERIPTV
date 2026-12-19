@@ -102,7 +102,7 @@ struct StalkerService {
     private var baseHeaders: [String: String] {
         [
             "User-Agent": "Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 (KHTML, like Gecko) MAG200 stbapp ver: 2 rev: 250 Safari/533.3",
-            "X-User-Agent": "Model: MAG250; Link: WiFi",
+            "X-User-Agent": "Model: MAG270; Link: WiFi",
             "Referer": "\(base)/c/",
             "Accept": "*/*",
             "Cookie": "mac=\(macAddress); stb_lang=fr; timezone=Europe/Paris",
@@ -205,7 +205,7 @@ struct StalkerService {
         Self.remember(token: token, endpoint: target, for: source.id)
         // Le profil active la session : sans lui, la liste peut rester vide.
         _ = try? await Http.text(
-            fresh("\(target)?type=stb&action=get_profile&hd=1&ver=ImageDescription%3A%200.2.18-r23-250&num_banks=2&sn=\(serialNumber)&stb_type=MAG250&client_type=STB&image_version=218&video_out=hdmi&device_id=\(serialNumber)&device_id2=\(serialNumber)&signature=\(signature)&auth_second_step=1&hw_version=1.7-BD-00&not_valid_before=2014-11-11%2000%3A00%3A00&not_valid_after=2029-12-31%2000%3A00%3A00&metrics=%7B%22mac%22%3A%22\(macAddress)%22%2C%22sn%22%3A%22\(serialNumber)%22%2C%22model%22%3A%22MAG250%22%2C%22type%22%3A%22STB%22%2C%22uid%22%3A%22%22%2C%22random%22%3A%22%22%7D&prehash=0&JsHttpRequest=1-xml"),
+            fresh("\(target)?type=stb&action=get_profile&hd=1&ver=ImageDescription%3A%200.2.18-r23-250&num_banks=2&sn=\(serialNumber)&stb_type=MAG270&client_type=STB&image_version=218&video_out=hdmi&device_id=\(serialNumber)&device_id2=\(serialNumber)&signature=\(signature)&auth_second_step=1&hw_version=1.7-BD-00&hw_version_2=1.7-BD-00&api_signature=262&timestamp=\(Int(Date().timeIntervalSince1970))&not_valid_before=2014-11-11%2000%3A00%3A00&not_valid_after=2029-12-31%2000%3A00%3A00&metrics=%7B%22mac%22%3A%22\(macAddress)%22%2C%22sn%22%3A%22\(serialNumber)%22%2C%22model%22%3A%22MAG270%22%2C%22type%22%3A%22STB%22%2C%22uid%22%3A%22%22%2C%22random%22%3A%22%22%7D&prehash=0&JsHttpRequest=1-xml"),
             headers: authHeaders(token, endpoint: target))
         return token
     }
