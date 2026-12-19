@@ -595,9 +595,11 @@ final class AppModel: ObservableObject {
         await Task.detached(priority: .userInitiated) {
             var list = raw
             if adult {
+                // 2.68 : mots courts (« 18 ») compares en mots entiers.
                 list = list.filter { item in
                     let haystack = (item.name + " " + item.category).lowercased()
-                    return !keywords.contains { haystack.contains($0) }
+                    let mots = Set(haystack.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init))
+                    return !keywords.contains { mot in mot.count <= 4 ? mots.contains(mot) : haystack.contains(mot) }
                 }
             }
             // Le filtre de zone (France + monde arabe) ne concerne QUE le
