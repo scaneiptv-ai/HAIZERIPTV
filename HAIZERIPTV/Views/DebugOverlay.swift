@@ -16,8 +16,8 @@ struct DebugOverlay: View {
     /// Reglages -> « Afficher le diagnostic ».
     private var visible: Bool {
         // Mise au point EPG : affiche par defaut. Se coupe dans Reglages.
-        if UserDefaults.standard.object(forKey: "diagVisible") == nil { return false }
-        return UserDefaults.standard.bool(forKey: "diagVisible")
+        if UserDefaults.standard.object(forKey: "diagAffiche") == nil { return false }
+        return UserDefaults.standard.bool(forKey: "diagAffiche")
     }
 
     var body: some View {
