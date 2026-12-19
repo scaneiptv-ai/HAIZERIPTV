@@ -42,7 +42,7 @@ final class EpgLive: ObservableObject {
         // pour que le volet de droite (qui lit index[ch_id]) affiche
         // exactement ce que le plein ecran affiche.
         if detail.ok, !detail.courant.isEmpty, let debut = detail.debut, let fin = detail.fin {
-            let p = EpgProgramme(titre: detail.courant, debut: debut, fin: fin, brutDebut: detail.premierDebut, brutFin: detail.premierFin)
+            let p = EpgProgramme(titre: detail.courant, debut: debut, fin: fin, brutDebut: "", brutFin: "")
             var liste = index[cle] ?? []
             liste.removeAll { $0.titre == p.titre && $0.debut == p.debut }
             liste.append(p)
