@@ -178,18 +178,7 @@ struct Poster: View {
         ZStack {
             RoundedRectangle(cornerRadius: 14).fill(Palette.glass)
             if !url.isEmpty {
-                // 2.51 : l'affiche entiere doit etre visible. Le fond reprend
-                // la meme image, floutee, pour combler les marges sans
-                // jamais rogner le visuel ni son titre.
-                // Fond sobre : le flou dynamique sur des dizaines de vignettes
-                // etait couteux (memoire GPU) et pouvait faire tomber l'app.
                 RemoteImage(url: url, contentMode: .fill)
-                    .opacity(0.22)
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
-                RemoteImage(url: url, contentMode: .fit)
-                    .interpolation(.high)
-                    .antialiased(true)
-                    .padding(2)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
             } else {
                 fallback
