@@ -139,7 +139,7 @@ struct GeneralSettingsView: View {
                     }
 
                     section("À PROPOS") {
-                        infoRow("Version", "HAIZER IPTV 2.24 (build 46)")
+                        infoRow("Version", "HAIZER IPTV \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?") (build \(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"))")
                         infoRow("Signature", "Compte Apple gratuit · valable 7 jours")
                         infoRow("Moteur", "AVPlayer + libVLC · MKV, AVI, WMV · tvOS 17+")
                     }
