@@ -756,7 +756,10 @@ struct StalkerService {
         for endpoint in endpoints {
             do {
                 let token = try await handshake(endpoint: endpoint)
-                let chaines = try await channels(token: token, endpoint: endpoint)
+                var chaines = try await channels(token: token, endpoint: endpoint)
+        // 2.60 : ce portail ne sert PAS get_all_channels. Repli par genre,
+        // exactement ce que fait StbEmu : get_ordered_list&genre=<id>&p=1.
+        if chaines.isEmpty { chaines = await chainesParGenre(noms, token: token, endpoint: endpoint) }
                 if !chaines.isEmpty {
                     Self.endpointCache[source.id] = endpoint
                     // Affiche le portail réellement utilisé et la MAC : c'est ce
@@ -1382,6 +1385,20 @@ struct StalkerService {
     ///
     /// Seuls id, nom et affiche sont conservés : la description de chaque titre
     /// pèse l'essentiel de la réponse et n'est lue qu'à l'ouverture de la fiche.
+    /// 2.60 : chargement des chaines genre par genre (get_ordered_list), pour
+    /// les portails qui ne renvoient rien via get_all_channels.
+    func chainesParGenre(_ genres: [String: String], token: String, endpoint: String) async -> [MediaItem] {
+        var tous: [MediaItem] = []
+        for (gid, gname) in genres {
+            let p1 = await page(type: "itv", genre: gid, page: 1, genreName: gname)
+            tous.append(contentsOf: p1.items)
+            if p1.perPage > 0, p1.total > p1.perPage, p1.items.count >= p1.perPage {
+                let p2 = await page(type: "itv", genre: gid, page: 2, genreName: gname)
+                tous.append(contentsOf: p2.items)
+            }
+        }
+        return tous
+    }
     func page(type: String, genre: String, page: Int, genreName: String,
               search: String = "", forceNumber: Bool = false) async -> PageResult {
         var result = PageResult()
