@@ -1,0 +1,14 @@
+{
+  "layers" : [
+    {
+      "filename" : "AppStore.imagestacklayer"
+    },
+    {
+      "filename" : "AppStoreBack.imagestacklayer"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}

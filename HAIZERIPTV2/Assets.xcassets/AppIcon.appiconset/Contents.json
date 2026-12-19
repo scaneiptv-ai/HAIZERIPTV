@@ -1,0 +1,32 @@
+{
+  "images": [
+    {
+      "filename": "App Icon - Home Screen - 800x480.png",
+      "idiom": "tv",
+      "scale": "1x",
+      "size": "800x480"
+    },
+    {
+      "filename": "App Icon - Home Screen - 1600x960.png",
+      "idiom": "tv",
+      "scale": "2x",
+      "size": "800x480"
+    },
+    {
+      "filename": "App Icon - App Store - 1280x768.png",
+      "idiom": "tv",
+      "scale": "1x",
+      "size": "1280x768"
+    },
+    {
+      "filename": "App Icon - App Store - 2560x1536.png",
+      "idiom": "tv",
+      "scale": "2x",
+      "size": "1280x768"
+    }
+  ],
+  "info": {
+    "author": "xcode",
+    "version": 1
+  }
+}

@@ -1,0 +1,91 @@
+name: build-tvos-ipa-v2
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: "Runner macOS"
+        required: false
+        default: "macos-latest"
+  push:
+    branches: [ main ]
+
+jobs:
+  ipa:
+    runs-on: ${{ inputs.runner || 'macos-latest' }}
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Prepare tvOS layered app icon
+        run: |
+          set -euo pipefail
+          CAT="HAIZERIPTV2/Assets.xcassets"
+          SRC="$CAT/AppIcon.appiconset"
+          BA="$CAT/BrandAssets.brandassets"
+          HS="$BA/HomeScreen.imagestack"
+          AS="$BA/AppStore.imagestack"
+          mkdir -p "$HS/Back.imagestacklayer/Content.imageset" \
+                   "$HS/Middle.imagestacklayer/Content.imageset" \
+                   "$HS/Front.imagestacklayer/Content.imageset" \
+                   "$AS/AppStore.imagestacklayer/Content.imageset" \
+                   "$AS/AppStoreBack.imagestacklayer/Content.imageset"
+          for L in Back Middle Front; do
+            cp "$SRC/App Icon - Home Screen - 800x480.png" "$HS/$L.imagestacklayer/Content.imageset/$L@2x.png"
+          done
+          cp "$SRC/App Icon - App Store - 1280x768.png"  "$AS/AppStore.imagestacklayer/Content.imageset/AppStore-1280x768.png"
+          cp "$SRC/App Icon - App Store - 2560x1536.png" "$AS/AppStore.imagestacklayer/Content.imageset/AppStore-2560x1536.png"
+          cp "$SRC/App Icon - App Store - 1280x768.png"  "$AS/AppStoreBack.imagestacklayer/Content.imageset/AppStoreBack-1280x768.png"
+          cp "$SRC/App Icon - App Store - 2560x1536.png" "$AS/AppStoreBack.imagestacklayer/Content.imageset/AppStoreBack-2560x1536.png"
+          find "$BA" -type f | sort
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          xcodebuild -showsdks | grep -i tvos || true
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate --spec project-v2.yml
+
+      - name: Build (unsigned, tvOS arm64)
+        run: |
+          set -o pipefail
+          xcodebuild -project HAIZERIPTV2.xcodeproj \
+            -scheme HAIZERIPTV2 \
+            -sdk appletvos \
+            -configuration Release \
+            -destination 'generic/platform=tvOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build | tee build.log
+
+      - name: Package unsigned IPA
+        run: |
+          APP_PATH="build/Build/Products/Release-appletvos/HAIZERIPTV2.app"
+          ls -la "$APP_PATH"
+          rm -rf Payload HAIZERIPTV2-tvOS-unsigned.ipa
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+          zip -qry HAIZERIPTV2-tvOS-unsigned.ipa Payload
+          ls -lh HAIZERIPTV2-tvOS-unsigned.ipa
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: HAIZERIPTV2-tvOS-unsigned
+          path: HAIZERIPTV2-tvOS-unsigned.ipa
+          if-no-files-found: error
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log-v2
+          path: build.log
+          if-no-files-found: ignore
