@@ -22,8 +22,8 @@ targets:
       path: HAIZERIPTV2/Info.plist
       properties:
         CFBundleDisplayName: HAIZER IPTV 2
-        CFBundleShortVersionString: "1.0"
-        CFBundleVersion: "1"
+        CFBundleShortVersionString: "1.1"
+        CFBundleVersion: "2"
         UIRequiredDeviceCapabilities:
           - arm64
         NSAppTransportSecurity:
@@ -48,3 +48,4 @@ schemes:
       config: Release
     archive:
       config: Release
+
