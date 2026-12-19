@@ -530,6 +530,14 @@ final class AppModel: ObservableObject {
                 autorisees.insert(categorie)
             }
             gardees = chaines.filter { autorisees.contains($0.category) }
+            // 2.55 : garde-fou. Un portail dont les libelles ne
+            // contiennent ni mot arabe ni mot francais perdait TOUT
+            // (zero live). Si le filtre vide la liste, on le neutralise
+            // pour cette source, et le diag le dit.
+            if gardees.isEmpty {
+                gardees = chaines
+                Diagnostics.shared.countryFilter("filtre pays neutralise : aucune categorie reconnue sur cette source")
+            }
         } else {
             gardees = chaines
         }
