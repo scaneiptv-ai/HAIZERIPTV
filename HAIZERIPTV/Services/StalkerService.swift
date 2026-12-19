@@ -407,24 +407,41 @@ struct StalkerService {
         return nil
     }
 
-    /// 2.65 : test direct du portail, affiche dans Reglages. Reproduit
-    /// exactement la requete qui renvoie 7827 chaines en dehors de l'app.
+    /// 2.66 : test detaille, endpoint par endpoint. Affiche pour chacun le
+    /// code HTTP, la taille et le debut de la reponse au handshake.
     func testerPortail() async -> String {
-        let t0 = Date()
-        guard let (token, endpoint) = await session() else {
-            return "ECHEC handshake : aucune session (MAC refuse ?)"
+        let mac = source.mac.trimmingCharacters(in: .whitespaces).uppercased()
+        let ck = "mac=" + mac.replacingOccurrences(of: ":", with: "%3A") + "; stb_lang=fr; timezone=Europe%2FParis; adid=328121453f12d30681f6beb6692575d5"
+        var lignes: [String] = ["MAC \(mac)"]
+        for ep in endpoints {
+            guard var comp = URLComponents(string: ep + "?type=stb&action=handshake&prehash=0&JsHttpRequest=1-xml") else { continue }
+            comp.percentEncodedQuery = comp.percentEncodedQuery
+            guard let url = comp.url else { continue }
+            var req = URLRequest(url: url)
+            req.timeoutInterval = 12
+            req.setValue("Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 (KHTML, like Gecko) MAG200 stbapp ver: 2 rev: 250 Safari/533.3", forHTTPHeaderField: "User-Agent")
+            req.setValue("Model: MAG270; Link: WiFi", forHTTPHeaderField: "X-User-Agent")
+            req.setValue(ck, forHTTPHeaderField: "Cookie")
+            req.setValue("gzip", forHTTPHeaderField: "Accept-Encoding")
+            let d0 = Date()
+            var code = 0; var texte = ""; var err = ""
+            do {
+                let (data, rep) = try await URLSession.shared.data(for: req)
+                code = (rep as? HTTPURLResponse)?.statusCode ?? 0
+                texte = String(data: data, encoding: .utf8) ?? ""
+                if texte.isEmpty { texte = "\(data.count) octets non texte" }
+            } catch { err = error.localizedDescription }
+            let ms = Int(Date().timeIntervalSince(d0) * 1000)
+            let court = ep.replacingOccurrences(of: "http://", with: "")
+            if code == 200 {
+                lignes.append("\(court) · HTTP 200 · \(texte.count) o · \(ms) ms · \(texte.prefix(70))")
+            } else if !err.isEmpty {
+                lignes.append("\(court) · ERREUR · \(err.prefix(60))")
+            } else {
+                lignes.append("\(court) · HTTP \(code) · \(texte.count) o · \(ms) ms")
+            }
         }
-        let ms = Int(Date().timeIntervalSince(t0) * 1000)
-        let url = "\(endpoint)?type=itv&action=get_all_channels&force_ch_link_check=&JsHttpRequest=1-xml&token=\(enc(token))"
-        guard let body = try? await Http.text(fresh(url), headers: authHeaders(token, endpoint: endpoint)) else {
-            return "handshake OK (\(ms) ms) mais get_all_channels : aucune reponse"
-        }
-        var total = "absent"
-        if let d = body.data(using: .utf8), let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
-            if let js = j["js"] as? [String: Any], let v = js["total_items"] { total = "\(v)" }
-            else if let js = j["js"] as? [[String: Any]] { total = "\(js.count) (tableau)" }
-        }
-        return "handshake \(ms) ms · \(body.utf8.count) o · total_items=\(total) · \(endpoint)"
+        return lignes.joined(separator: "\n")
     }
     private func channels(token: String, endpoint: String) async throws -> [MediaItem] {
         var genres: [String: String] = [:]
