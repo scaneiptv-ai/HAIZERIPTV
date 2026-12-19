@@ -1,8 +1,12 @@
 import SwiftUI
 
-/// Accueil de HAIZER IPTV 2 : nouveau design, **toutes** les fonctions de la
-/// v1 restent accessibles (listes, reglages, recherche) via les routes
-/// existantes de RootView.
+/// Accueil HAIZER IPTV 2 — reproduction de la reference MAG.
+///
+/// Regles appliquees :
+///  - trois onglets visibles en bas, celui du milieu est l'actif (plus grand) ;
+///  - le curseur ne descend JAMAIS sur les onglets : il reste dans la liste ;
+///  - <- -> changent d'onglet, haut/bas parcourent la liste, OK ouvre ;
+///  - a chaque changement d'onglet, le curseur revient sur « All ».
 struct Accueil2: View {
 
     @ObservedObject var model: AppModel
@@ -11,41 +15,30 @@ struct Accueil2: View {
     var onNavigate: (Route) -> Void
     var onPlay: (MediaItem) -> Void
 
-    @State private var section: Section = .live
-    @State private var survol: Section = .live
-    @State private var panneauOuvert = true
-    @FocusState private var focus: String?
+    @State private var onglet = 1          // 0 INFO, 1 TV, 2 VOD, 3 SERIES, 4 SOURCE, 5 FAVORITE
+    @State private var curseur = 1         // 0 = FAVORITE, 1 = ALL, 2... = categories
+    @FocusState private var focus: Bool
 
-    enum Section: String, CaseIterable {
-        case live, vod, series, reglages
-        var titre: String {
-            switch self {
-            case .live: return "TV"
-            case .vod: return "VOD"
-            case .series: return "SERIES"
-            case .reglages: return "RÉGLAGES"
-            }
-        }
-        var image: String {
-            switch self {
-            case .live: return "AccueilTV"
-            case .vod: return "AccueilVOD"
-            case .series: return "AccueilSeries"
-            case .reglages: return "AccueilReglages"
-            }
-        }
-        var kind: ContentKind? {
-            switch self {
-            case .live: return .live
-            case .vod: return .vod
-            case .series: return .series
-            case .reglages: return nil
-            }
+    private let onglets: [(titre: String, image: String?, symbole: String?)] = [
+        ("INFO", "AccueilInfo", nil),
+        ("TV", "AccueilTV", nil),
+        ("VOD", "AccueilVOD", nil),
+        ("SERIES", "AccueilSeries", nil),
+        ("SOURCE", nil, "externaldrive.connected.to.line.below"),
+        ("FAVORITE", nil, "star.fill")
+    ]
+
+    private var kind: ContentKind? {
+        switch onglet {
+        case 1: return .live
+        case 2: return .vod
+        case 3: return .series
+        default: return nil
         }
     }
 
     private var categories: [Category] {
-        guard let k = survol.kind else { return [] }
+        guard let k = kind else { return [] }
         return library.ordered(model.categories(
             kind: k,
             hidden: library.data.hiddenCategories,
@@ -54,145 +47,196 @@ struct Accueil2: View {
         ))
     }
 
+    private var lignes: [String] {
+        guard kind != nil else { return [] }
+        return ["FAVORITE", "ALL"] + categories.map { $0.name }
+    }
+
     var body: some View {
         ZStack {
-            Theme2.fond
+            fond
             VStack(spacing: 0) {
-                marque
                 Spacer(minLength: 0)
-                if panneauOuvert, survol.kind != nil {
-                    panneau
+                if !lignes.isEmpty {
+                    liste
                 }
-                Spacer().frame(height: 24)
-                tuiles
+                Spacer(minLength: 0)
+                carrousel
+                    .padding(.bottom, 34)
             }
-            .padding(.horizontal, 54)
-            .padding(.top, 24)
-            .padding(.bottom, 30)
-        }
-        .onExitCommand {
-            if panneauOuvert { panneauOuvert = false } else { onNavigate(.settings) }
-        }
-    }
+            .padding(.top, 20)
 
-    private var marque: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text("HAIZER").font(.system(size: 48, weight: .bold)).foregroundStyle(.white)
-            Text("IPTV").font(.system(size: 20)).foregroundStyle(Theme2.texteSecondaire)
-            Spacer()
-        }
-    }
-
-    // MARK: panneau (contenu de la tuile survolee)
-
-    private var panneau: some View {
-        VStack(spacing: Theme2.ecartLigne) {
-            ligne("FAVORITE", symbole: "star.fill", id: "fav", or: true) { onNavigate(.favorites) }
-            ligne("ALL", symbole: "square.grid.2x2.fill", id: "all", or: false) {
-                entrer(survol)
-            }
-            ForEach(categories.prefix(7)) { cat in
-                ligne(cat.name, symbole: "film", id: "cat-\(cat.name)", or: false) {
-                    entrer(survol, categorie: cat.name)
+            VStack {
+                HStack {
+                    Spacer()
+                    horloge
+                }
+                Spacer()
+                HStack {
+                    Spacer()
+                    Text("30702.3.18")
+                        .font(.system(size: 15, weight: .regular, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.55))
                 }
             }
+            .padding(.horizontal, 26)
+            .padding(.vertical, 16)
         }
-        .padding(Theme2.margePanneau)
-        .frame(width: Theme2.largeurPanneau)
-        .background(
-            RoundedRectangle(cornerRadius: Theme2.rayonPanneau)
-                .fill(LinearGradient(colors: [Theme2.panneauHaut, Theme2.panneauBas],
-                                     startPoint: .top, endPoint: .bottom))
-                .overlay(RoundedRectangle(cornerRadius: Theme2.rayonPanneau)
-                    .strokeBorder(Theme2.bordPanneau, lineWidth: 2))
+        .focusable()
+        .focused($focus)
+        .onAppear { focus = true }
+        .onMoveCommand { direction in
+            switch direction {
+            case .left:  changerOnglet(-1)
+            case .right: changerOnglet(+1)
+            case .up:    curseur = max(0, curseur - 1)
+            case .down:  curseur = min(lignes.count - 1, curseur + 1)
+            default: break
+            }
+        }
+        .onPlayPauseCommand { ouvrir() }
+        .onExitCommand { onNavigate(.settings) }
+    }
+
+    // MARK: fond
+
+    private var fond: some View {
+        LinearGradient(
+            colors: [Color(hex: 0x0B2A86), Color(hex: 0x1646C8), Color(hex: 0x0A2470)],
+            startPoint: .topTrailing,
+            endPoint: .bottomLeading
         )
-        .shadow(color: .black.opacity(0.5), radius: 22, y: 12)
+        .overlay(
+            RadialGradient(colors: [Color.white.opacity(0.10), .clear],
+                           center: .topTrailing, startRadius: 40, endRadius: 900)
+        )
+        .ignoresSafeArea()
     }
 
-    private func ligne(_ titre: String, symbole: String, id: String, or: Bool, action: @escaping () -> Void) -> some View {
-        let actif = focus == id
-        return Button(action: action) {
-            HStack(spacing: 14) {
-                Image(systemName: symbole)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(actif && or ? Theme2.accentOr : (actif ? .white : Theme2.texteSecondaire))
-                    .frame(width: 20)
-                Text(titre)
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                Spacer(minLength: 10)
-                Image(systemName: actif ? "star.fill" : "star")
-                    .font(.system(size: 13))
-                    .foregroundStyle(actif ? Theme2.accentOr : Theme2.texteSecondaire.opacity(0.7))
-            }
-            .padding(.horizontal, 14)
-            .frame(height: 52)
-            .background(RoundedRectangle(cornerRadius: 10)
-                .fill(actif ? Theme2.ligneActiveFond : Color.white.opacity(0.05)))
-            .overlay(RoundedRectangle(cornerRadius: 10)
-                .strokeBorder(actif ? Theme2.curseurCyan : Theme2.ligneBord, lineWidth: actif ? 2 : 1))
-            .overlay(RoundedRectangle(cornerRadius: 9)
-                .strokeBorder(actif ? Theme2.curseurViolet.opacity(0.6) : .clear, lineWidth: 1)
-                .padding(2))
-            .shadow(color: actif ? Theme2.curseurCyan.opacity(0.5) : .clear, radius: actif ? 9 : 0)
+    private var horloge: some View {
+        TimelineView(.periodic(from: .now, by: 20)) { ctx in
+            Text(ctx.date.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits)))
+                .font(.system(size: 17, weight: .regular, design: .monospaced))
+                .foregroundStyle(.white)
         }
-        .buttonStyle(.plain)
-        .focused($focus, equals: id)
     }
 
-    // MARK: tuiles
+    // MARK: liste
 
-    private var tuiles: some View {
-        HStack(spacing: 24) {
-            ForEach(Section.allCases, id: \.rawValue) { s in
-                tuile(s)
+    private var liste: some View {
+        let h = CGFloat(52)
+        return VStack(spacing: 7) {
+            ForEach(Array(lignes.enumerated()), id: \.offset) { i, nom in
+                ligne(nom, actif: i == curseur)
             }
         }
+        .padding(12)
+        .frame(width: 780)
+        .background(
+            RoundedRectangle(cornerRadius: 16)
+                .fill(Color(hex: 0x1A44B4).opacity(0.88))
+        )
+        .mask(
+            LinearGradient(stops: [
+                .init(color: .clear, location: 0.0),
+                .init(color: .black, location: 0.06),
+                .init(color: .black, location: 0.94),
+                .init(color: .clear, location: 1.0)
+            ], startPoint: .top, endPoint: .bottom)
+        )
+        .frame(maxHeight: h * 7 + 7 * 8 + 24)
+        .clipped()
     }
 
-    private func tuile(_ s: Section) -> some View {
-        let id = "t-\(s.rawValue)"
-        let actif = focus == id
-        return Button {
-            entrer(s)
-        } label: {
-            ZStack(alignment: .bottomTrailing) {
-                Image(s.image)
-                    .resizable()
-                    .scaledToFill()
-                    .frame(width: 400, height: 150)
-                    .clipped()
-                LinearGradient(colors: [.clear, .black.opacity(0.55)], startPoint: .center, endPoint: .bottom)
-                Text(s.titre)
-                    .font(.system(size: 28, weight: .bold))
-                    .foregroundStyle(.white)
-                    .padding(.trailing, 18)
-                    .padding(.bottom, 12)
+    private func ligne(_ nom: String, actif: Bool) -> some View {
+        let speciale = (nom == "FAVORITE" || nom == "ALL")
+        return HStack(spacing: 12) {
+            if !speciale {
+                HStack(spacing: 4) {
+                    Circle().strokeBorder(.white.opacity(0.85), lineWidth: 1.4).frame(width: 11, height: 11)
+                    Circle().strokeBorder(.white.opacity(0.85), lineWidth: 1.4).frame(width: 11, height: 11)
+                }
+                Text("|").font(.system(size: 15)).foregroundStyle(.white.opacity(0.7))
             }
-            .frame(width: 400, height: 150)
-            .clipShape(RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12)
-                .strokeBorder(actif ? Theme2.curseurCyan : Color.white.opacity(0.16), lineWidth: actif ? 2 : 1))
-            .shadow(color: .black.opacity(0.45), radius: 14, y: 8)
-            .shadow(color: actif ? Theme2.curseurCyan.opacity(0.4) : .clear, radius: 14)
+            Text(nom)
+                .font(.system(size: 20, weight: actif ? .regular : .semibold))
+                .foregroundStyle(actif ? Color.black : .white)
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            Image(systemName: "star")
+                .font(.system(size: 14))
+                .foregroundStyle(actif ? Color.gray.opacity(0.8) : .white.opacity(0.85))
         }
-        .buttonStyle(.plain)
-        .focused($focus, equals: id)
-        .onChange(of: actif) { _, nouveau in
-            if nouveau { survol = s; section = s; panneauOuvert = true }
+        .padding(.horizontal, 14)
+        .frame(height: actif ? 58 : 52)
+        .background(
+            RoundedRectangle(cornerRadius: 10)
+                .fill(actif ? Color.white : Color(hex: 0x2A5AD8).opacity(0.55))
+        )
+    }
+
+    // MARK: carrousel d'onglets
+
+    private var carrousel: some View {
+        HStack(alignment: .bottom, spacing: 18) {
+            ongletVue(index: (onglet + onglets.count - 1) % onglets.count, actif: false)
+            ongletVue(index: onglet, actif: true)
+            ongletVue(index: (onglet + 1) % onglets.count, actif: false)
         }
     }
 
-    // MARK: navigation
+    private func ongletVue(index: Int, actif: Bool) -> some View {
+        let o = onglets[index]
+        let w: CGFloat = actif ? 470 : 400
+        let h: CGFloat = actif ? 190 : 160
+        return ZStack {
+            if let img = o.image {
+                Image(img).resizable().scaledToFill()
+            } else {
+                LinearGradient(colors: [Color(hex: 0x123A9E), Color(hex: 0x0A2266)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                if let sym = o.symbole {
+                    Image(systemName: sym)
+                        .font(.system(size: 54, weight: .regular))
+                        .foregroundStyle(.white.opacity(0.35))
+                }
+            }
+            LinearGradient(colors: [.clear, .black.opacity(0.45)], startPoint: .center, endPoint: .bottom)
+            Text(o.titre)
+                .font(.system(size: actif ? 32 : 26, weight: .bold))
+                .foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.6), radius: 4, y: 2)
+        }
+        .frame(width: w, height: h)
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14)
+                .strokeBorder(actif ? Color(hex: 0x8FD0FF) : Color.white.opacity(0.18), lineWidth: actif ? 2 : 1)
+        )
+        .shadow(color: .black.opacity(0.45), radius: actif ? 16 : 10, y: actif ? 10 : 6)
+        .padding(.bottom, actif ? 0 : 10)
+    }
 
-    private func entrer(_ s: Section, categorie: String? = nil) {
-        switch s {
-        case .live:
-            if let c = categorie { onNavigate(.liveAt(c)) } else { onNavigate(.live) }
-        case .vod: onNavigate(.vod)
-        case .series: onNavigate(.series)
-        case .reglages: onNavigate(.settings)
+    // MARK: actions
+
+    private func changerOnglet(_ delta: Int) {
+        onglet = (onglet + delta + onglets.count) % onglets.count
+        curseur = 1
+    }
+
+    private func ouvrir() {
+        switch onglet {
+        case 0: onNavigate(.settings)
+        case 1, 2, 3:
+            if curseur == 0 {
+                onNavigate(.favorites)
+            } else if curseur == 1 {
+                onNavigate(onglet == 1 ? .live : (onglet == 2 ? .vod : .series))
+            } else if curseur - 2 < categories.count {
+                onNavigate(.liveAt(categories[curseur - 2].name))
+            }
+        case 4: onNavigate(.sources)
+        default: onNavigate(.favorites)
         }
     }
 }
