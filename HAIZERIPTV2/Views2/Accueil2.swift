@@ -1,12 +1,15 @@
 import SwiftUI
 
-/// Accueil HAIZER IPTV 2 — disposition MAG.
+/// Accueil HAIZER IPTV 2 — habillage MAG, moteur v1 inchangé.
 ///
-/// Trois zones, de haut en bas : barre de menu (SOURCES / RECHERCHE),
-/// contenu (liste de categories sur 7 lignes, panneau INFO ou gestion des
-/// sources), puis la rangee de 4 tuiles photo. Le contenu reste toujours
-/// **au-dessus** des onglets. Le curseur ne descend jamais dans les tuiles :
-/// ← → changent d'onglet, ↑ monte sur la barre du haut.
+/// Disposition : barre de menu (SOURCES / RECHERCHE), contenu (7 lignes de
+/// categories, panneau INFO ou gestion des sources), puis les 4 tuiles photo.
+/// Le contenu reste toujours AU-DESSUS des tuiles ; les tuiles ne prennent
+/// jamais le focus (le curseur reste dans la liste et sur la barre du haut).
+///
+/// Toutes les commandes sont de vrais `Button` : sur tvOS le bouton OK est
+/// traite par le systeme, sans bricolage de geste. ← → changent d'onglet,
+/// ↑ monte sur la barre du haut, OK ouvre l'ecran choisi.
 struct Accueil2: View {
 
     @ObservedObject var model: AppModel
@@ -15,12 +18,14 @@ struct Accueil2: View {
     var onNavigate: (Route) -> Void
     var onPlay: (MediaItem) -> Void
 
+    private enum Cible: Hashable {
+        case barre(Int)
+        case ligne(Int)
+    }
+
     @State private var onglet = 1                // 0 INFO, 1 TV, 2 VOD, 3 SERIES
-    @State private var curseur = 1               // 0 FAVORITE, 1 ALL, 2... categories
-    @State private var surBarre = false
-    @State private var curseurBarre = 0          // 0 SOURCES, 1 RECHERCHE
     @State private var afficherSources = false
-    @FocusState private var focus: Bool
+    @FocusState private var cible: Cible?
 
     private let onglets: [(titre: String, image: String)] = [
         ("INFO", "AccueilInfo"),
@@ -31,6 +36,8 @@ struct Accueil2: View {
 
     private let margeLaterale: CGFloat = 28
     private let ecartTuiles: CGFloat = 18
+
+    // MARK: - Donnees (moteur v1)
 
     private var kind: ContentKind? {
         switch onglet {
@@ -57,8 +64,10 @@ struct Accueil2: View {
     }
 
     private var aucuneSource: Bool {
-        settings.sources.isEmpty || settings.activeSource == nil
+        settings.activeSource == nil
     }
+
+    // MARK: - Corps
 
     var body: some View {
         ZStack {
@@ -75,58 +84,22 @@ struct Accueil2: View {
                 .padding(.horizontal, margeLaterale)
                 .padding(.top, 18)
             }
-            if !afficherSources {
-                Color.clear
-                    .contentShape(Rectangle())
-                    .onTapGesture { ouvrir() }
+        }
+        .onAppear {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                if cible == nil { cible = .ligne(1) }
             }
         }
-        .focusable()
-        .focused($focus)
-        .onAppear { focus = true }
         .onChange(of: afficherSources) { _, ouvert in
-            focus = !ouvert
-        }
-        .onMoveCommand { direction in
-            guard !afficherSources else { return }
-            switch direction {
-            case .up:
-                if surBarre { return }
-                if curseur == 0 {
-                    surBarre = true
-                    curseurBarre = 0
-                } else {
-                    curseur -= 1
+            if !ouvert {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                    cible = .ligne(1)
                 }
-            case .down:
-                if surBarre {
-                    surBarre = false
-                    curseur = 0
-                } else if !lignes.isEmpty {
-                    curseur = min(lignes.count - 1, curseur + 1)
-                }
-            case .left:
-                if surBarre {
-                    curseurBarre = max(0, curseurBarre - 1)
-                } else {
-                    changerOnglet(-1)
-                }
-            case .right:
-                if surBarre {
-                    curseurBarre = min(1, curseurBarre + 1)
-                } else {
-                    changerOnglet(1)
-                }
-            default:
-                break
             }
         }
-        .onPlayPauseCommand { ouvrir() }
         .onExitCommand {
             if afficherSources {
                 afficherSources = false
-            } else if surBarre {
-                surBarre = false
             } else {
                 onNavigate(.settings)
             }
@@ -154,6 +127,12 @@ struct Accueil2: View {
                 onNavigate(.search)
             }
             Spacer()
+            if model.isLoading, !model.status.isEmpty {
+                Text(model.status)
+                    .font(.system(size: 14))
+                    .foregroundStyle(.white.opacity(0.75))
+                    .lineLimit(1)
+            }
             TimelineView(.periodic(from: .now, by: 20)) { ctx in
                 Text(ctx.date.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits)))
                     .font(.system(size: 16, design: .monospaced))
@@ -164,30 +143,29 @@ struct Accueil2: View {
     }
 
     private func boutonBarre(_ titre: String, symbole: String, index: Int, action: @escaping () -> Void) -> some View {
-        let actif = surBarre && curseurBarre == index
-        return HStack(spacing: 8) {
-            Image(systemName: symbole).font(.system(size: 13, weight: .semibold))
-            Text(titre).font(.system(size: 15, weight: .semibold))
+        let actif = (cible == .barre(index))
+        return Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: symbole).font(.system(size: 13, weight: .semibold))
+                Text(titre).font(.system(size: 15, weight: .semibold))
+            }
+            .padding(.horizontal, 15)
+            .frame(height: 38)
+            .background(
+                RoundedRectangle(cornerRadius: 9)
+                    .fill(actif ? Color.white : Color(hex: 0x1E4FD0).opacity(0.55))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 9)
+                    .strokeBorder(Color.white.opacity(actif ? 0.95 : 0.28), lineWidth: actif ? 2 : 1)
+            )
+            .foregroundStyle(actif ? Color.black : .white)
         }
-        .padding(.horizontal, 15)
-        .frame(height: 38)
-        .background(
-            RoundedRectangle(cornerRadius: 9)
-                .fill(actif ? Color.white : Color(hex: 0x1E4FD0).opacity(0.55))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 9)
-                .strokeBorder(Color.white.opacity(actif ? 0.95 : 0.28), lineWidth: actif ? 2 : 1)
-        )
-        .foregroundStyle(actif ? Color.black : .white)
-        .onTapGesture {
-            surBarre = true
-            curseurBarre = index
-            action()
-        }
+        .buttonStyle(.plain)
+        .focused($cible, equals: .barre(index))
     }
 
-    // MARK: - Zone de contenu (toujours au-dessus des onglets)
+    // MARK: - Zone de contenu (toujours au-dessus des tuiles)
 
     @ViewBuilder
     private var zoneContenu: some View {
@@ -206,15 +184,18 @@ struct Accueil2: View {
         VStack(alignment: .leading, spacing: 6) {
             VStack(spacing: 7) {
                 ForEach(Array(lignes.prefix(7).enumerated()), id: \.offset) { i, nom in
-                    ligne(nom, actif: !surBarre && i == curseur)
+                    ligne(nom, index: i)
                 }
             }
             if categories.isEmpty {
-                Text("Chargement des catégories…")
+                Text(model.isLoading && !model.status.isEmpty
+                     ? model.status
+                     : "Aucune catégorie renvoyée par cette source")
                     .font(.system(size: 15))
-                    .foregroundStyle(.white.opacity(0.65))
+                    .foregroundStyle(.white.opacity(0.7))
                     .padding(.top, 4)
                     .padding(.leading, 6)
+                    .lineLimit(1)
             }
         }
         .padding(12)
@@ -229,31 +210,40 @@ struct Accueil2: View {
         )
     }
 
-    private func ligne(_ nom: String, actif: Bool) -> some View {
-        HStack(spacing: 12) {
-            pictogramme(nom, actif: actif)
-            Text(nom)
-                .font(.system(size: 20, weight: actif ? .regular : .semibold))
-                .foregroundStyle(actif ? Color.black : .white)
-                .lineLimit(1)
-            Spacer(minLength: 8)
-            Image(systemName: nom == "FAVORITE" ? "star.fill" : "star")
-                .font(.system(size: 14))
-                .foregroundStyle(nom == "FAVORITE"
-                                 ? Theme2.accentOr
-                                 : (actif ? Color.black.opacity(0.45) : .white.opacity(0.8)))
+    private func ligne(_ nom: String, index: Int) -> some View {
+        let actif = (cible == .ligne(index))
+        return Button {
+            ouvrir(index: index, nom: nom)
+        } label: {
+            HStack(spacing: 12) {
+                pictogramme(nom, actif: actif)
+                Text(nom)
+                    .font(.system(size: 20, weight: actif ? .regular : .semibold))
+                    .foregroundStyle(actif ? Color.black : .white)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                Image(systemName: nom == "FAVORITE" ? "star.fill" : "star")
+                    .font(.system(size: 14))
+                    .foregroundStyle(nom == "FAVORITE"
+                                     ? Theme2.accentOr
+                                     : (actif ? Color.black.opacity(0.45) : .white.opacity(0.8)))
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 52)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(actif ? Color.white : Color(hex: 0x2A5AD8).opacity(0.42))
+            )
         }
-        .padding(.horizontal, 14)
-        .frame(height: 52)
-        .background(
-            RoundedRectangle(cornerRadius: 10)
-                .fill(actif ? Color.white : Color(hex: 0x2A5AD8).opacity(0.42))
-        )
-        .contentShape(Rectangle())
-        .onTapGesture {
-            surBarre = false
-            curseur = lignes.firstIndex(of: nom) ?? curseur
-            ouvrir()
+        .buttonStyle(.plain)
+        .focused($cible, equals: .ligne(index))
+        .onMoveCommand { direction in
+            switch direction {
+            case .left: changerOnglet(-1)
+            case .right: changerOnglet(1)
+            default: break
+            }
         }
     }
 
@@ -281,19 +271,25 @@ struct Accueil2: View {
             Text("Aucune source, ajoute-en une dans Sources")
                 .font(.system(size: 24, weight: .semibold))
                 .foregroundStyle(.white)
-            Text("Ouvre la barre du haut avec ↑ puis OK sur SOURCES")
+            Text(model.errorMessage ?? "Cette application a son propre stockage : la source se rajoute une seule fois.")
                 .font(.system(size: 16))
                 .foregroundStyle(.white.opacity(0.7))
-            HStack(spacing: 8) {
-                Image(systemName: "externaldrive.connected.to.line.below")
-                Text("Sources")
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 620)
+            Button {
+                afficherSources = true
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "externaldrive.connected.to.line.below")
+                    Text("Sources")
+                }
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(.black)
+                .padding(.horizontal, 24)
+                .frame(height: 46)
+                .background(Capsule().fill(.white))
             }
-            .font(.system(size: 17, weight: .semibold))
-            .foregroundStyle(.black)
-            .padding(.horizontal, 22)
-            .frame(height: 44)
-            .background(Capsule().fill(.white))
-            .onTapGesture { afficherSources = true }
+            .buttonStyle(.plain)
         }
         .frame(width: 880, height: 360)
         .background(
@@ -325,10 +321,20 @@ struct Accueil2: View {
                     compteur("Séries", model.seriesTotal.map { "\($0)" } ?? "…")
                 }
                 .padding(.top, 6)
+                if model.isLoading, !model.status.isEmpty {
+                    Text(model.status)
+                        .font(.system(size: 15))
+                        .foregroundStyle(.white.opacity(0.75))
+                } else if let erreur = model.errorMessage {
+                    Text(erreur)
+                        .font(.system(size: 15))
+                        .foregroundStyle(.white.opacity(0.75))
+                        .lineLimit(2)
+                }
             } else {
-                Text("Aucune source active")
+                Text("Aucune source active — ouvre SOURCES en haut")
                     .font(.system(size: 19))
-                    .foregroundStyle(.white.opacity(0.8))
+                    .foregroundStyle(.white.opacity(0.85))
             }
         }
         .padding(24)
@@ -354,7 +360,7 @@ struct Accueil2: View {
         }
     }
 
-    // MARK: - Rangee d'onglets (25 % de largeur, 20 % de hauteur)
+    // MARK: - Tuiles (25 % de largeur, 20 % de hauteur) — jamais focusables
 
     private func rangee(largeur: CGFloat, hauteur: CGFloat) -> some View {
         let dispo = largeur - 2 * margeLaterale
@@ -395,40 +401,28 @@ struct Accueil2: View {
             RoundedRectangle(cornerRadius: 14)
                 .strokeBorder(Color.white.opacity(actif ? 0.95 : 0.35), lineWidth: actif ? 3 : 1)
         )
-        .contentShape(RoundedRectangle(cornerRadius: 14))
-        .onTapGesture {
-            onglet = i
-            curseur = (i == 0 ? 0 : 1)
-            surBarre = false
-        }
     }
 
     // MARK: - Actions
 
     private func changerOnglet(_ d: Int) {
         onglet = (onglet + d + 4) % 4
-        curseur = (onglet == 0 ? 0 : 1)
-        surBarre = false
+        if onglet == 0 {
+            cible = .barre(0)
+        } else {
+            cible = .ligne(1)
+        }
     }
 
-    private func ouvrir() {
-        if afficherSources { return }
-        if surBarre {
-            if curseurBarre == 0 { afficherSources = true } else { onNavigate(.search) }
-            return
-        }
+    private func ouvrir(index: Int, nom: String) {
         switch onglet {
-        case 0:
-            onNavigate(.settings)
         case 1:
-            if curseur == 0 {
+            if nom == "FAVORITE" {
                 onNavigate(.favorites)
-            } else if curseur == 1 {
+            } else if nom == "ALL" {
                 onNavigate(.live)
-            } else if curseur - 2 < categories.count {
-                onNavigate(.liveAt(categories[curseur - 2].name))
             } else {
-                onNavigate(.live)
+                onNavigate(.liveAt(nom))
             }
         case 2:
             onNavigate(.vod)

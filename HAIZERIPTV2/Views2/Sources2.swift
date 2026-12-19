@@ -1,10 +1,12 @@
 import SwiftUI
 
-/// Gestion des sources HAIZER IPTV 2.
+/// Gestion des sources HAIZER IPTV 2 — affichee dans la zone de contenu,
+/// donc au-dessus des tuiles.
 ///
-/// S'affiche dans la zone de contenu, donc **au-dessus** de la rangee
-/// d'onglets. Trois panneaux : liste des sources, actions sur une source,
-/// formulaire d'ajout / de modification.
+/// Tout est bouton natif : le bouton OK de la telecommande est traite par
+/// tvOS lui-meme (aucun geste bricole). Le moteur reste celui de la v1 :
+/// `SettingsStore.upsert` / `deleteSource` / `activate` puis
+/// `AppModel.load(...)`, exactement comme l'ecran Sources d'origine.
 struct Sources2: View {
 
     @ObservedObject var settings: SettingsStore
@@ -22,8 +24,6 @@ struct Sources2: View {
     }
 
     @State private var mode: Mode = .liste
-    @State private var curseur = 0
-    @State private var curseurAction = 0
     @State private var bandeau: String? = nil
 
     @State private var nom = ""
@@ -34,7 +34,8 @@ struct Sources2: View {
     @State private var enCours = false
     @State private var note = ""
 
-    @FocusState private var conteneur: Bool
+    @FocusState private var ligneFocus: Int?
+    @FocusState private var actionFocus: Int?
     @FocusState private var champ: Champ?
 
     // MARK: - Corps
@@ -44,35 +45,15 @@ struct Sources2: View {
             panneau
             contenu
                 .padding(.horizontal, 24)
-                .padding(.vertical, 20)
-            if !estFormulaire {
-                Color.clear
-                    .contentShape(Rectangle())
-                    .onTapGesture { valider() }
-            }
+                .padding(.vertical, 18)
         }
         .frame(width: 1180, height: 470)
-        .focusable(!estFormulaire)
-        .focused($conteneur)
-        .onAppear {
-            curseur = 0
-            conteneur = true
-        }
-        .onMoveCommand { direction in
-            guard !estFormulaire else { return }
-            switch direction {
-            case .up: monter()
-            case .down: descendre()
-            default: break
-            }
-        }
-        .onPlayPauseCommand { valider() }
         .onExitCommand {
             if estFormulaire {
                 revenirListe()
             } else if estActions {
                 mode = .liste
-                conteneur = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { ligneFocus = 0 }
             } else {
                 onClose()
             }
@@ -81,7 +62,7 @@ struct Sources2: View {
 
     private var panneau: some View {
         RoundedRectangle(cornerRadius: 18)
-            .fill(Color(hex: 0x12306E).opacity(0.88))
+            .fill(Color(hex: 0x12306E).opacity(0.92))
             .overlay(
                 RoundedRectangle(cornerRadius: 18)
                     .strokeBorder(Color(hex: 0x8AB6F5).opacity(0.32), lineWidth: 1)
@@ -110,7 +91,7 @@ struct Sources2: View {
         return false
     }
 
-    // MARK: - Liste
+    // MARK: - Liste des sources
 
     private var liste: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -125,35 +106,44 @@ struct Sources2: View {
 
             Spacer(minLength: 0)
 
-            Text(bandeau ?? "Choisis une source pour l’activer, la modifier ou la supprimer.")
+            Text(bandeau
+                 ?? (model.isLoading && !model.status.isEmpty
+                     ? model.status
+                     : "OK sur une source : activer, modifier ou supprimer."))
                 .font(.system(size: 15))
-                .foregroundStyle(.white.opacity(0.62))
+                .foregroundStyle(.white.opacity(0.65))
                 .lineLimit(1)
+        }
+        .onAppear {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                if ligneFocus == nil { ligneFocus = 0 }
+            }
         }
     }
 
     private var totalLignes: Int { settings.sources.count + 3 }
 
-    /// Fenetre glissante : garde le curseur visible sans jamais depasser
-    /// la hauteur du panneau.
     private var fenetre: [Int] {
         let visible = 5
         guard totalLignes > visible else { return Array(0..<totalLignes) }
+        let curseur = ligneFocus ?? 0
         let debut = min(max(0, curseur - 2), totalLignes - visible)
         return Array(debut..<(debut + visible))
     }
 
     @ViewBuilder
     private func ligneListe(_ index: Int) -> some View {
-        let actif = (index == curseur)
         if index < settings.sources.count {
             let source = settings.sources[index]
             let active = settings.activeSource?.id == source.id
-            rangeeSelectionnable(actif: actif) {
+            boutonLigne(index: index) {
+                mode = .actions(source.id)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { actionFocus = 0 }
+            } contenu: { actif in
                 HStack(spacing: 14) {
                     Image(systemName: active ? "checkmark.circle.fill" : "circle")
                         .font(.system(size: 20))
-                        .foregroundStyle(active ? Theme2.accentOr : .white.opacity(0.45))
+                        .foregroundStyle(active ? Theme2.accentOr : (actif ? Color.black.opacity(0.5) : .white.opacity(0.45)))
                     VStack(alignment: .leading, spacing: 2) {
                         Text(source.displayName)
                             .font(.system(size: 20, weight: .semibold))
@@ -174,7 +164,15 @@ struct Sources2: View {
             let rang = index - settings.sources.count
             let titre = rang == 0 ? "Ajouter une source" : (rang == 1 ? "Actualiser" : "Retour")
             let symbole = rang == 0 ? "plus.circle.fill" : (rang == 1 ? "arrow.clockwise" : "chevron.left")
-            rangeeSelectionnable(actif: actif) {
+            boutonLigne(index: index) {
+                if rang == 0 {
+                    preparerForm(nil)
+                } else if rang == 1 {
+                    actualiser()
+                } else {
+                    onClose()
+                }
+            } contenu: { actif in
                 HStack(spacing: 14) {
                     Image(systemName: symbole)
                         .font(.system(size: 19))
@@ -186,6 +184,28 @@ struct Sources2: View {
                 }
             }
         }
+    }
+
+    private func boutonLigne<C: View>(index: Int,
+                                      action: @escaping () -> Void,
+                                      @ViewBuilder contenu: @escaping (Bool) -> C) -> some View {
+        let actif = (ligneFocus == index)
+        return Button(action: action) {
+            contenu(actif)
+                .padding(.horizontal, 16)
+                .frame(height: 56)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 10)
+                        .fill(actif ? Color.white : Color(hex: 0x2A5AD8).opacity(0.45))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10)
+                        .strokeBorder(Color.white.opacity(actif ? 0 : 0.12), lineWidth: 1)
+                )
+        }
+        .buttonStyle(.plain)
+        .focused($ligneFocus, equals: index)
     }
 
     private func typeTexte(_ kind: SourceKind) -> String {
@@ -200,26 +220,20 @@ struct Sources2: View {
 
     private func actions(_ id: UUID) -> some View {
         let source = settings.source(withID: id)
+        let options = ["Activer", "Modifier", "Supprimer", "Retour"]
         return VStack(alignment: .leading, spacing: 8) {
             entete(source?.displayName ?? "Source",
                    sous: source?.detail ?? "")
 
-            let options = ["Activer", "Modifier", "Supprimer", "Retour"]
             ForEach(Array(options.enumerated()), id: \.offset) { i, titre in
-                rangeeSelectionnable(actif: i == curseurAction) {
-                    HStack(spacing: 14) {
-                        Image(systemName: symboleAction(titre))
-                            .font(.system(size: 19))
-                            .foregroundStyle(i == curseurAction ? Color.black.opacity(0.75) : .white.opacity(0.85))
-                        Text(titre)
-                            .font(.system(size: 20, weight: .semibold))
-                            .foregroundStyle(i == curseurAction ? Color.black : .white)
-                        Spacer()
-                        if titre == "Activer", settings.activeSource?.id == id {
-                            Text("ACTIVE")
-                                .font(.system(size: 12, weight: .bold))
-                                .foregroundStyle(i == curseurAction ? Color.black.opacity(0.6) : Theme2.accentOr)
-                        }
+                boutonAction(index: i, titre: titre, actif: actionFocus == i) {
+                    switch i {
+                    case 0: activer(id)
+                    case 1: preparerForm(id)
+                    case 2: supprimer(id)
+                    default:
+                        mode = .liste
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { ligneFocus = 0 }
                     }
                 }
             }
@@ -232,27 +246,53 @@ struct Sources2: View {
                     .foregroundStyle(.white.opacity(0.7))
             }
         }
+        .onAppear {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                if actionFocus == nil { actionFocus = 0 }
+            }
+        }
     }
 
-    private func symboleAction(_ titre: String) -> String {
+    private func boutonAction(index: Int, titre: String, actif: Bool, action: @escaping () -> Void) -> some View {
+        let symbole: String
         switch titre {
-        case "Activer": return "play.circle.fill"
-        case "Modifier": return "pencil.circle.fill"
-        case "Supprimer": return "trash.circle.fill"
-        default: return "chevron.left"
+        case "Activer": symbole = "play.circle.fill"
+        case "Modifier": symbole = "pencil.circle.fill"
+        case "Supprimer": symbole = "trash.circle.fill"
+        default: symbole = "chevron.left"
         }
+        return Button(action: action) {
+            HStack(spacing: 14) {
+                Image(systemName: symbole)
+                    .font(.system(size: 19))
+                    .foregroundStyle(actif ? Color.black.opacity(0.75) : .white.opacity(0.85))
+                Text(titre)
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(actif ? Color.black : .white)
+                Spacer()
+            }
+            .padding(.horizontal, 16)
+            .frame(height: 56)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(actif ? Color.white : Color(hex: 0x2A5AD8).opacity(0.45))
+            )
+        }
+        .buttonStyle(.plain)
+        .focused($actionFocus, equals: index)
     }
 
     // MARK: - Formulaire
 
     private func formulaire(_ id: UUID?) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 9) {
             entete(id == nil ? "AJOUTER UNE SOURCE" : "MODIFIER LA SOURCE",
-                   sous: "Adresse du portail, de la playlist ou du serveur Xtream")
+                   sous: "Portail Stalker (adresse + MAC) ou playlist / Xtream (adresse)")
 
             champTexte("Nom", texte: $nom, cle: .nom, aide: "Facultatif")
             champTexte("Adresse", texte: $url, cle: .url, aide: "http://serveur:8080/portal.php")
-            champTexte("Adresse MAC", texte: $mac, cle: .mac, aide: "Portail Stalker : 00:1A:79:…")
+            champTexte("Adresse MAC", texte: $mac, cle: .mac, aide: "00:1A:79:… (portail Stalker)")
             champTexte("Utilisateur", texte: $utilisateur, cle: .utilisateur, aide: "Xtream : facultatif")
             champTexte("Mot de passe", texte: $motDePasse, cle: .motDePasse, aide: "Xtream : facultatif")
 
@@ -275,7 +315,12 @@ struct Sources2: View {
                 }
                 Spacer()
             }
-            .padding(.top, 4)
+            .padding(.top, 2)
+        }
+        .onAppear {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                if champ == nil { champ = .url }
+            }
         }
     }
 
@@ -290,7 +335,7 @@ struct Sources2: View {
                 .foregroundStyle(.white)
                 .focused($champ, equals: cle)
                 .padding(.horizontal, 12)
-                .frame(height: 42)
+                .frame(height: 40)
                 .background(
                     RoundedRectangle(cornerRadius: 9)
                         .fill(Color.black.opacity(champ == cle ? 0.42 : 0.26))
@@ -309,7 +354,7 @@ struct Sources2: View {
                 .font(.system(size: 18, weight: .semibold))
                 .foregroundStyle(champ == cle ? Color.black : .white)
                 .padding(.horizontal, 22)
-                .frame(height: 42)
+                .frame(height: 40)
                 .background(
                     RoundedRectangle(cornerRadius: 9)
                         .fill(champ == cle ? Color.white : Color(hex: 0x2A5AD8).opacity(0.65))
@@ -337,107 +382,16 @@ struct Sources2: View {
                 .foregroundStyle(.white.opacity(0.6))
                 .lineLimit(1)
         }
-        .padding(.bottom, 4)
+        .padding(.bottom, 2)
     }
 
-    private func rangeeSelectionnable<C: View>(actif: Bool, @ViewBuilder contenu: () -> C) -> some View {
-        contenu()
-            .padding(.horizontal, 16)
-            .frame(height: 56)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 10)
-                    .fill(actif ? Color.white : Color(hex: 0x2A5AD8).opacity(0.45))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 10)
-                    .strokeBorder(Color.white.opacity(actif ? 0 : 0.12), lineWidth: 1)
-            )
-    }
-
-    // MARK: - Navigation
-
-    private func monter() {
-        switch mode {
-        case .liste:
-            curseur = max(0, curseur - 1)
-        case .actions:
-            curseurAction = max(0, curseurAction - 1)
-        case .form:
-            break
-        }
-    }
-
-    private func descendre() {
-        switch mode {
-        case .liste:
-            curseur = min(totalLignes - 1, curseur + 1)
-        case .actions:
-            curseurAction = min(3, curseurAction + 1)
-        case .form:
-            break
-        }
-    }
-
-    private func valider() {
-        switch mode {
-        case .liste:
-            let nombre = settings.sources.count
-            if curseur < nombre {
-                curseurAction = 0
-                bandeau = nil
-                mode = .actions(settings.sources[curseur].id)
-            } else if curseur == nombre {
-                preparerForm(nil)
-            } else if curseur == nombre + 1 {
-                actualiser()
-            } else {
-                onClose()
-            }
-        case .actions(let id):
-            switch curseurAction {
-            case 0: activer(id)
-            case 1: preparerForm(id)
-            case 2: supprimer(id)
-            default: mode = .liste
-            }
-        case .form:
-            break
-        }
-    }
+    // MARK: - Navigation interne
 
     private func revenirListe() {
         mode = .liste
         note = ""
         champ = nil
-        conteneur = true
-    }
-
-    // MARK: - Actions metier
-
-    private func activer(_ id: UUID) {
-        guard let source = settings.source(withID: id) else { return }
-        settings.activate(source)
-        bandeau = "\(source.displayName) activée"
-        mode = .liste
-        Task { await model.load(source: settings.activeSource, settings: settings.settings) }
-    }
-
-    private func supprimer(_ id: UUID) {
-        guard let source = settings.source(withID: id) else { return }
-        settings.deleteSource(id)
-        bandeau = "\(source.displayName) supprimée"
-        curseur = min(curseur, max(0, settings.sources.count + 2))
-        mode = .liste
-        Task { await model.load(source: settings.activeSource, settings: settings.settings) }
-    }
-
-    private func actualiser() {
-        bandeau = "Actualisation des catégories…"
-        Task {
-            await model.load(source: settings.activeSource, settings: settings.settings, force: true)
-            bandeau = "Catégories rechargées"
-        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { ligneFocus = 0 }
     }
 
     private func preparerForm(_ id: UUID?) {
@@ -448,11 +402,36 @@ struct Sources2: View {
         utilisateur = source?.username ?? ""
         motDePasse = source?.password ?? ""
         note = ""
+        champ = nil
         mode = .form(id)
-        conteneur = false
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 150_000_000)
-            champ = (url.isEmpty ? .url : .nom)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { champ = .url }
+    }
+
+    // MARK: - Moteur (identique a la v1)
+
+    private func activer(_ id: UUID) {
+        guard let source = settings.source(withID: id) else { return }
+        settings.activate(source)
+        bandeau = "\(source.displayName) activée — chargement en cours"
+        mode = .liste
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { ligneFocus = 0 }
+        Task { await model.load(source: settings.activeSource, settings: settings.settings) }
+    }
+
+    private func supprimer(_ id: UUID) {
+        guard let source = settings.source(withID: id) else { return }
+        settings.deleteSource(id)
+        bandeau = "\(source.displayName) supprimée"
+        mode = .liste
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { ligneFocus = 0 }
+        Task { await model.load(source: settings.activeSource, settings: settings.settings) }
+    }
+
+    private func actualiser() {
+        bandeau = "Actualisation des catégories…"
+        Task {
+            await model.load(source: settings.activeSource, settings: settings.settings, force: true)
+            bandeau = "Catégories rechargées"
         }
     }
 
@@ -514,7 +493,6 @@ struct Sources2: View {
         note = ""
         champ = nil
         mode = .liste
-        curseur = 0
         onClose()
     }
 }
