@@ -105,7 +105,7 @@ struct StalkerService {
             "X-User-Agent": "Model: MAG270; Link: WiFi",
             "Referer": "\(base)/c/",
             "Accept": "*/*",
-            "Cookie": "mac=\(macAddress); stb_lang=fr; timezone=Europe/Paris",
+            "Cookie": "mac=\(macAddress.replacingOccurrences(of: ":", with: "%3A")); stb_lang=fr; timezone=Europe/Paris",
             // Le portail est derrière un proxy qui met les réponses en cache
             // (« Cache-Control: public, max-age=1200 » côté serveur). Une réponse
             // vide mise en cache est ensuite resservie à tout le monde, ce qui
@@ -213,7 +213,7 @@ struct StalkerService {
     func authHeaders(_ token: String, endpoint: String) -> [String: String] {
         var result = baseHeaders
         result["Authorization"] = "Bearer \(token)"
-        result["Cookie"] = "mac=\(macAddress); stb_lang=fr; timezone=Europe/Paris; token=\(token)"
+        result["Cookie"] = "mac=\(macAddress.replacingOccurrences(of: ":", with: "%3A")); stb_lang=fr; timezone=Europe/Paris; token=\(token)"
         return result
     }
 
@@ -253,7 +253,7 @@ struct StalkerService {
         var headers = StalkerService(source: source).baseHeaders
         if !token.isEmpty {
             headers["Authorization"] = "Bearer \(token)"
-            headers["Cookie"] = "mac=\(source.mac.trimmingCharacters(in: .whitespaces).uppercased()); stb_lang=fr; timezone=Europe/Paris; adid=328121453f12d30681f6beb6692575d5; token=\(token)"
+            headers["Cookie"] = "mac=\(source.mac.trimmingCharacters(in: .whitespaces).uppercased().replacingOccurrences(of: ":", with: "%3A")); stb_lang=fr; timezone=Europe/Paris; adid=328121453f12d30681f6beb6692575d5; token=\(token)"
         }
         return headers
     }
