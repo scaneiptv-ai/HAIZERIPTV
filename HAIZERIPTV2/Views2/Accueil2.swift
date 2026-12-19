@@ -1,37 +1,53 @@
 import SwiftUI
 
-/// Ecran d'accueil de HAIZER IPTV 2.
-///
-/// Maquette validee : fond photographique, marque en haut a gauche,
-/// panneau de verre pose juste au-dessus des tuiles, curseur cyan + violet,
-/// accent or sur l'element focalise.
-struct Accueil2Root: View {
-
-    @StateObject private var settings = SettingsStore()
-    @StateObject private var library = LibraryStore()
-    @StateObject private var model = AppModel()
-
-    var body: some View {
-        Accueil2(model: model, settings: settings, library: library)
-            .task {
-                await model.load(source: settings.activeSource, settings: settings.settings)
-            }
-    }
-}
-
+/// Accueil de HAIZER IPTV 2 : nouveau design, **toutes** les fonctions de la
+/// v1 restent accessibles (listes, reglages, recherche) via les routes
+/// existantes de RootView.
 struct Accueil2: View {
 
     @ObservedObject var model: AppModel
     @ObservedObject var settings: SettingsStore
     @ObservedObject var library: LibraryStore
+    var onNavigate: (Route) -> Void
+    var onPlay: (MediaItem) -> Void
 
-    @State private var kind: ContentKind = .vod
+    @State private var section: Section = .live
+    @State private var survol: Section = .live
     @State private var panneauOuvert = true
     @FocusState private var focus: String?
 
+    enum Section: String, CaseIterable {
+        case live, vod, series, reglages
+        var titre: String {
+            switch self {
+            case .live: return "TV"
+            case .vod: return "VOD"
+            case .series: return "SERIES"
+            case .reglages: return "RÉGLAGES"
+            }
+        }
+        var image: String {
+            switch self {
+            case .live: return "AccueilTV"
+            case .vod: return "AccueilVOD"
+            case .series: return "AccueilSeries"
+            case .reglages: return "AccueilReglages"
+            }
+        }
+        var kind: ContentKind? {
+            switch self {
+            case .live: return .live
+            case .vod: return .vod
+            case .series: return .series
+            case .reglages: return nil
+            }
+        }
+    }
+
     private var categories: [Category] {
-        library.ordered(model.categories(
-            kind: kind,
+        guard let k = survol.kind else { return [] }
+        return library.ordered(model.categories(
+            kind: k,
             hidden: library.data.hiddenCategories,
             sort: settings.settings.sortMode,
             radio: .all
@@ -41,100 +57,85 @@ struct Accueil2: View {
     var body: some View {
         ZStack {
             Theme2.fond
-
             VStack(spacing: 0) {
                 marque
                 Spacer(minLength: 0)
-                if panneauOuvert {
+                if panneauOuvert, survol.kind != nil {
                     panneau
-                        .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
-                Spacer().frame(height: Theme2.ecartPanneauTuiles)
+                Spacer().frame(height: 24)
                 tuiles
             }
-            .padding(.horizontal, 60)
-            .padding(.vertical, 34)
+            .padding(.horizontal, 54)
+            .padding(.top, 24)
+            .padding(.bottom, 30)
         }
         .onExitCommand {
-            if panneauOuvert { panneauOuvert = false }
+            if panneauOuvert { panneauOuvert = false } else { onNavigate(.settings) }
         }
-        .animation(.easeInOut(duration: 0.16), value: panneauOuvert)
     }
-
-    // MARK: marque
 
     private var marque: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text("HAIZER")
-                .font(.system(size: 54, weight: .bold))
-                .foregroundStyle(.white)
-            Text("IPTV")
-                .font(.system(size: 22, weight: .regular))
-                .foregroundStyle(Theme2.texteSecondaire)
+            Text("HAIZER").font(.system(size: 48, weight: .bold)).foregroundStyle(.white)
+            Text("IPTV").font(.system(size: 20)).foregroundStyle(Theme2.texteSecondaire)
             Spacer()
         }
-        .padding(.top, 6)
     }
 
-    // MARK: panneau
+    // MARK: panneau (contenu de la tuile survolee)
 
     private var panneau: some View {
         VStack(spacing: Theme2.ecartLigne) {
-            ligne("FAVORITE", symbole: "star.fill", id: "fav", or: true) { }
-            ligne("ALL", symbole: "square.grid.2x2.fill", id: "all", or: false) { }
-            ForEach(categories) { cat in
-                ligne(cat.name, symbole: "film", id: "cat-\(cat.name)", or: false) { }
+            ligne("FAVORITE", symbole: "star.fill", id: "fav", or: true) { onNavigate(.favorites) }
+            ligne("ALL", symbole: "square.grid.2x2.fill", id: "all", or: false) {
+                entrer(survol)
+            }
+            ForEach(categories.prefix(7)) { cat in
+                ligne(cat.name, symbole: "film", id: "cat-\(cat.name)", or: false) {
+                    entrer(survol, categorie: cat.name)
+                }
             }
         }
         .padding(Theme2.margePanneau)
         .frame(width: Theme2.largeurPanneau)
         .background(
             RoundedRectangle(cornerRadius: Theme2.rayonPanneau)
-                .fill(
-                    LinearGradient(colors: [Theme2.panneauHaut, Theme2.panneauBas],
-                                   startPoint: .top, endPoint: .bottom)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: Theme2.rayonPanneau)
-                        .strokeBorder(Theme2.bordPanneau, lineWidth: 2)
-                )
+                .fill(LinearGradient(colors: [Theme2.panneauHaut, Theme2.panneauBas],
+                                     startPoint: .top, endPoint: .bottom))
+                .overlay(RoundedRectangle(cornerRadius: Theme2.rayonPanneau)
+                    .strokeBorder(Theme2.bordPanneau, lineWidth: 2))
         )
-        .shadow(color: .black.opacity(0.55), radius: 24, y: 14)
+        .shadow(color: .black.opacity(0.5), radius: 22, y: 12)
     }
 
     private func ligne(_ titre: String, symbole: String, id: String, or: Bool, action: @escaping () -> Void) -> some View {
         let actif = focus == id
         return Button(action: action) {
-            HStack(spacing: 16) {
+            HStack(spacing: 14) {
                 Image(systemName: symbole)
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(actif && or ? Theme2.accentOr : (actif ? .white : Theme2.texteSecondaire))
-                    .frame(width: 22)
+                    .frame(width: 20)
                 Text(titre)
-                    .font(.system(size: Theme2.policeLigne, weight: .semibold))
-                    .foregroundStyle(actif ? .white : Theme2.texte)
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(.white)
                     .lineLimit(1)
-                Spacer(minLength: 12)
+                Spacer(minLength: 10)
                 Image(systemName: actif ? "star.fill" : "star")
-                    .font(.system(size: 14, weight: .regular))
-                    .foregroundStyle(actif ? Theme2.accentOr : Theme2.texteSecondaire.opacity(0.75))
+                    .font(.system(size: 13))
+                    .foregroundStyle(actif ? Theme2.accentOr : Theme2.texteSecondaire.opacity(0.7))
             }
-            .padding(.horizontal, 16)
-            .frame(height: Theme2.hauteurLigne)
-            .background(
-                RoundedRectangle(cornerRadius: Theme2.rayonLigne)
-                    .fill(actif ? Theme2.ligneActiveFond : Theme2.ligneFond)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: Theme2.rayonLigne)
-                    .strokeBorder(actif ? Theme2.curseurCyan : Theme2.ligneBord, lineWidth: actif ? 2 : 1)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: Theme2.rayonLigne - 1)
-                    .strokeBorder(actif ? Theme2.curseurViolet.opacity(0.65) : .clear, lineWidth: 1)
-                    .padding(2)
-            )
-            .shadow(color: actif ? Theme2.curseurCyan.opacity(0.55) : .clear, radius: actif ? 10 : 0)
+            .padding(.horizontal, 14)
+            .frame(height: 52)
+            .background(RoundedRectangle(cornerRadius: 10)
+                .fill(actif ? Theme2.ligneActiveFond : Color.white.opacity(0.05)))
+            .overlay(RoundedRectangle(cornerRadius: 10)
+                .strokeBorder(actif ? Theme2.curseurCyan : Theme2.ligneBord, lineWidth: actif ? 2 : 1))
+            .overlay(RoundedRectangle(cornerRadius: 9)
+                .strokeBorder(actif ? Theme2.curseurViolet.opacity(0.6) : .clear, lineWidth: 1)
+                .padding(2))
+            .shadow(color: actif ? Theme2.curseurCyan.opacity(0.5) : .clear, radius: actif ? 9 : 0)
         }
         .buttonStyle(.plain)
         .focused($focus, equals: id)
@@ -143,40 +144,55 @@ struct Accueil2: View {
     // MARK: tuiles
 
     private var tuiles: some View {
-        HStack(spacing: Theme2.ecartTuile) {
-            tuile("AccueilTV", "TV", id: "t-tv") { kind = .live; panneauOuvert = true }
-            tuile("AccueilVOD", "VOD", id: "t-vod") { kind = .vod; panneauOuvert = true }
-            tuile("AccueilSeries", "SERIES", id: "t-series") { kind = .series; panneauOuvert = true }
+        HStack(spacing: 24) {
+            ForEach(Section.allCases, id: \.rawValue) { s in
+                tuile(s)
+            }
         }
     }
 
-    private func tuile(_ image: String, _ titre: String, id: String, action: @escaping () -> Void) -> some View {
+    private func tuile(_ s: Section) -> some View {
+        let id = "t-\(s.rawValue)"
         let actif = focus == id
-        return Button(action: action) {
+        return Button {
+            entrer(s)
+        } label: {
             ZStack(alignment: .bottomTrailing) {
-                Image(image)
+                Image(s.image)
                     .resizable()
                     .scaledToFill()
-                    .frame(width: Theme2.largeurTuile, height: Theme2.hauteurTuile)
+                    .frame(width: 400, height: 150)
                     .clipped()
-                LinearGradient(colors: [.clear, .black.opacity(0.55)],
-                               startPoint: .center, endPoint: .bottom)
-                Text(titre)
-                    .font(.system(size: Theme2.policeTuile, weight: .bold))
+                LinearGradient(colors: [.clear, .black.opacity(0.55)], startPoint: .center, endPoint: .bottom)
+                Text(s.titre)
+                    .font(.system(size: 28, weight: .bold))
                     .foregroundStyle(.white)
-                    .padding(.trailing, 26)
-                    .padding(.bottom, 16)
+                    .padding(.trailing, 18)
+                    .padding(.bottom, 12)
             }
-            .frame(width: Theme2.largeurTuile, height: Theme2.hauteurTuile)
-            .clipShape(RoundedRectangle(cornerRadius: Theme2.rayonTuile))
-            .overlay(
-                RoundedRectangle(cornerRadius: Theme2.rayonTuile)
-                    .strokeBorder(actif ? Theme2.curseurCyan : Color.white.opacity(0.18), lineWidth: actif ? 2 : 1)
-            )
-            .shadow(color: .black.opacity(0.5), radius: 18, y: 10)
-            .shadow(color: actif ? Theme2.curseurCyan.opacity(0.45) : .clear, radius: 16)
+            .frame(width: 400, height: 150)
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12)
+                .strokeBorder(actif ? Theme2.curseurCyan : Color.white.opacity(0.16), lineWidth: actif ? 2 : 1))
+            .shadow(color: .black.opacity(0.45), radius: 14, y: 8)
+            .shadow(color: actif ? Theme2.curseurCyan.opacity(0.4) : .clear, radius: 14)
         }
         .buttonStyle(.plain)
         .focused($focus, equals: id)
+        .onChange(of: actif) { _, nouveau in
+            if nouveau { survol = s; section = s; panneauOuvert = true }
+        }
+    }
+
+    // MARK: navigation
+
+    private func entrer(_ s: Section, categorie: String? = nil) {
+        switch s {
+        case .live:
+            if let c = categorie { onNavigate(.liveAt(c)) } else { onNavigate(.live) }
+        case .vod: onNavigate(.vod)
+        case .series: onNavigate(.series)
+        case .reglages: onNavigate(.settings)
+        }
     }
 }

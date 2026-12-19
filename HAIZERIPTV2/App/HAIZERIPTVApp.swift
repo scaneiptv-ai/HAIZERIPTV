@@ -4,7 +4,7 @@ import SwiftUI
 struct HAIZERIPTVApp: App {
     var body: some Scene {
         WindowGroup {
-            Accueil2Root()
+            RootView()
         }
     }
 }

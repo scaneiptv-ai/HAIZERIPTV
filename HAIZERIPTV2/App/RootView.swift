@@ -52,7 +52,7 @@ struct RootView: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            HomeHubView(
+            Accueil2(
                 model: model,
                 settings: settings,
                 library: library,
