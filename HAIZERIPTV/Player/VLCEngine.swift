@@ -30,12 +30,13 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     /// Tampon réseau du direct, en millisecondes. Une seule valeur, affichée
     /// par le bandeau de diagnostic : on peut donc la comparer au compteur de
     /// mises en tampon d'une session à l'autre.
+    /// C2 : aucun tampon ne compte avant la premiere image.
+    static var premierJeu = false
+
     static private(set) var liveCaching = 700
     private static var tampons: [Date] = []
     /// D6 : raison du dernier changement de palier.
-    /// C2 : aucun tampon ne compte avant la premiere image.
-    static var premierJeu = false
-    static private(set) var raison = "depart 700 ms (plafond 2000)"
+    static private(set) var raison = "depart 3000 ms"
 
     /// 2.50 : nombre de blocages reels du direct (position figee alors que
     /// VLC se croit en lecture). Le modele s'en sert pour relancer.
@@ -126,9 +127,7 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         player.delegate = self
         // C1 : le palier repart TOUJOURS de 700 ms au lancement.
         Self.liveCaching = 700
-            // Sans cela le diag affichait « 1500 ms (depart 700 ms) ».
         Self.raison = "depart 700 ms (plafond 2000)"
-        }
     }
 
     // MARK: Ouverture
@@ -214,7 +213,6 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         } else {
             player.play()
             isPlaying = true
-        Self.premierJeu = true
         }
     }
 
@@ -308,9 +306,9 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
             case .playing:
                 self.isBuffering = false
                 self.isPlaying = true
-            Self.premierJeu = true
                 if !self.started {
                     self.started = true
+                        Self.premierJeu = true
                     // Reprise de lecture : on se replace une fois la première
                     // image arrivée, sinon VLC ignore la position demandée.
                     if self.startAt > 3 {
