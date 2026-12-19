@@ -759,7 +759,7 @@ struct StalkerService {
                 var chaines = try await channels(token: token, endpoint: endpoint)
         // 2.60 : ce portail ne sert PAS get_all_channels. Repli par genre,
         // exactement ce que fait StbEmu : get_ordered_list&genre=<id>&p=1.
-        if chaines.isEmpty { chaines = await chainesParGenre(noms, token: token, endpoint: endpoint) }
+        if chaines.isEmpty {`r`n            let g = await liveGenres(token: token, endpoint: endpoint)`r`n            chaines = await chainesParGenre(g.0, token: token, endpoint: endpoint)`r`n        }
                 if !chaines.isEmpty {
                     Self.endpointCache[source.id] = endpoint
                     // Affiche le portail réellement utilisé et la MAC : c'est ce
