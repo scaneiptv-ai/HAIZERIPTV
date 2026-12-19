@@ -38,6 +38,17 @@ final class EpgLive: ObservableObject {
 
     func publier(_ detail: EpgStore.Detail, cle: String) {
         courants[cle] = detail
+        // 2.54 : le resultat par chaine alimente AUSSI l'index global,
+        // pour que le volet de droite (qui lit index[ch_id]) affiche
+        // exactement ce que le plein ecran affiche.
+        if detail.ok, !detail.courant.isEmpty, let debut = detail.debut, let fin = detail.fin {
+            let p = EpgProgramme(titre: detail.courant, debut: debut, fin: fin, brutDebut: detail.premierDebut, brutFin: detail.premierFin)
+            var liste = index[cle] ?? []
+            liste.removeAll { $0.titre == p.titre && $0.debut == p.debut }
+            liste.append(p)
+            liste.sort { $0.debut < $1.debut }
+            index[cle] = liste
+        }
     }
 
     func noteLecture(cle: String, titre: String) {
