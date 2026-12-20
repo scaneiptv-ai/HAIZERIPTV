@@ -32,6 +32,24 @@ struct LiveTVView: View {
 
     @StateObject private var preview = PreviewPlayer()
     @State private var focusedItem: MediaItem? = nil
+    /// 2.51 : guide du direct affiche dans le panneau de droite. Chaine
+    /// courante uniquement, requete legere (get_short_epg&ch_id).
+    @State private var epgTitre = ""
+    @State private var epgSuivant = ""
+    @State private var epgDebut: Date? = nil
+    @State private var epgFin: Date? = nil
+    @State private var epgSuivantDebut: Date? = nil
+    @ObservedObject private var epgLive = EpgLive.shared
+    /// ch_id du portail : la seule cle du guide.
+    private var chID: String { item.id.hasPrefix("stk-") ? String(item.id.dropFirst(4)) : item.id }
+    /// 2.54 : lecture DIRECTE de l'index global a l'affichage. Meme
+    /// cle que le plein ecran, meme table, aucun etat intermediaire.
+    private var guideIndexe: [EpgProgramme]? { epgLive.index[chID] }
+    private var guideCourant: EpgProgramme? {
+        guard let liste = guideIndexe else { return nil }
+        let t = Date()
+        return liste.first { $0.debut <= t && t < $0.fin }
+    }
     @State private var previewJob: Task<Void, Never>? = nil
 
     // MARK: Données
@@ -43,6 +61,7 @@ struct LiveTVView: View {
 
     /// La liste est mémorisée : filtrer 16 000 chaînes à chaque rendu saccadait l'interface.
     @State private var cache: [MediaItem]? = nil
+    @State private var tOuverture = Date()
 
     private var cacheKey: String {
         "\(category)|\(settings.settings.sortMode.rawValue)|\(settings.settings.tvRadio.rawValue)"
@@ -96,7 +115,7 @@ struct LiveTVView: View {
 
                 HStack(alignment: .top, spacing: 16) {
                     sidebar
-                        .frame(width: 330)
+                        .frame(width: 434)
 
                     channelsPanel
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -128,8 +147,18 @@ struct LiveTVView: View {
         .onAppear {
             if !initialCategory.isEmpty, category.isEmpty { category = initialCategory }
             cache = computeChannels()
+            let ms = Int(Date().timeIntervalSince(tOuverture) * 1000)
+            let total = cache?.count ?? 0
+            Task { @MainActor in
+                Diagnostics.shared.ouverture("1re cat \(ms) ms · \(total) chaines · requetes \(StalkerService.requetesEnCours)")
+                await prechargerGuide()
+            }
         }
-        .onChange(of: cacheKey) { _, _ in cache = computeChannels() }
+        .onChange(of: cacheKey) { _, _ in
+            cache = computeChannels()
+            // 2c : chaque changement de categorie revient a l'ordre du serveur.
+            settings.settings.sortMode = .original
+        }
         .onDisappear {
             previewJob?.cancel()
             preview.stop()
@@ -169,10 +198,8 @@ struct LiveTVView: View {
     }
 
     private func cycleSort() {
-        let modes = ChannelSortMode.allCases
-        if let index = modes.firstIndex(of: settings.settings.sortMode) {
-            settings.settings.sortMode = modes[(index + 1) % modes.count]
-        }
+        // 2c : Defaut → A→Z → Z→A
+        settings.settings.sortMode = settings.settings.sortMode.suivant
     }
 
     private func cycleRadio() {
@@ -217,19 +244,19 @@ struct LiveTVView: View {
         } label: {
             HStack(spacing: 10) {
                 Text(label)
-                    .font(.system(size: 24, weight: isOn ? .bold : .medium))
+                    .font(.system(size: 27, weight: isOn ? .bold : .medium))
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
                 Spacer(minLength: 6)
                 if let count, count > 0 {
                     Text("\(count)")
-                        .font(.system(size: 18, weight: .semibold))
+                        .font(.system(size: 20, weight: .semibold))
                         .monospacedDigit()
                         .opacity(0.75)
                 }
             }
             .foregroundStyle(isOn ? Palette.focusPillText : Palette.textSecondary)
-            .padding(.horizontal, 16).padding(.vertical, 12)
+            .padding(.horizontal, 18).padding(.vertical, 14)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: 10).fill(isOn ? Palette.focusCyan : Color.clear))
         }
@@ -489,21 +516,22 @@ struct LiveTVView: View {
                         .font(.system(size: 15, weight: .heavy))
                         .foregroundStyle(Palette.focusCyan)
                         .padding(.top, 2)
-                    Text(item.currentProgram.isEmpty ? "Programme non communiqué" : item.currentProgram)
+                    Text(epgTitre.isEmpty ? (guideCourant?.titre ?? "Programme non communiqué") : epgTitre)
                         .font(.system(size: 21, weight: .semibold))
                         .foregroundStyle(Palette.textPrimary)
                         .lineLimit(2)
-                    if let start = item.epgStart, let end = item.epgEnd, end > start {
+                    if let start = epgDebut, let end = epgFin, end > start {
                         TVProgressBar(value: min(1, max(0, Date().timeIntervalSince(start) / end.timeIntervalSince(start))),
                                       height: 6)
                         Text("\(clock(start)) – \(clock(end))")
                             .font(.system(size: 17))
                             .foregroundStyle(Palette.textMuted)
                     } else {
-                        TVProgressBar(value: 0.45, height: 6)
+                        // Pas de programme : pas de barre inventee.
+                        EmptyView()
                     }
-                    if !item.nextProgram.isEmpty {
-                        Text("À suivre : \(item.nextProgram)")
+                    if !epgSuivant.isEmpty {
+                        Text("Ensuite : \(epgSuivant)\(epgSuivantDebut.map { " (\(clock($0)))" } ?? "")")
                             .font(.system(size: 18))
                             .foregroundStyle(Palette.textSecondary)
                             .lineLimit(2)
@@ -543,6 +571,94 @@ struct LiveTVView: View {
         .padding(16)
         .frame(maxHeight: .infinity, alignment: .top)
         .background(RoundedRectangle(cornerRadius: 16).fill(Color(hex: 0x0A1626).opacity(0.9)))
+        // 2.52 : guide de la chaine AFFICHEE. Cache d'abord, sinon requete
+        // legere (get_short_epg&ch_id&size=10). Annulee des qu'on change.
+        // 2.53 : le volet lit le MEME cache que le diag, publie par EpgLive.
+        .onReceive(epgLive.$index) { table in
+            if let liste = table[chID] { appliquerIndex(liste) }
+        }
+        .onReceive(epgLive.$courants) { table in
+            guard let d = table[chID] else { epgLive.noteLecture(cle: chID, titre: ""); return }
+            appliquer(d)
+            epgLive.noteLecture(cle: chID, titre: d.courant.isEmpty ? (d.suivant.isEmpty ? "" : d.suivant) : d.courant)
+        }
+        .task(id: item.id) {
+            epgTitre = item.currentProgram
+            epgSuivant = item.nextProgram
+            epgDebut = item.epgStart
+            epgFin = item.epgEnd
+            epgSuivantDebut = nil
+            guard item.kind == .live, let source = settings.activeSource else { return }
+            let canal = item.id.hasPrefix("stk-") ? String(item.id.dropFirst(4)) : item.id
+            if let liste = EpgLive.shared.index[canal] {
+                appliquerIndex(liste)
+                return
+            }
+            if let cache = EpgStore.enCache(canal: canal, source: source) {
+                appliquer(cache)
+                return
+            }
+            let d = await EpgStore.detail(source: source, canal: canal, numero: item.number)
+            guard !Task.isCancelled else { return }
+            appliquer(d)
+        }
+    }
+
+    /// 2.52 : guide des 10 chaines suivantes, 4 requetes en parallele au
+    /// maximum, apres l'affichage de la liste (jamais avant).
+    private func prechargerGuide() async {
+        guard let source = settings.activeSource else { return }
+        // 2.53 : guide global d abord (une seule requete), secours ensuite.
+        // 2.55 : le guide global (plusieurs Mo) ne part PLUS a l'ouverture
+        // de la liste : sur ce portail une requete bloque les autres et
+        // create_link attendait, d'ou « preparation du flux ». Il demarre
+        // 20 s plus tard, hors du chemin du zap.
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 20_000_000_000)
+            guard !Task.isCancelled else { return }
+            await EpgLive.shared.charger(source: source)
+        }
+        let canaux = channels.prefix(20).map { item -> (id: String, numero: Int) in
+            (id: item.id.hasPrefix("stk-") ? String(item.id.dropFirst(4)) : item.id, numero: item.number)
+        }
+        await EpgStore.precharger(source: source, canaux: canaux)
+    }
+
+    /// 2.53 : programme courant et suivant, calcules sur les vraies heures.
+    private func appliquerIndex(_ liste: [EpgProgramme]) {
+        guard !liste.isEmpty else { return }
+        let maintenant = Date()
+        if let i = liste.firstIndex(where: { $0.debut <= maintenant && maintenant < $0.fin }) {
+            epgTitre = liste[i].titre
+            epgDebut = liste[i].debut
+            epgFin = liste[i].fin
+            if i + 1 < liste.count {
+                epgSuivant = liste[i + 1].titre
+                epgSuivantDebut = liste[i + 1].debut
+            }
+        } else if let prochain = liste.first(where: { $0.debut > maintenant }) {
+            epgTitre = ""
+            epgDebut = nil
+            epgFin = nil
+            epgSuivant = prochain.titre
+            epgSuivantDebut = prochain.debut
+        } else {
+            epgTitre = liste[liste.count - 1].titre
+            epgDebut = liste[liste.count - 1].debut
+            epgFin = liste[liste.count - 1].fin
+        }
+        epgLive.noteLecture(cle: chID, titre: epgTitre.isEmpty ? epgSuivant : epgTitre)
+    }
+
+    private func appliquer(_ d: EpgStore.Detail) {
+        guard !d.courant.isEmpty || !d.suivant.isEmpty else { return }
+        if !d.courant.isEmpty {
+            epgTitre = d.courant
+            epgDebut = d.debut
+            epgFin = d.fin
+        }
+        epgSuivant = d.suivant
+        epgSuivantDebut = d.suivantDebut
     }
 
     // MARK: Aperçu automatique

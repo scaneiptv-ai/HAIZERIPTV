@@ -208,10 +208,8 @@ struct CatalogScreen: View {
     }
 
     private func cycleSort() {
-        let modes = ChannelSortMode.allCases
-        if let index = modes.firstIndex(of: settings.settings.sortMode) {
-            settings.settings.sortMode = modes[(index + 1) % modes.count]
-        }
+        // 2c : Defaut → A→Z → Z→A
+        settings.settings.sortMode = settings.settings.sortMode.suivant
     }
 
     // MARK: En-tête
@@ -365,6 +363,8 @@ struct CatalogScreen: View {
     }
 
     private func ratingBadge(for item: MediaItem) -> String? {
+        // 2.44 : le badge de nouveauté passe avant la note.
+        if let nouveau = item.newBadge { return nouveau }
         let rating = item.rating.trimmingCharacters(in: .whitespaces)
         guard !rating.isEmpty, rating != "0", rating != "0.0" else { return nil }
         return "★ \(rating)"

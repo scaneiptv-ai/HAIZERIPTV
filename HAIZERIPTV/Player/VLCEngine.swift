@@ -346,11 +346,27 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     }
 }
 #else
-/// Remplaçant minimal quand le framework libVLC n'est pas dans la compilation :
-/// aucune erreur de compilation, et un message explicite à l'écran.
+/// Remplacant minimal quand le framework libVLC n'est pas dans la compilation :
+/// aucune erreur de compilation, et un message explicite a l'ecran.
 final class VLCEngine: NSObject, ObservableObject {
 
     static let shared = VLCEngine()
+
+    struct Piste: Identifiable, Hashable {
+        let id: Int32
+        let nom: String
+    }
+
+    static var premierJeu = false
+    static private(set) var liveCaching = 500
+    static private(set) var raison = "libVLC absent"
+    static func noteBuffering() {}
+
+    @Published private(set) var stalls = 0
+    @Published private(set) var pistesAudio: [Piste] = []
+    @Published private(set) var pistesSousTitres: [Piste] = []
+    @Published private(set) var audioActif: Int32 = 0
+    @Published private(set) var sousTitreActif: Int32 = -1
 
     @Published var isPlaying = false
     @Published var isBuffering = false
@@ -363,7 +379,7 @@ final class VLCEngine: NSObject, ObservableObject {
         isBuffering = false
         isPlaying = false
         started = false
-        failure = "Ce film est en MKV, un format que l'Apple TV ne décode pas et que libVLC n'a pas pu être embarqué dans cette compilation. Signale-le pour qu'une version avec libVLC soit installée."
+        failure = "Ce format necessite libVLC, qui n'a pas pu etre embarque dans cette compilation. Installe la version complete."
     }
 
     func replay() {}
@@ -374,6 +390,9 @@ final class VLCEngine: NSObject, ObservableObject {
     func seek(by seconds: Double) {}
     func stop() {}
     func detachDrawable() {}
+    func rafraichirPistes() {}
+    func choisirAudio(_ index: Int32) {}
+    func choisirSousTitre(_ index: Int32) {}
 }
 #endif
 

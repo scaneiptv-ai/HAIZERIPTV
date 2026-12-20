@@ -219,7 +219,7 @@ struct HomeHubView: View {
                     .font(.system(size: 19, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.92))
                     .lineLimit(1)
-                Text("· \(liveCount) chaînes · \(filmCount) films · \(seriesCount) séries")
+                Text("· \(liveCount) chaînes · \(filmsTexte) films · \(seriesTexte) séries")
                     .font(.system(size: 19))
                     .foregroundStyle(.white.opacity(0.72))
             }
@@ -230,6 +230,21 @@ struct HomeHubView: View {
 
     private var liveCount: Int {
         model.filtered(kind: .live, sort: settings.settings.sortMode, radio: settings.settings.tvRadio).count
+    }
+
+    /// 3c : « ... » tant que le portail n'a pas repondu, jamais « 0 ».
+    private var filmsTexte: String { totalTexte(model.vodTotal, kind: .vod) }
+
+    private var seriesTexte: String { totalTexte(model.seriesTotal, kind: .series) }
+
+    /// 3c : total du portail, puis total des categories gardees quand le
+    /// filtre pays est actif.
+    private func totalTexte(_ total: Int?, kind: ContentKind) -> String {
+        guard let total else { return "…" }
+        guard CountryFilter.isEnabled else { return "\(total)" }
+        let gardees = model.categories(kind: kind, hidden: [], sort: .original, radio: .all)
+            .reduce(0) { $0 + $1.count }
+        return gardees > 0 ? "\(total) · \(gardees) (categories gardees)" : "\(total)"
     }
 
     private var filmCount: Int { model.filtered(kind: .vod).count }

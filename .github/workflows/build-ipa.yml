@@ -97,17 +97,17 @@ jobs:
         run: |
           APP_PATH="build/Build/Products/Release-appletvos/HAIZERIPTV.app"
           ls -la "$APP_PATH"
-          rm -rf Payload HAIZERIPTV-tvOS-unsigned.ipa
+          rm -rf Payload HAIZERIPTVPLUS-tvOS-unsigned.ipa
           mkdir -p Payload
           cp -R "$APP_PATH" Payload/
-          zip -qry HAIZERIPTV-tvOS-unsigned.ipa Payload
-          ls -lh HAIZERIPTV-tvOS-unsigned.ipa
+          zip -qry HAIZERIPTVPLUS-tvOS-unsigned.ipa Payload
+          ls -lh HAIZERIPTVPLUS-tvOS-unsigned.ipa
 
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
-          name: HAIZERIPTV-tvOS-unsigned
-          path: HAIZERIPTV-tvOS-unsigned.ipa
+          name: HAIZERIPTVPLUS-tvOS-unsigned
+          path: HAIZERIPTVPLUS-tvOS-unsigned.ipa
           if-no-files-found: error
 
       - name: Upload build log
