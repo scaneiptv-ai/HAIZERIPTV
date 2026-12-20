@@ -196,6 +196,12 @@ final class AppModel: ObservableObject {
         // Fait AVANT le contrôle « chargement en cours », sinon une bascule
         // demandée pendant une synchronisation attendait la fin de celle-ci.
         if loadedSourceID != source.id {
+            // Changement de playlist : purge les données de l'ancienne source
+            // des caches mémoire, pour ne jamais afficher les données d'un
+            // serveur alors qu'un autre est actif.
+            if let ancienne = loadedSourceID {
+                sourceCache.removeValue(forKey: ancienne)
+            }
             // 1) mémoire vive, 2) catalogue écrit sur le disque lors de l'ajout.
             // Le disque est ce qui rend le changement de playlist instantané
             // même après une relance de l'application.
@@ -672,6 +678,7 @@ final class AppModel: ObservableObject {
         categoryCache.removeAll()
         loadedSourceID = nil
         status = ""
+        sourceCache.removeAll()
     }
 
     // MARK: Accès
@@ -851,7 +858,7 @@ final class AppModel: ObservableObject {
             let tache = Task.detached(priority: .utility) {
                 guard !Task.isCancelled,
                       let brut = try? await StalkerService(source: source)
-                        .resolve(cmd: cmd, type: "itv") else {
+                        .resolve(cmd: cmd, type: cible.kind == .live ? "itv" : (cible.kind == .series ? "series" : "vod")) else {
                     await MainActor.run { Diagnostics.shared.prefetchNote("create_link vide") }
                     return
                 }
