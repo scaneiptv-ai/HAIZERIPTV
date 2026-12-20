@@ -110,7 +110,9 @@ final class PagedCatalog: ObservableObject {
 
     private let service: StalkerService
     private let type: String
-    private let cacheLifetime: Double = 18 * 3600
+    /// 2.72 : sept jours. À 18 h, chaque redémarrage du lendemain
+    /// réinitialisait tout le catalogue déjà chargé et l'app moulinait.
+    private let cacheLifetime: Double = 7 * 24 * 3600
     private var queue: [Int] = []
     private var running = false
     private var stopped = false
@@ -180,6 +182,96 @@ final class PagedCatalog: ObservableObject {
                                           aux.years, aux.yearsCount, aux.abc, aux.abcCount, aux.alias))
         }
         enqueue(1, urgent: true)
+        restaurerCacheDisque()
+    }
+
+    /// 2.72 : au démarrage d'une catégorie, on relit du disque TOUTES les
+    /// pages déjà chargées (pas seulement la page 1). Un redémarrage doit
+    /// retrouver instantanément tout ce qui a déjà été vu : sans cela, se
+    /// déplacer vers le bas de la liste redemandait chaque page au portail
+    /// et l'app « moulinait » à chaque lancement.
+    private func restaurerCacheDisque() {
+        guard search.isEmpty else { return }
+        // Lecture + décodage HORS du thread principal : plusieurs centaines de
+        // pages ne doivent jamais figer la grille au lancement.
+        let sourceID = source.id
+        let type = self.type
+        let genre = genreID
+        let lifetime = cacheLifetime
+        Task.detached(priority: .userInitiated) { [weak self] in
+            var page = 1
+            var lues: [(Int, StalkerService.PageResult)] = []
+            while page <= 400 {
+                guard let (result, _) = await Self.diskPage(source: sourceID, type: type,
+                                                            genre: genre, page: page,
+                                                            lifetime: lifetime) else { break }
+                lues.append((page, result))
+                page += 1
+            }
+            let restaurees = await MainActor.run { [weak self] -> Int in
+                guard let self, !self.stopped else { return 0 }
+                var n = 0
+                for (page, result) in lues {
+                    guard !self.stopped else { return n }
+                    if self.done.contains(page) { continue }
+                    _ = self.apply(result, page: page, fromCache: true, origin: "disque")
+                    n += 1
+                }
+                if n > 1 {
+                    Diagnostics.shared.catalogPage("\(self.type) \(self.genreID) : \(n) pages restaurées du disque, affichage immédiat")
+                }
+                return n
+            }
+            _ = restaurees
+            // Une fois le disque vidé dans la grille, on continue en tâche de
+            // fond : le catalogue se remplit tout seul, page après page.
+            await MainActor.run { [weak self] in
+                self?.prefond()
+            }
+        }
+    }
+
+    /// Préchargement de fond : la prochaine page manquante part SEULEMENT
+    /// quand la file d'affichage est vide (le focus a toujours la priorité)
+    /// et que le portail respire. Résultat : au fil de la session, tout le
+    /// catalogue arrive en cache — et le prochain démarrage est instantané,
+    /// jusqu'en bas de la liste.
+    private func prefond() {
+        guard !stopped, search.isEmpty else { return }
+        Task { [weak self] in
+            while let self, !self.stopped {
+                // La moindre demande du focus passe devant : on attend.
+                if !self.queue.isEmpty || Self.inFlight >= 4 {
+                    try? await Task.sleep(nanoseconds: 500_000_000)
+                    continue
+                }
+                guard let page = self.premierePageManquante() else { return }
+                let essai = self.attempts[page, default: 0]
+                Self.inFlight += 1
+                let result = await self.service.page(type: self.type, genre: self.genreID,
+                                                     page: page, genreName: self.genreName,
+                                                     search: self.search,
+                                                     forceNumber: essai >= 1)
+                Self.inFlight -= 1
+                guard !self.stopped else { return }
+                let ok = self.apply(result, page: page, fromCache: false)
+                if !ok {
+                    self.attempts[page, default: 0] += 1
+                    if (self.attempts[page] ?? 0) >= 3 { return }
+                }
+                // Une page à la fois, 300 ms d'écart : le zap reste prioritaire.
+                try? await Task.sleep(nanoseconds: 300_000_000)
+            }
+        }
+    }
+
+    /// La plus petite page de la catégorie encore absente de la grille.
+    private func premierePageManquante() -> Int? {
+        let maxPage = pageCount
+        guard maxPage > 0 else { return nil }
+        var page = 1
+        while page <= maxPage, done.contains(page) { page += 1 }
+        return page <= maxPage ? page : nil
     }
 
     /// Appelé par le focus de la grille. C'est l'index qui décide, pas un
@@ -408,7 +500,10 @@ final class PagedCatalog: ObservableObject {
         return dir.appendingPathComponent("\(source.uuidString)-\(type)-\(g)-added-p\(page).json")
     }
 
-    static func diskPage(source: UUID, type: String, genre: String, page: Int,
+    /// 2.72 : nonisolated — la restauration du cache au démarrage relit des
+    /// centaines de pages depuis une tâche détachée ; décoder sur le thread
+    /// principal figeait la grille.
+    nonisolated static func diskPage(source: UUID, type: String, genre: String, page: Int,
                          lifetime: Double = 18 * 3600) -> (page: StalkerService.PageResult, age: Double)? {
         guard let url = diskURL(source: source, type: type, genre: genre, page: page),
               let data = try? Data(contentsOf: url),
@@ -423,7 +518,7 @@ final class PagedCatalog: ObservableObject {
         return result.items.isEmpty ? nil : (result, age)
     }
 
-    static func writeDisk(_ result: StalkerService.PageResult, source: UUID, type: String,
+    nonisolated static func writeDisk(_ result: StalkerService.PageResult, source: UUID, type: String,
                           genre: String, page: Int) {
         guard result.perPage > 0 || !result.items.isEmpty,
               let url = diskURL(source: source, type: type, genre: genre, page: page) else { return }
