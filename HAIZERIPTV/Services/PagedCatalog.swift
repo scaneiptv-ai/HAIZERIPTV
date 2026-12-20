@@ -503,7 +503,7 @@ final class PagedCatalog: ObservableObject {
         }
     }
 
-    static func diskURL(source: UUID, type: String, genre: String, page: Int) -> URL? {
+    nonisolated static func diskURL(source: UUID, type: String, genre: String, page: Int) -> URL? {
         guard let dir = CatalogCache.pagesFolder() else { return nil }
         let g = genre.isEmpty ? "all" : genre
         return dir.appendingPathComponent("\(source.uuidString)-\(type)-\(g)-added-p\(page).json")
