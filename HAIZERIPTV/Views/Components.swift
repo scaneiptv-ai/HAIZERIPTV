@@ -186,9 +186,10 @@ struct Poster: View {
                 // affiches (2:3). L'ancienne version superposait deux fois la
                 // meme image (.fill a 22 % + .fit) : deux rendus et deux
                 // lectures par vignette, pour un cadrage incoherent.
+                // Pas de `.interpolation` ici : ce modificateur n'existe que sur
+                // `Image`, pas sur une vue generique. Le lissage est deja fait
+                // une fois pour toutes par `ImageStore.agrandir`.
                 RemoteImage(url: url, contentMode: .fill) { manquee = true }
-                    .interpolation(.high)
-                    .antialiased(true)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
             } else {
                 // Image absente, ou chargement echoue : on affiche le nom
