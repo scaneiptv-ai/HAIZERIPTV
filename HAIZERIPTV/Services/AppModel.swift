@@ -170,7 +170,21 @@ final class AppModel: ObservableObject {
             errorMessage = "Aucune source configurée. Ajoute une playlist pour commencer."
             return
         }
-        if !force, loadedSourceID == source.id, !items.isEmpty { return }
+        if !force, loadedSourceID == source.id {
+            // Source inchangée au démarrage : essayer de charger depuis le
+            /// disque immédiatement. Si le cache disque est vide, on charge
+            /// les sections (live/vod/series) depuis les plists enregistrés.
+            if items.isEmpty {
+                await loadSectionsFromDisk(source: source, adult: adult, keywords: keywords)
+            }
+            // Si le cache disque a fourni du contenu, l'afficher tout de suite
+            // et éviter le réseau (c'est ce qui rend le redémarrage instantané).
+            if !items.isEmpty {
+                return
+            }
+            // Sinon on continue vers le chargement normal (cache incomplet,
+            /// première lancement, etc.)
+        }
 
         let keywords = SettingsStore.adultKeywords
         let adult = settings.adultFilter
