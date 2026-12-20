@@ -188,9 +188,6 @@ final class AppModel: ObservableObject {
             /// première lancement, etc.)
         }
 
-        let keywords = SettingsStore.adultKeywords
-        let adult = settings.adultFilter
-
         // Changement de playlist : si elle a déjà été lue, on l'affiche
         // immédiatement depuis la mémoire, puis on rafraîchit en arrière-plan.
         // Fait AVANT le contrôle « chargement en cours », sinon une bascule
