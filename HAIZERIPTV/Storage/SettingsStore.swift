@@ -129,7 +129,12 @@ final class SettingsStore: ObservableObject {
     // MARK: Reprise
 
     func remember(source: SourceConfig, itemID: String) {
-        settings.lastSourceID = source.id
+        // 2.55 : ne touche PLUS a la source active.
+        // Jouer une chaine rattachee a une autre playlist ecrivait
+        // lastSourceID, ce qui basculait l'app sur ce serveur sans que
+        // l'utilisateur l'ait demande : rechargement complet du catalogue et
+        // lecture en cours coupee. Seul activate() a le droit de changer de
+        // serveur, et uniquement sur une action explicite.
         settings.lastChannelID = itemID
     }
 }

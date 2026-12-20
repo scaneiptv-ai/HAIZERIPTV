@@ -339,6 +339,9 @@ final class AppModel: ObservableObject {
                 //    thread utility, groupement par tv_genre_id en un passage.
                 loadProgress = max(loadProgress, 0.45)
                 loadStage = "Téléchargement des chaînes…"
+                // 2.55 : le delai est porte par la requete elle-meme
+                // (Http.probe, 15 s au lieu de 60). Une course de taches ici
+                // aurait expose LiveLoad a des contraintes de concurrence.
                 let direct = await service.liveFast()
                 loadProgress = max(loadProgress, 0.80)
                 loadStage = "Mise à jour des chaînes…"

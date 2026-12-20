@@ -106,9 +106,11 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         // plus d'une seconde de tampon avant la premiere image. Le palier vit
         // le temps de la session et n'est plus ecrit sur disque : la cle
         // « vlcCacheMs » n'etait lue par personne.
-        if tampons.count > 2, premierJeu, liveCaching < 1200 {
-            liveCaching = min(1200, liveCaching + 500)
-            raison = "montee a \(liveCaching) ms (\(tampons.count) tampons/30 s)"
+        // 2.55 : palier FIXE. La montee progressive jusqu'a 1200 ms ajoutait
+        // jusqu'a une seconde d'attente avant la premiere image apres
+        // plusieurs zaps, vecue comme un blocage. On ne monte plus jamais.
+        if tampons.count > 2, premierJeu {
+            raison = "fixe a \(liveCaching) ms (\(tampons.count) tampons/30 s)"
         }
     }
 
@@ -132,9 +134,9 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     override init() {
         super.init()
         player.delegate = self
-        // C1 : le palier repart TOUJOURS de 500 ms au lancement.
-        Self.liveCaching = 500
-        Self.raison = "depart 500 ms (plafond 1200)"
+        // 2.55 : palier fixe a 300 ms, sans montee progressive.
+        Self.liveCaching = 300
+        Self.raison = "fixe 300 ms"
     }
 
     // MARK: Ouverture

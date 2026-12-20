@@ -32,9 +32,14 @@ enum Http {
         var status: Int
     }
 
-    static func probe(_ urlString: String, headers: [String: String] = [:]) async throws -> Probe {
+    /// 2.55 : delai reglable. La session commune autorise 60 s par requete,
+    /// ce qui laissait la barre de chargement bloquee plusieurs minutes sur
+    /// un portail muet. Les appels critiques passent maintenant un delai court.
+    static func probe(_ urlString: String, headers: [String: String] = [:],
+                      timeout: TimeInterval = 60) async throws -> Probe {
         guard let url = URL(string: urlString) else { throw LoadError("Adresse invalide : \(urlString)") }
         var request = URLRequest(url: url)
+        request.timeoutInterval = timeout
         for (key, value) in headers { request.setValue(value, forHTTPHeaderField: key) }
         let depart = Date()
         let (data, response) = try await session.data(for: request)

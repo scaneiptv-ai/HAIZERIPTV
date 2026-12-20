@@ -1624,7 +1624,9 @@ struct StalkerService {
         // jamais l'un après l'autre.
         async let genresTask = liveGenres(token: token, endpoint: endpoint)
         let url = "\(endpoint)?type=itv&action=get_all_channels&force_ch_link_check=&JsHttpRequest=1-xml&token=\(enc(token))"
-        let probe = try? await Http.probe(fresh(url), headers: headers)
+        // 2.55 : 15 s au lieu des 60 s de la session commune. Au-dela, on
+        // repart du cache deja affiche au lieu de laisser la barre a 45 %.
+        let probe = try? await Http.probe(fresh(url), headers: headers, timeout: 15)
         let (noms, ordreGenres) = await genresTask
         guard let probe else { return load }
         load.bytes = probe.data.count
