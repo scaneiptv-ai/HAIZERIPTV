@@ -110,7 +110,7 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         // jusqu'a une seconde d'attente avant la premiere image apres
         // plusieurs zaps, vecue comme un blocage. On ne monte plus jamais.
         if tampons.count > 2, premierJeu {
-            raison = "fixe a \(liveCaching) ms (\(tampons.count) tampons/30 s)"
+            Self.raison = "fixe a \(Self.liveCaching) ms (\(tampons.count) tampons/30 s)"
         }
     }
 
@@ -145,19 +145,19 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         // libVLC lit http(s), udp, rtsp et rtmp : le nettoyage suffit, il ne
         // faut surtout pas restreindre aux schémas d'AVPlayer.
         let propre = StreamAddress.normalize(url) ?? url
-        guard let address = URL(string: proper) else {
+        guard let address = URL(string: propre) else {
             failure = "Adresse de flux invalide."
             return
         }
-        currentAddress = proper
+        currentAddress = propre
         currentHeaders = headers
         direct = live
         // Réinitialise les paramètres de tamponnage pour chaque nouveau canal :
         // le palier repart à 300 ms et les compteurs de blocage sont remis à zéro,
         // afin que la première lecture sur un nouveau serveur soit fluide et que
         // le blocage ne vienne pas d'une session précédente.
-        liveCaching = 300
-        raison = "reinitialise sur nouveau canal"
+        Self.liveCaching = 300
+        Self.raison = "reinitialise sur nouveau canal"
         stalls = 0
         dernierTick = (0, Date())
         pistesAudio = []
@@ -210,8 +210,8 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     func replay() {
         guard !currentAddress.isEmpty else { return }
         // Réinitialise les paramètres de tamponnage pour la reprise de lecture.
-        liveCaching = 300
-        raison = "reprise de lecture"
+        Self.liveCaching = 300
+        Self.raison = "reprise de lecture"
         stalls = 0
         open(url: currentAddress, headers: currentHeaders, startAt: position)
     }

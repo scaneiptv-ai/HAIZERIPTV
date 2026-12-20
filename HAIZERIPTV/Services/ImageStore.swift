@@ -92,8 +92,53 @@ final class ImageStore {
             let renderer = UIGraphicsImageRenderer(size: taille, format: format)
             return renderer.image { contexte in
                 contexte.cgContext.setFillColor(UIColor.gray.cgColor)
-                contexte.cgContext.fillRect(CGRect(origin: .zero, taille))
+                contexte.cgContext.fillRect(CGRect(origin: .zero, size: taille))
             }
+        }
+    }
+}
+
+// 2.55 : RemoteImage avait ete supprime par erreur, alors que Components.swift
+// (lignes 151 et 192) et HomeView.swift (ligne 187) l'utilisent toujours.
+// Sans cette vue, le build de l'app tvOS echoue sur « cannot find
+// 'RemoteImage' in scope ». Restauree ici, avec le signal d'echec.
+struct RemoteImage: View {
+
+    let url: String
+    var contentMode: ContentMode = .fit
+    var padding: CGFloat = 0
+    /// Signale au parent que le chargement a echoue. Sans ce signal une
+    /// jaquette morte laissait une case vide : ni image, ni titre.
+    var onFailure: (() -> Void)? = nil
+
+    @State private var image: UIImage? = nil
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .aspectRatio(contentMode: contentMode)
+                    .padding(padding)
+            } else {
+                Color.clear
+            }
+        }
+        .onAppear {
+            if image == nil { image = ImageStore.shared.cached(url) }
+        }
+        // A1/A2 : des que l'URL change, l'affiche precedente disparait
+        // immediatement, et une reponse qui n'est plus celle de l'URL
+        // courante est jetee.
+        .onChange(of: url) { nouvelle in
+            image = ImageStore.shared.cached(nouvelle)
+        }
+        .task(id: url) {
+            let cible = url
+            let chargee = await ImageStore.shared.image(cible)
+            guard cible == url else { return }
+            image = chargee
+            if chargee == nil { onFailure?() }
         }
     }
 }
