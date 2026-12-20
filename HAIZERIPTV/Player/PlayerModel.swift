@@ -598,8 +598,14 @@ final class PlayerModel: ObservableObject {
         let failed = candidates.indices.contains(activeIndex) ? candidates[activeIndex] : ""
         log?.error("LECTURE", "\(title) : \(readable) [\(shortAddress(failed))]")
 
+        // 2.75 : en direct, on ne s'acharne plus sur toutes les adresses.
+        // Chaque essai coutait 14 s d'ecran noir, et il y en avait parfois
+        // cinq ou six : l'utilisateur attendait des minutes sans explication.
+        // Deux essais suffisent ; ensuite on annonce clairement l'echec.
+        let essaisMax = isLive ? 2 : candidates.count
+
         // On épuise d'abord les adresses connues, sans rien changer à l'écran.
-        if autoFailover, candidates.count > 1, activeIndex < candidates.count - 1 {
+        if autoFailover, essaisMax > 1, activeIndex < min(essaisMax, candidates.count) - 1 {
             activeIndex += 1
             if let url = URL(string: candidates[activeIndex]) {
                 lastEvent = "Essai \(activeIndex + 1)/\(candidates.count)"
@@ -609,8 +615,12 @@ final class PlayerModel: ObservableObject {
         }
 
         if isLive {
-            // En direct, l'utilisateur a demandé CETTE chaîne : on l'affiche,
-            // même sans image, et on la relance tant qu'il ne change pas.
+            // En direct, l'utilisateur a demandé CETTE chaîne : on la relance
+            // tant qu'il ne change pas. Mais on ANNONCE desormais la raison
+            // tout de suite : avant, l'ecran restait noir et muet, et rien ne
+            // distinguait « serveur lent » de « chaine morte ».
+            errorText = readable
+            lastEvent = "Aucune image — \(readable)"
             startChannelRetry(reason: readable)
             return
         }
