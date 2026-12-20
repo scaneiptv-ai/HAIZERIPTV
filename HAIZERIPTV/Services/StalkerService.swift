@@ -1025,8 +1025,11 @@ struct StalkerService {
             let paquet = await pagesInParallel(type: type, numbers: Array(page...derniere),
                                                 token: token, endpoint: endpoint, genre: genre)
             let dureePaquet = Date().timeIntervalSince(debutPaquet)
-            if dureePaquet > 6 {
-                fenetre = max(1, fenetre / 2)
+            // Portail saturé ou réponse lente : réduire la fenêtre pour éviter le timeout
+            if dureePaquet > 8 {
+                fenetre = max(1, fenetre / 4)
+            } else if dureePaquet > 5 && fenetre > 2 {
+                fenetre = max(2, fenetre / 2)
             } else if dureePaquet < 1.5, fenetre < 8 {
                 fenetre += 1
             }
@@ -1106,8 +1109,10 @@ struct StalkerService {
         // Portail qui ne publie pas ses genres : on tente les identifiants
         // usuels, bornés, plutôt que de rendre un onglet vide.
         if liste.isEmpty { liste = (1...40).map { "\($0)" } }
+        // Limite maximale de genres à interroger pour éviter les blocages.
+        let maxGenres = min(liste.count, 50)
         var index = 0
-        while index < liste.count {
+        while index < maxGenres {
             if Task.isCancelled { break }
             // Total annoncé atteint : inutile d'interroger les genres restants.
             // Sans cette sortie, un portail qui annonce 26 000 films en faisait
@@ -1118,7 +1123,7 @@ struct StalkerService {
             // Tranche de six genres, demandée en parallèle. On garde la
             // découpe en tranches : un portail à 80 genres ne doit pas ouvrir
             // 80 connexions d'un coup.
-            let tranche = liste[index..<min(index + 6, liste.count)]
+            let tranche = Array(liste[index..<min(index + 6, maxGenres)])
             let paquets: [GenreRows] = await withTaskGroup(of: GenreRows.self) { group -> [GenreRows] in
                 for genre in tranche {
                     group.addTask {
@@ -1145,10 +1150,10 @@ struct StalkerService {
             // Avancement visible à l'écran : la reprise genre par genre peut
             // durer plusieurs minutes sur un gros portail, et une ligne figée
             // donnerait l'impression que rien ne se passe.
-            let faits = min(index, liste.count)
+            let faits = min(index, maxGenres)
             let partiel = rows.count
             await MainActor.run {
-                Diagnostics.shared.vod("\(type) : \(faits)/\(liste.count) genres · \(partiel) lignes · annonce \(annonce)")
+                Diagnostics.shared.vod("\(type) : \(faits)/\(maxGenres) genres · \(partiel) lignes · annonce \(annonce)")
             }
         }
         let total = rows.count
@@ -1467,7 +1472,8 @@ struct StalkerService {
         return tous
     }
     func page(type: String, genre: String, page: Int, genreName: String,
-              search: String = "", forceNumber: Bool = false) async -> PageResult {
+              search: String = "", forceNumber: Bool = false,
+              allowFallback: Bool = true) async -> PageResult {
         var result = PageResult()
         let depart = Date()
         guard let (token, endpoint) = await session() else {
@@ -1507,16 +1513,21 @@ struct StalkerService {
         }
         result.total = conteneur.int("total_items")
         result.perPage = conteneur.int("max_page_items")
+        var bruts: [MediaItem] = []
+        var films: [MediaItem] = []
         for entry in rows {
+            guard var item = shortItem(entry: entry, type: type, genreName: genreName) else { continue }
+            for cle in AddedDate.keys where item.addedRaw == nil {
+                if let valeur = entry[cle] { item.addedRaw = "\(valeur)" }
+            }
+            bruts.append(item)
             // Un portail mélange souvent séries et films dans la liste VOD.
             if type == "vod", entry.int("is_series") == 1 { continue }
-            if var item = shortItem(entry: entry, type: type, genreName: genreName) {
-                for cle in AddedDate.keys where item.addedRaw == nil {
-                    if let valeur = entry[cle] { item.addedRaw = "\(valeur)" }
-                }
-                result.items.append(item)
-            }
+            films.append(item)
         }
+        // Si le filtre is_series a tout écarté, on garde les lignes reçues :
+        // mieux vaut afficher les titres que 54 000 vignettes « chargement… ».
+        result.items = films.isEmpty ? bruts : films
         if let premier = rows.first {
             for cle in AddedDate.keys where result.dateField.isEmpty {
                 if let valeur = premier[cle] {
@@ -1525,13 +1536,27 @@ struct StalkerService {
                 }
             }
         }
-        // Séries : si le portail ignore sortby=added et ne rend rien, on
-        // revient à sortby=number et le diag l'indique.
-        if rows.isEmpty, type == "series", !forceNumber, page == 1 {
-            var secours = await self.page(type: type, genre: genre, page: page,
-                                     genreName: genreName, search: search, forceNumber: true)
-            secours.sortby = "number"
-            return secours
+        // Page 1 vide alors que le portail annonce des titres : on retente avec
+        // sortby=number, puis avec genre=* (certains portails ignorent un genre
+        // vide). Sans ce secours, l'onglet restait bloqué sur « chargement… ».
+        if result.items.isEmpty, page == 1, allowFallback {
+            if !forceNumber {
+                let nombre = await self.page(type: type, genre: genre, page: page,
+                                             genreName: genreName, search: search,
+                                             forceNumber: true, allowFallback: false)
+                if !nombre.items.isEmpty { return nombre }
+                if type == "series" {
+                    var secours = nombre
+                    secours.sortby = "number"
+                    return secours
+                }
+            }
+            if genre != "*" {
+                let etoile = await self.page(type: type, genre: "*", page: page,
+                                             genreName: genreName, search: search,
+                                             forceNumber: forceNumber, allowFallback: false)
+                if !etoile.items.isEmpty { return etoile }
+            }
         }
         return result
     }

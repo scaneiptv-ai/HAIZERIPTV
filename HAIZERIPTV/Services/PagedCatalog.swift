@@ -115,6 +115,9 @@ final class PagedCatalog: ObservableObject {
     private var running = false
     private var stopped = false
     private var done: Set<Int> = []
+    /// Nombre d'essais par page (2 maximum), pour ne pas laisser une page
+    /// refusee par le portail en attente eternelle.
+    private var attempts: [Int: Int] = [:]
 
     init(source: SourceConfig, kind: ContentKind, genreID: String, genreName: String,
          search: String = "") {
@@ -129,6 +132,18 @@ final class PagedCatalog: ObservableObject {
 
     var pageCount: Int {
         perPage > 0 ? Int(ceil(Double(total) / Double(perPage))) : 0
+    }
+
+    /// Nombre de cases réellement rendues par la grille. Afficher 54 000
+    /// vignettes d'un coup (même en LazyVGrid) fige le moteur de focus tvOS.
+    /// On rend la page en cours + la suivante ; le focus sur la dernière case
+    /// déclenche la page d'après, qui agrandit la fenêtre.
+    var visibleCount: Int {
+        guard total > 0 else { return 0 }
+        guard perPage > 0 else { return min(total, 60) }
+        let derniereChargee = (done.max() ?? 1)
+        let fenetre = min(pageCount, derniereChargee + 1) * perPage
+        return min(total, max(fenetre, perPage))
     }
 
     /// Page qui contient un index donné — le calcul de STBEmu :
@@ -179,11 +194,9 @@ final class PagedCatalog: ObservableObject {
         }
         guard let last = lastLoadedIndex else { return }
         // Moins de 5 titres restants : on demande la page suivante, et rien de
-        // plus (deux pages d'avance au maximum).
-        // 2.51 : trois pages d'avance au lieu d'une, et la page suivante
-        // demarre des le premier element de la page courante. Le portail
-        // reste limite a une requete a la fois, mais la liste ne « troue »
-        // plus quand on defile vite.
+        // plus (deux pages d'avance au maximum). Le plafond est deja tenu par
+        // enqueue() : inutile d'ajouter un test sur queue.count, qui bloquait
+        // la demande quand deux pages etaient deja en attente.
         enqueue(page + 1, urgent: false)
         if index >= last - 5 {
             enqueue(page + 2, urgent: false)
@@ -223,36 +236,77 @@ final class PagedCatalog: ObservableObject {
         pump()
     }
 
+    /// Une seule requête a la fois par catalogue (`running`), et un plafond
+    /// global de 4 requetes tous catalogues confondus. Le plafond ne doit
+    /// JAMAIS bloquer la file : si le quota est pris, on reessaie dans 250 ms
+    /// au lieu d'abandonner la page (c'etait la cause des vignettes
+    /// « chargement… » definitives).
     private func pump() {
         guard !running, !stopped, !queue.isEmpty else { return }
+        if Self.inFlight >= 4 {
+            Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                guard let self, !self.stopped else { return }
+                self.pump()
+            }
+            return
+        }
         let page = queue.removeFirst()
+        let essai = attempts[page, default: 0]
         running = true
         Self.inFlight += 1
         Task {
             let result = await self.service.page(type: self.type, genre: self.genreID,
                                                  page: page, genreName: self.genreName,
-                                                 search: self.search)
+                                                 search: self.search,
+                                                 forceNumber: essai >= 1)
             Self.inFlight -= 1
             guard !self.stopped else {
                 self.running = false
                 return
             }
-            self.apply(result, page: page, fromCache: false)
+            let accepte = self.apply(result, page: page, fromCache: false)
             self.running = false
+            if !accepte, self.attempts[page, default: 0] < 2 {
+                // Page refusee (portail muet, tri refuse, ou liste vide alors
+                // qu'il annonce des titres) : on retente, avec sortby=number
+                // au deuxieme essai. Sans cela les vignettes restaient en
+                // « chargement… » pour toujours.
+                self.attempts[page, default: 0] += 1
+                let n = self.attempts[page] ?? 1
+                Task { [weak self] in
+                    try? await Task.sleep(nanoseconds: UInt64(900_000_000) * UInt64(n))
+                    guard let self, !self.stopped else { return }
+                    self.enqueue(page, urgent: true)
+                }
+            }
             self.pump()
         }
     }
 
     // MARK: Application d'une page
 
+    /// Applique une page recue. Renvoie `false` si la page doit etre
+    /// redemandee (portail muet, ou liste vide alors qu'il annonce des titres).
+    @discardableResult
     private func apply(_ result: StalkerService.PageResult, page: Int, fromCache: Bool,
-                       origin: String = "portail") {
+                       origin: String = "portail") -> Bool {
         if result.failed {
             lastError = search.isEmpty
                 ? "page \(page) : portail muet"
                 : "aucun resultat pour « \(search) » (search= non gere ?)"
             report(page: page, result: result, fromCache: fromCache, origin: origin)
-            return
+            return false
+        }
+        // Page recue mais vide : le portail annonce un total et ne rend aucune
+        // ligne. Ne pas la marquer « faite » — c'est exactement ce qui laissait
+        // toutes les vignettes en « chargement… » sur les gros catalogues.
+        if result.items.isEmpty, !fromCache {
+            lastError = total > 0 || result.total > 0
+                ? "page \(page) : aucune ligne recue (\(max(total, result.total)) titres annonces)"
+                : "aucun titre dans cette categorie"
+            report(page: page, result: result, fromCache: fromCache, origin: origin)
+            return total == 0 && result.total == 0
         }
         if result.total > 0 { total = result.total }
         if result.perPage > 0 { perPage = result.perPage }
@@ -275,6 +329,7 @@ final class PagedCatalog: ObservableObject {
         report(page: page, result: result, fromCache: fromCache, origin: origin)
         if !fromCache { writeCache(page) }
         if !fromCache { Self.keepMemory(Self.memoryKey(source.id, type, genreID), result) }
+        return true
     }
 
     /// Ligne de diagnostic demandée : numéro de page, temps de réponse, taille

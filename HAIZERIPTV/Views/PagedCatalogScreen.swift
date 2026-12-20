@@ -313,7 +313,10 @@ private struct PagedGrid: View {
                                                          spacing: 26),
                                      count: 4),
                       spacing: 26) {
-                ForEach(0..<catalog.total, id: \.self) { index in
+                // Fenêtre glissante : on ne rend que les pages chargées + la
+            // suivante. Avec 54 000 titres, tout rendre d'un coup figeait la
+            // grille et le moteur de focus tvOS.
+            ForEach(0..<catalog.visibleCount, id: \.self) { index in
                     tile(index)
                 }
             }

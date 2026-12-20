@@ -86,6 +86,15 @@ struct RootView: View {
                 // lui appartient, pas au statut de chargement.
             }
         }
+        .onChange(of: model.isLoading) { _, charge in
+            // Synchronisation terminée : on revient sur l'accueil (la barre de
+            // progression occupait tout l'écran, l'utilisateur ne naviguait pas).
+            guard !charge else { return }
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 600_000_000)
+                if !path.isEmpty { path.removeAll() }
+            }
+        }
         .overlay(alignment: .top) {
             if resolving {
                 Text("Préparation du flux…")
@@ -101,6 +110,40 @@ struct RootView: View {
                     .padding(.horizontal, 22).padding(.vertical, 12)
                     .background(Color.yellow.opacity(0.94), in: Capsule())
                     .padding(.top, 76)
+            }
+            if model.isLoading {
+                ZStack {
+                    Color.black.opacity(0.74).ignoresSafeArea()
+                    VStack(spacing: 26) {
+                        Text(model.loadStage.isEmpty ? "Synchronisation…" : model.loadStage)
+                            .font(.system(size: 32, weight: .semibold))
+                            .foregroundStyle(.white)
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(Color.white.opacity(0.14))
+                                Capsule()
+                                    .fill(LinearGradient(colors: [Color(hex: 0x2F7BE8), Color(hex: 0x62E8FF)],
+                                                         startPoint: .leading, endPoint: .trailing))
+                                    .frame(width: max(22, geo.size.width * CGFloat(min(max(model.loadProgress, 0), 1))))
+                                    .shadow(color: Color(hex: 0x62E8FF).opacity(0.75), radius: 14)
+                            }
+                        }
+                        .frame(width: 860, height: 22)
+                        Text("\(Int((min(max(model.loadProgress, 0), 1) * 100).rounded())) %")
+                            .font(.system(size: 58, weight: .heavy, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(.white)
+                        Text("Mise à jour de la playlist")
+                            .font(.system(size: 20, weight: .medium))
+                            .foregroundStyle(Color.white.opacity(0.6))
+                    }
+                    .padding(.horizontal, 74).padding(.vertical, 58)
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 36))
+                    .overlay(RoundedRectangle(cornerRadius: 36).stroke(Color.white.opacity(0.14), lineWidth: 1))
+                    .animation(.easeInOut(duration: 0.45), value: model.loadProgress)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .transition(.opacity)
             }
             if let toast {
                 Text(toast)

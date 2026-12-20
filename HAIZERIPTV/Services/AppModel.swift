@@ -19,6 +19,11 @@ final class AppModel: ObservableObject {
     /// répond en temps constant.
     private var index: [String: MediaItem] = [:]
     @Published private(set) var isLoading = false
+    /// Avancement de la synchronisation en cours (0…1), affiché par la barre
+    /// de progression plein écran de RootView.
+    @Published private(set) var loadProgress: Double = 0
+    /// Étape en cours (« Connexion… », « Chaînes… », « Terminé »).
+    @Published private(set) var loadStage: String = ""
     @Published private(set) var status: String = ""
     @Published var errorMessage: String? = nil
 
@@ -233,6 +238,8 @@ final class AppModel: ObservableObject {
         generation += 1
         let myGeneration = generation
         isLoading = true
+        loadProgress = 0.05
+        loadStage = "Connexion à \(source.displayName)…"
         errorMessage = nil
         // Liste déjà affichée depuis le disque : on ne recouvre pas l'écran
         // par « Connexion… », la mise à jour se fait discrètement derrière.
@@ -245,6 +252,8 @@ final class AppModel: ObservableObject {
 
         do {
             var loaded: [MediaItem] = []
+            loadProgress = max(loadProgress, 0.12)
+            loadStage = "Téléchargement de la playlist…"
             // Le catalogue n'est écrit sur le disque qu'une fois complet. Sans
             // cela, un import interrompu après le direct laissait sur le disque
             // une liste sans films ni séries, considérée comme récente pendant
@@ -256,6 +265,8 @@ final class AppModel: ObservableObject {
                 service.useHLS = settings.useHLS
                 do {
                     loaded = try await service.loadAll()
+                    loadProgress = max(loadProgress, 0.65)
+                    loadStage = "Analyse du catalogue…"
                 } catch {
                     // Plan B : certains panneaux répondent mal à l'API JSON mais
                     // servent très bien leur playlist get.php. On tente avant d'abandonner.
@@ -271,6 +282,8 @@ final class AppModel: ObservableObject {
                 }
             case .m3u:
                 loaded = try await M3UService(source: source).load()
+                loadProgress = max(loadProgress, 0.65)
+                loadStage = "Analyse du catalogue…"
             case .stalker:
                 // 1) Le direct seul est affiché dès qu'il arrive : l'écran est
                 //    utilisable en quelques secondes, même avec un catalogue
@@ -283,6 +296,8 @@ final class AppModel: ObservableObject {
                 //    avant tout réseau. Une seule requête réseau suit, en
                 //    arrière-plan, et remplace la liste si elle aboutit.
                 var chaines: [MediaItem] = []
+                loadProgress = max(loadProgress, 0.30)
+                loadStage = "Lecture du cache des chaînes…"
                 if let cache = await LiveCache.load(source.id) {
                     chaines = cache.items
                     // 2.51 : ordre des genres conserve entre deux lancements.
@@ -290,13 +305,17 @@ final class AppModel: ObservableObject {
                     publish(chaines, source: source)
                     Diagnostics.shared.live(String(format: "cache %.0f min · %d chaînes",
                                                    cache.age / 60, chaines.count))
-                    isLoading = false
+                    loadProgress = max(loadProgress, 0.40)
                 }
 
                 // 2) get_all_channels en UNE requête (≈ 545 Ko gzip), les
                 //    catégories du direct en parallèle. Décodage JSON sur un
                 //    thread utility, groupement par tv_genre_id en un passage.
+                loadProgress = max(loadProgress, 0.45)
+                loadStage = "Téléchargement des chaînes…"
                 let direct = await service.liveFast()
+                loadProgress = max(loadProgress, 0.80)
+                loadStage = "Mise à jour des chaînes…"
                 let liveDone = Date()
                 Diagnostics.shared.live(String(format: "net %.2fs · dec %.0f ms · groupes %.0f ms · %d Ko · gzip %@ · %d ch. · %d genres · 1re cat %.2fs",
                                                direct.networkMs / 1000, direct.decodeMs, direct.groupMs,
@@ -316,7 +335,8 @@ final class AppModel: ObservableObject {
                     // s'appliquent plus à 12 196 chaînes au lancement, ils
                     // s'appliquent ensuite, en arrière-plan, par catégorie.
                     await commitLive(chaines, source: source, settings: settings)
-                    isLoading = false
+                    loadProgress = max(loadProgress, 0.95)
+                    loadStage = "Finalisation…"
                 }
                 // VOD et séries ne sont PLUS téléchargées en entier.
                 //
@@ -380,7 +400,11 @@ final class AppModel: ObservableObject {
         // Seule la synchronisation la plus récente rend la main au bouton :
         // une synchronisation abandonnée ne doit pas éteindre l'indicateur de
         // celle qui la remplace.
-        if myGeneration == generation { isLoading = false }
+        if myGeneration == generation {
+            loadProgress = 1
+            loadStage = "Terminé"
+            isLoading = false
+        }
     }
     /// Relit le catalogue local **section par section**.
     ///

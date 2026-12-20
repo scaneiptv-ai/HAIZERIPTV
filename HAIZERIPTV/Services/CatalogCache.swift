@@ -183,6 +183,14 @@ enum CatalogCache {
         await Task.detached(priority: .userInitiated) { section(id, kind) }.value
     }
 
+    /// Catalogue complet sauvegardé sur disque : retourne les contenus si
+    /// `meta.complete` est vrai, sinon nil (pour forcer le rechargement réseau).
+    static func loadComplete(_ id: UUID) -> [MediaItem]? {
+        guard let tout = load(for: id) else { return nil }
+        guard let meta = meta(for: id), meta.complete else { return nil }
+        return tout
+    }
+
     /// Temps de la dernière lecture, séparés : le disque d'un côté, le
     /// décodage de l'autre. Les deux n'ont pas le même remède (format de
     /// fichier contre structure à décoder), et l'écran de diagnostic les
