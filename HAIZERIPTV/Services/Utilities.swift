@@ -50,9 +50,14 @@ enum Http {
         return Probe(data: data, ms: ms, gzip: encoding.contains("gzip"), status: http?.statusCode ?? 0)
     }
 
-    static func data(_ urlString: String, headers: [String: String] = [:]) async throws -> Data {
+    /// 2.56 : delai reglable. La session commune autorise 60 s, ce qui laissait
+    /// le handshake du portail geler la barre de chargement a 45 % pendant
+    /// plusieurs minutes sur un serveur lent.
+    static func data(_ urlString: String, headers: [String: String] = [:],
+                     timeout: TimeInterval = 60) async throws -> Data {
         guard let url = URL(string: urlString) else { throw LoadError("Adresse invalide : \(urlString)") }
         var request = URLRequest(url: url)
+        request.timeoutInterval = timeout
         for (key, value) in headers { request.setValue(value, forHTTPHeaderField: key) }
         let (data, response) = try await session.data(for: request)
         if let http = response as? HTTPURLResponse, http.statusCode >= 400 {
@@ -61,8 +66,9 @@ enum Http {
         return data
     }
 
-    static func text(_ urlString: String, headers: [String: String] = [:]) async throws -> String {
-        let raw = try await data(urlString, headers: headers)
+    static func text(_ urlString: String, headers: [String: String] = [:],
+                     timeout: TimeInterval = 60) async throws -> String {
+        let raw = try await data(urlString, headers: headers, timeout: timeout)
         if let utf8 = String(data: raw, encoding: .utf8) { return utf8 }
         if let latin = String(data: raw, encoding: .isoLatin1) { return latin }
         throw LoadError("Réponse illisible")

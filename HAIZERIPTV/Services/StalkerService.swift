@@ -185,7 +185,9 @@ struct StalkerService {
         // « prehash ». On essaie sans, puis avec, plutôt que d'échouer.
         var body = ""
         for suffixe in ["", "&prehash=0"] {
-            if let reponse = try? await Http.text(fresh(url + suffixe), headers: baseHeaders) {
+            // 2.56 : 20 s maximum par tentative de handshake. Au-dela, on
+            // passe a la suivante puis au cache, au lieu de bloquer a 45 %.
+            if let reponse = try? await Http.text(fresh(url + suffixe), headers: baseHeaders, timeout: 20) {
                 body = reponse
                 if reponse.contains("token") { break }
             }
