@@ -100,7 +100,13 @@ enum EpgStore {
         }
         guide.date = Date()
         _ = Date().timeIntervalSince(debut)
-        verrou.lock(); guides[source.id] = guide; verrou.unlock()
+        // 2.54 : un echec ne doit JAMAIS entrer dans le cache. Avant, une
+        // reponse vide (session absente, ou timeout sur les 6 Mo de
+        // get_epg_info) etait memorisee pendant 15 minutes : le guide restait
+        // perdu un quart d'heure apres un incident reseau d'une seconde.
+        if guide.ok, !guide.programmes.isEmpty {
+            verrou.lock(); guides[source.id] = guide; verrou.unlock()
+        }
         return guide
     }
 

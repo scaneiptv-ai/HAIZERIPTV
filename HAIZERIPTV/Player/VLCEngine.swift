@@ -33,7 +33,10 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     /// C2 : aucun tampon ne compte avant la premiere image.
     static var premierJeu = false
 
-    static private(set) var liveCaching = 700
+    /// 2.54 : 500 ms au depart. Le commentaire d'ouverture parlait deja de
+    /// 450-500 ms mesures, mais la constante etait restee a 700 : chaque zap
+    /// payait 200 ms de trop avant la premiere image.
+    static private(set) var liveCaching = 500
     private static var tampons: [Date] = []
     /// D6 : raison du dernier changement de palier.
     static private(set) var raison = "depart 3000 ms"
@@ -98,10 +101,13 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         let now = Date()
         tampons = tampons.filter { now.timeIntervalSince($0) < 30 }
         tampons.append(now)
-        if tampons.count > 2, premierJeu, liveCaching < 2000 {
-            liveCaching = min(2000, liveCaching + 500)
+        // 2.54 : plafond abaisse de 2000 a 1200 ms. Au-dela, chaque zap paie
+        // plus d'une seconde de tampon avant la premiere image. Le palier vit
+        // le temps de la session et n'est plus ecrit sur disque : la cle
+        // « vlcCacheMs » n'etait lue par personne.
+        if tampons.count > 2, premierJeu, liveCaching < 1200 {
+            liveCaching = min(1200, liveCaching + 500)
             raison = "montee a \(liveCaching) ms (\(tampons.count) tampons/30 s)"
-            UserDefaults.standard.set(liveCaching, forKey: "vlcCacheMs")
         }
     }
 
@@ -125,9 +131,9 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     override init() {
         super.init()
         player.delegate = self
-        // C1 : le palier repart TOUJOURS de 700 ms au lancement.
-        Self.liveCaching = 700
-        Self.raison = "depart 700 ms (plafond 2000)"
+        // C1 : le palier repart TOUJOURS de 500 ms au lancement.
+        Self.liveCaching = 500
+        Self.raison = "depart 500 ms (plafond 1200)"
     }
 
     // MARK: Ouverture

@@ -80,7 +80,10 @@ struct RootView: View {
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
                 avancement = nil
-                path.removeAll()
+                // 2.54 : plus de path.removeAll() ici. Le moindre changement
+                // de statut renvoyait a l'accueil au bout de 2 s, y compris
+                // quand l'utilisateur parcourait ses chaines. La navigation
+                // lui appartient, pas au statut de chargement.
             }
         }
         .overlay(alignment: .top) {
