@@ -33,8 +33,11 @@ struct PagedCatalogScreen: View {
     private var source: SourceConfig? { settings.activeSource }
 
     private let sidebarWidth: CGFloat = 360
-    private let posterWidth: CGFloat = 552
-    private let posterHeight: CGFloat = 468
+    /// 2.52 : cadre au ratio des affiches (2:3). L'ancien 552 x 468 etait en
+    /// paysage (ratio 1,18) et laissait deux larges bandes vides de chaque
+    /// cote, alors que toutes les autres vues utilisent du portrait.
+    private let posterWidth: CGFloat = 300
+    private let posterHeight: CGFloat = 450
 
     private var screenTitle: String { kind == .vod ? "VOD" : "SÉRIES" }
 
@@ -302,8 +305,13 @@ private struct PagedGrid: View {
 
     var body: some View {
         ScrollView {
-            LazyVGrid(columns: [GridItem(.fixed(posterWidth), spacing: 26),
-                                GridItem(.fixed(posterWidth), spacing: 26)],
+            // 2.52 : quatre colonnes fixes. Deux ne convenaient qu'a l'ancien
+            // cadre paysage ; en portrait il en faut davantage. On garde
+            // .fixed plutot que .adaptive : le moteur de focus tvOS a besoin
+            // d'une grille previsible. 4 x 300 + 3 x 26 = 1278 points.
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(posterWidth),
+                                                         spacing: 26),
+                                     count: 4),
                       spacing: 26) {
                 ForEach(0..<catalog.total, id: \.self) { index in
                     tile(index)

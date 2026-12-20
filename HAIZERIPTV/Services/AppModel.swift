@@ -733,8 +733,13 @@ final class AppModel: ObservableObject {
         var pool = items
         if favoritesOnly { pool = pool.filter { library.isFavorite($0.id) } }
         guard !needle.isEmpty else { return Array(pool.prefix(120)) }
+        // 2.53 : `lowercased()` allouait une nouvelle chaine pour CHAQUE
+        // element, a chaque recherche. On compare directement, sans casse ni
+        // accent : « e » trouve « é », et plus aucune allocation par element.
+        let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
         return pool.filter {
-            $0.name.lowercased().contains(needle) || $0.category.lowercased().contains(needle)
+            $0.name.range(of: needle, options: options) != nil
+                || $0.category.range(of: needle, options: options) != nil
         }
     }
 
@@ -1167,16 +1172,28 @@ final class AppModel: ObservableObject {
         guard let source, source.kind == .xtream else { return }
         let service = XtreamService(source: source)
         var updated = self.items
+        // 2.53 : deux corrections de fond.
+        // 1. `self.items = updated` etait DANS la boucle : jusqu'a 40
+        //    reconstructions de l'index complet (16 000 entrees) pour une
+        //    seule actualisation EPG. On ecrit une seule fois, a la fin.
+        // 2. `firstIndex(where:)` balayait tout le tableau pour chaque chaine.
+        //    Une table de positions construite une fois repond en temps constant.
+        var positions: [String: Int] = [:]
+        positions.reserveCapacity(updated.count)
+        for (i, entry) in updated.enumerated() where positions[entry.id] == nil {
+            positions[entry.id] = i
+        }
+        var modifie = false
         for item in items.prefix(limit) where item.kind == .live && item.xtreamID > 0 {
             let info = await service.epg(streamID: item.xtreamID)
-            if let index = updated.firstIndex(where: { $0.id == item.id }) {
-                updated[index].currentProgram = info.current
-                updated[index].nextProgram = info.next
-                updated[index].epgStart = info.start
-                updated[index].epgEnd = info.end
-            }
-            self.items = updated
+            guard let place = positions[item.id] else { continue }
+            updated[place].currentProgram = info.current
+            updated[place].nextProgram = info.next
+            updated[place].epgStart = info.start
+            updated[place].epgEnd = info.end
+            modifie = true
         }
+        if modifie { self.items = updated }
     }
 }
 

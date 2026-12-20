@@ -952,9 +952,12 @@ struct StalkerService {
     /// portail, l'image ne se charge jamais : c'est la raison des films et des
     /// séries affichés sans jaquette.
     private func artwork(_ entry: [String: Any]) -> String {
-        let keys = ["screenshot", "screenshot_uri", "screenshot_big", "cover", "cover_big",
-                    "cover_big_uri", "poster", "poster_path", "movie_image", "pic", "logo",
-                    "icon", "image"]
+        // 2.52 : les affiches passent avant les captures d'ecran. Un
+        // `screenshot` est un plan du film en 16:9 ; dans une grille de
+        // vignettes il casse l'alignement avec les vraies affiches 2:3.
+        let keys = ["poster", "poster_path", "cover_big", "cover_big_uri", "cover",
+                    "movie_image", "pic", "screenshot_big", "screenshot_uri",
+                    "screenshot", "logo", "icon", "image"]
         for key in keys {
             if let done = absoluteImage(entry.string(key)) { return done }
         }

@@ -83,6 +83,9 @@ struct RemoteImage: View {
     let url: String
     var contentMode: ContentMode = .fit
     var padding: CGFloat = 0
+    /// Signale au parent que le chargement a echoue. Sans ce signal une
+    /// jaquette morte laissait une case vide : ni image, ni titre.
+    var onFailure: (() -> Void)? = nil
 
     @State private var image: UIImage? = nil
 
@@ -111,6 +114,7 @@ struct RemoteImage: View {
             let chargee = await ImageStore.shared.image(cible)
             guard cible == url else { return }
             image = chargee
+            if chargee == nil { onFailure?() }
         }
     }
 }

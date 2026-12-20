@@ -174,18 +174,33 @@ struct Poster: View {
     var width: CGFloat = 240
     var height: CGFloat = 340
 
+    @State private var manquee = false
+
+    private var montreImage: Bool { !url.isEmpty && !manquee }
+
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 14).fill(Palette.glass)
-            if !url.isEmpty {
-                RemoteImage(url: url, contentMode: .fill)
+            if montreImage {
+                // 2.52 : une seule image, en .fill, dans un cadre au ratio des
+                // affiches (2:3). L'ancienne version superposait deux fois la
+                // meme image (.fill a 22 % + .fit) : deux rendus et deux
+                // lectures par vignette, pour un cadrage incoherent.
+                RemoteImage(url: url, contentMode: .fill) { manquee = true }
+                    .interpolation(.high)
+                    .antialiased(true)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
             } else {
+                // Image absente, ou chargement echoue : on affiche le nom
+                // plutot qu'une case vide.
                 fallback
             }
         }
         .frame(width: width, height: height)
         .clipped()
+        // Si la vue est reutilisee avec une autre affiche, l'echec precedent
+        // ne doit pas la condamner : on repart d'une chance.
+        .onChange(of: url) { _ in manquee = false }
     }
 
     private var fallback: some View {
