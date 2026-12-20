@@ -186,9 +186,9 @@ enum CatalogCache {
     /// Catalogue complet sauvegardé sur disque : retourne les contenus si
     /// `meta.complete` est vrai, sinon nil (pour forcer le rechargement réseau).
     static func loadComplete(_ id: UUID) -> [MediaItem]? {
-        guard let tout = load(for: id) else { return nil }
         guard let meta = meta(for: id), meta.complete else { return nil }
-        return tout
+        let tout = load(for: id)
+        return tout.isEmpty ? nil : tout
     }
 
     /// Temps de la dernière lecture, séparés : le disque d'un côté, le
