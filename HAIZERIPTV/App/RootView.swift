@@ -87,11 +87,19 @@ struct RootView: View {
             }
         }
         .onChange(of: model.isLoading) { _, charge in
-            // Synchronisation terminée : on revient sur l'accueil (la barre de
-            // progression occupait tout l'écran, l'utilisateur ne naviguait pas).
+            // 2.76 : retour a l'accueil quand la synchronisation ou l'upload
+            // est TERMINE. La barre de progression occupe tout l'ecran, donc
+            // l'utilisateur ne navigue pas : le ramener chez lui est logique.
+            //
+            // On annonce d'abord « C'est fait », puis on revient. Avant, ce
+            // retour ne se declenchait jamais : le chargement n'aboutissait pas
+            // (blocage a 45 pourcent), donc isLoading ne repassait pas a faux.
             guard !charge else { return }
+            let synchronisation = avancement != nil
+            if synchronisation { avancement = "C'est fait" }
             Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 600_000_000)
+                try? await Task.sleep(nanoseconds: synchronisation ? 1_400_000_000 : 600_000_000)
+                avancement = nil
                 if !path.isEmpty { path.removeAll() }
             }
         }
