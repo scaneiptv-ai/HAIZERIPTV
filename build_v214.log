@@ -1,0 +1,21 @@
+﻿[22:10:47] compte gh : scaneiptv-ai
+[22:10:49] workflow mis en pause pendant l'envoi du code
+[22:10:51] envoi project.yml -> project.yml
+[22:10:53] envoi HAIZERIPTV/App/RootView.swift -> HAIZERIPTV/App/RootView.swift
+[22:10:55] envoi HAIZERIPTV/Player/PlayerModel.swift -> HAIZERIPTV/Player/PlayerModel.swift
+[22:10:57] envoi HAIZERIPTV/Player/PlayerScreen.swift -> HAIZERIPTV/Player/PlayerScreen.swift
+[22:10:59] envoi HAIZERIPTV/Services/AppModel.swift -> HAIZERIPTV/Services/AppModel.swift
+[22:11:00] envoi HAIZERIPTV/Services/StreamProbe.swift -> HAIZERIPTV/Services/StreamProbe.swift
+[22:11:02] envoi HAIZERIPTV/Services/StalkerService.swift -> HAIZERIPTV/Services/StalkerService.swift
+[22:11:03] envoi HAIZERIPTV/Views/CatalogView.swift -> HAIZERIPTV/Views/CatalogView.swift
+[22:11:05] envoi HAIZERIPTV/Views/ChannelBrowserView.swift -> HAIZERIPTV/Views/ChannelBrowserView.swift
+[22:11:06] workflow reactive
+[22:11:14] tentative 1 sur macos-15-intel
+[22:11:37] run 49905852228
+[22:19:36] run 49905852228 -> success
+[22:19:38] IPA : 1265320 octets
+[22:19:39] IPA copie dans ATV Loadly
+[22:19:39] db ok
+[22:19:39] reinstall demande (essai 1)
+[22:19:49] installation OK : 2.14 installee sur l'Apple TV
+[22:40:21] capture erreur : Opération annulée pour des raisons de sécurité. Utilisez le paramètre -UseBasicParsing pour analyser le HTML en toute sécurité sans exécuter de script.

@@ -1,0 +1,32 @@
+﻿[20:28:19] compte gh : scaneiptv-ai
+[20:28:20] workflow mis en pause pendant l'envoi du code
+[20:28:21] envoi project.yml -> project.yml
+[20:28:23] envoi HAIZERIPTV/App/RootView.swift -> HAIZERIPTV/App/RootView.swift
+[20:28:25] envoi HAIZERIPTV/Services/AppModel.swift -> HAIZERIPTV/Services/AppModel.swift
+[20:28:26] envoi HAIZERIPTV/Services/ContentFilter.swift -> HAIZERIPTV/Services/ContentFilter.swift
+[20:28:28] envoi HAIZERIPTV/Storage/LibraryStore.swift -> HAIZERIPTV/Storage/LibraryStore.swift
+[20:28:29] envoi HAIZERIPTV/Player/PreviewPlayer.swift -> HAIZERIPTV/Player/PreviewPlayer.swift
+[20:28:31] envoi HAIZERIPTV/Player/PlayerModel.swift -> HAIZERIPTV/Player/PlayerModel.swift
+[20:28:33] envoi HAIZERIPTV/Player/PlayerScreen.swift -> HAIZERIPTV/Player/PlayerScreen.swift
+[20:28:35] envoi HAIZERIPTV/Views/VodSeriesViews.swift -> HAIZERIPTV/Views/VodSeriesViews.swift
+[20:28:37] envoi HAIZERIPTV/Views/ChannelBrowserView.swift -> HAIZERIPTV/Views/ChannelBrowserView.swift
+[20:28:38] workflow reactive
+[20:28:46] tentative 1 sur macos-15-intel
+[20:29:08] run 49884851990
+[20:44:06] run 49884851990 -> failure
+[20:44:33] tentative 2 sur macos-latest
+[20:44:56] run 49888138489
+[20:55:43] run 49888138489 -> failure
+[20:55:45]   ipa	Build (unsigned, tvOS arm64)	2026-12-16T19:55:26.8403680Z /Users/runner/work/HAIZERIPTV/HAIZERIPTV/HAIZERIPTV/Player/PlayerModel.swift:126:13: error: cannot find 'AVURLAssetHTTPHeaderFieldsKey' in scope
+[20:55:45]   ipa	Build (unsigned, tvOS arm64)	2026-12-16T19:55:26.8896320Z /Users/runner/work/HAIZERIPTV/HAIZERIPTV/HAIZERIPTV/Player/PlayerModel.swift:137:42: error: cannot infer key path type from context; consider explicitly specifying a root type
+[20:55:45]   ipa	Build (unsigned, tvOS arm64)	2026-12-16T19:55:26.9328270Z /Users/runner/work/HAIZERIPTV/HAIZERIPTV/HAIZERIPTV/Player/PlayerModel.swift:137:83: error: cannot infer type of closure parameter 'item' without a type annotation
+[20:55:45]   ipa	Build (unsigned, tvOS arm64)	2026-12-16T19:55:26.9642080Z /Users/runner/work/HAIZERIPTV/HAIZERIPTV/HAIZERIPTV/Player/PlayerModel.swift:137:89: error: cannot infer type of closure parameter '_' without a type annotation
+[20:55:45]   ipa	Build (unsigned, tvOS arm64)	2026-12-16T19:55:26.9956730Z /Users/runner/work/HAIZERIPTV/HAIZERIPTV/HAIZERIPTV/Player/PlayerModel.swift:137:63: error: reference to member 'new' cannot be resolved without a contextual type
+[20:55:45]   ipa	Build (unsigned, tvOS arm64)	2026-12-16T19:55:27.0271270Z /Users/runner/work/HAIZERIPTV/HAIZERIPTV/HAIZERIPTV/Player/PlayerModel.swift:156:42: error: cannot infer key path type from context; consider explicitly specifying a root type
+[20:55:45]   ipa	Build (unsigned, tvOS arm64)	2026-12-16T19:55:27.0683390Z /Users/runner/work/HAIZERIPTV/HAIZERIPTV/HAIZERIPTV/Player/PlayerModel.swift:156:101: error: cannot infer type of closure parameter 'item' without a type annotation
+[20:55:45]   ipa	Build (unsigned, tvOS arm64)	2026-12-16T19:55:27.0995470Z /Users/runner/work/HAIZERIPTV/HAIZERIPTV/HAIZERIPTV/Player/PlayerModel.swift:156:107: error: cannot infer type of closure parameter '_' without a type annotation
+[20:55:45]   ipa	Build (unsigned, tvOS arm64)	2026-12-16T19:55:27.1320840Z /Users/runner/work/HAIZERIPTV/HAIZERIPTV/HAIZERIPTV/Player/PlayerModel.swift:156:81: error: reference to member 'new' cannot be resolved without a contextual type
+[20:56:10] tentative 3 sur macos-14
+[20:56:33] run 49890555361
+[20:56:34] run 49890555361 -> cancelled
+[20:57:01] ABANDON : aucune compilation reussie (voir les erreurs ci-dessus).

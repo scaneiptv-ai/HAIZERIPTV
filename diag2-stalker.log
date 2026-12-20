@@ -1,0 +1,164 @@
+﻿
+============================================================
+Date   : 2026-12-16 23:27:34
+Portail: http://1.888000.eu/c/
+MAC    : 00:1A:79:00:21:31
+============================================================
+
+=== le portail repond-il a un navigateur ?
+    GET http://1.888000.eu/c/
+    UA : Mozilla/5.0 (Windows NT 10.0; Win64; x64) App...
+    >> HTTP 200 OK
+       Connection : keep-alive
+       Vary : Accept-Encoding,Accept-Encoding
+       Pragma : public
+       Accept-Ranges : bytes
+       Content-Length : 10993
+       Cache-Control : max-age=1200,public, must-revalidate, proxy-revalidate
+       Content-Type : text/html
+       Date : Wed, 16 Dec 2026 22:27:35 GMT
+       Expires : Wed, 16 Dec 2026 22:47:35 GMT
+       ETag : "6b0c1da0-2af1"
+       Last-Modified : Sun, 29 Nov 2026 12:42:08 GMT
+       Server : PremiumProxy
+    corps : 10993 octets
+    <!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01//EN" "http://www.w3.org/TR/html4/strict.dtd">
+<html>
+<head>
+	<script type="text/javascript">
+	this.loadRequiredFiles = function (callback) {
+		var scripts = ['version.js', 'global.js', 'JsHttpRequest.js', 'keydown.keycodes.js', 'keydown.observer.js', 'watchdog.js', 'usbdisk.js', 'load_bar.js', 'xpcom.common.js', 'xpcom.webkit.js', 'blocking.js', 'player.js'];
+		var filesloaded = 0;
+		var filestoload = scripts.length;
+		var i = 0;
+		onLoadScript();
+
+		function finishLoad() {
+			//console.log('Loading finish');
+			if (filesloaded === filestoload) {
+		   [...]
+
+=== la page d'accueil du portail
+    GET http://1.888000.eu/c/portal.php
+    UA : Mozilla/5.0 (Windows NT 10.0; Win64; x64) App...
+    >> HTTP 200 OK
+       Transfer-Encoding : chunked
+       Connection : keep-alive
+       Vary : Accept-Encoding,Accept-Encoding
+       Pragma : public
+       Cache-Control : public, must-revalidate, proxy-revalidate
+       Content-Type : text/javascript;charset=UTF-8
+       Date : Wed, 16 Dec 2026 22:27:35 GMT
+       Server : PremiumProxy
+    corps : 0 octets
+    
+
+=== handshake classique (portal.php)
+    GET http://1.888000.eu/portal.php?type=stb&action=handshake&JsHttpRequest=1-xml
+    UA : Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWe...
+    >> HTTP 200 OK
+       Transfer-Encoding : chunked
+       Connection : keep-alive
+       Vary : Accept-Encoding,Accept-Encoding
+       Pragma : public
+       Cache-Control : public, must-revalidate, proxy-revalidate
+       Content-Type : text/javascript;charset=UTF-8
+       Date : Wed, 16 Dec 2026 22:27:35 GMT
+       Server : PremiumProxy
+    corps : 51 octets
+    {"js":{"token":"25E5D9E6FA09DEB70ABFAFEDEA0AEA49"}}
+
+=== handshake avec token vide
+    GET http://1.888000.eu/portal.php?type=stb&action=handshake&token=&JsHttpRequest=1-xml
+    UA : Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWe...
+    >> HTTP 200 OK
+       Transfer-Encoding : chunked
+       Connection : keep-alive
+       Vary : Accept-Encoding,Accept-Encoding
+       Pragma : public
+       Cache-Control : public, must-revalidate, proxy-revalidate
+       Content-Type : text/javascript;charset=UTF-8
+       Date : Wed, 16 Dec 2026 22:27:35 GMT
+       Server : PremiumProxy
+    corps : 51 octets
+    {"js":{"token":"D32FC6A6311A8538742860C6550E81FB"}}
+
+=== handshake sans JsHttpRequest
+    GET http://1.888000.eu/portal.php?type=stb&action=handshake
+    UA : Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWe...
+    >> HTTP 200 OK
+       Transfer-Encoding : chunked
+       Connection : keep-alive
+       Vary : Accept-Encoding,Accept-Encoding
+       Pragma : public
+       Cache-Control : public, must-revalidate, proxy-revalidate
+       Content-Type : text/javascript;charset=UTF-8
+       Date : Wed, 16 Dec 2026 22:27:35 GMT
+       Server : PremiumProxy
+    corps : 51 octets
+    {"js":{"token":"0E9682DEA1F6437A1C5961D92FEB0707"}}
+
+=== handshake server/load.php
+    GET http://1.888000.eu/server/load.php?type=stb&action=handshake&JsHttpRequest=1-xml
+    UA : Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWe...
+    >> HTTP 200 OK
+       Transfer-Encoding : chunked
+       Connection : keep-alive
+       Vary : Accept-Encoding,Accept-Encoding
+       Pragma : public
+       Cache-Control : public, must-revalidate, proxy-revalidate
+       Content-Type : text/javascript;charset=UTF-8
+       Date : Wed, 16 Dec 2026 22:27:35 GMT
+       Server : PremiumProxy
+    corps : 51 octets
+    {"js":{"token":"D5948CA21DC8DE0A89BBF25B6C7BF933"}}
+
+=== handshake sans cookie
+    GET http://1.888000.eu/portal.php?type=stb&action=handshake&JsHttpRequest=1-xml
+    UA : Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWe...
+    >> HTTP 200 OK
+       Transfer-Encoding : chunked
+       Connection : keep-alive
+       Vary : Accept-Encoding,Accept-Encoding
+       Pragma : public
+       Cache-Control : public, must-revalidate, proxy-revalidate
+       Content-Type : text/javascript;charset=UTF-8
+       Date : Wed, 16 Dec 2026 22:27:36 GMT
+       Server : PremiumProxy
+    corps : 0 octets
+    
+
+=== handshake en HTTPS
+    GET https://1.888000.eu/portal.php?type=stb&action=handshake&JsHttpRequest=1-xml
+    UA : Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWe...
+    !! ERREUR : Exception lors de l'appel de « GetResponse » avec « 0 » argument(s) : « Impossible de se connecter au serveur distant »
+
+=== handshake en POST
+    POST http://1.888000.eu/portal.php
+    UA : Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWe...
+    >> HTTP 200 OK
+       Connection : keep-alive
+       Pragma : public
+       Content-Length : 0
+       Cache-Control : public, must-revalidate, proxy-revalidate
+       Content-Type : application/octet-stream
+       Date : Wed, 16 Dec 2026 22:27:59 GMT
+       Server : PremiumProxy
+    corps : 0 octets
+    
+
+=== route /c/load.php
+    GET http://1.888000.eu/c/load.php?type=stb&action=handshake&JsHttpRequest=1-xml
+    UA : Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWe...
+    !! ERREUR : Exception lors de l'appel de « GetResponse » avec « 0 » argument(s) : « Le serveur distant a retourné une erreur : (404) Introuvable. »
+
+=== route /stalker_portal/c/portal.php
+    GET http://1.888000.eu/stalker_portal/c/portal.php?type=stb&action=handshake&JsHttpRequest=1-xml
+    UA : Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWe...
+    !! ERREUR : Exception lors de l'appel de « GetResponse » avec « 0 » argument(s) : « Le serveur distant a retourné une erreur : (404) Introuvable. »
+
+============================================================
+Lecture du journal : chaque bloc montre les en-tetes du portail.
+C'est la ligne >> HTTP et Location: qui dit pourquoi le corps est vide.
+Envoie diag2-stalker.log.
+============================================================

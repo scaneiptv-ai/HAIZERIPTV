@@ -1,0 +1,17 @@
+﻿[19:53:21] compte gh : scaneiptv-ai
+[19:53:23] envoi project.yml -> project.yml
+[19:53:24] envoi HAIZERIPTV/App/RootView.swift -> HAIZERIPTV/App/RootView.swift
+[19:53:26] envoi HAIZERIPTV/Services/AppModel.swift -> HAIZERIPTV/Services/AppModel.swift
+[19:53:28] envoi HAIZERIPTV/Services/XtreamService.swift -> HAIZERIPTV/Services/XtreamService.swift
+[19:53:30] envoi HAIZERIPTV/Services/SourceImporter.swift -> HAIZERIPTV/Services/SourceImporter.swift
+[19:53:32] envoi HAIZERIPTV/Views/HomeView.swift -> HAIZERIPTV/Views/HomeView.swift
+[19:53:34] envoi HAIZERIPTV/Views/SourcesView.swift -> HAIZERIPTV/Views/SourcesView.swift
+[19:53:35] envoi HAIZERIPTV/Views/CatalogView.swift -> HAIZERIPTV/Views/CatalogView.swift
+[19:53:42] tentative 1 sur macos-15-intel
+[19:54:05] run 49877476046
+[20:07:18] run 49877476046 -> success
+[20:07:20] IPA : 1136756 octets
+[20:07:20] IPA copie dans ATV Loadly
+[20:07:21] db ok
+[20:07:21] reinstall demande (essai 1)
+[20:27:25] capture : C:\Users\ghitu\AccioWork\2026-12-16-13-09-05-232-d7b2d9d6\atv-v211-a.png (124597 octets)

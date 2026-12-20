@@ -1,0 +1,198 @@
+﻿**********************
+Début de la transcription Windows PowerShell
+Heure de début : 20261216190331
+Nom d'utilisateur : DESKTOP-IBIIINI\ghitu
+Utilisateur runAs :  DESKTOP-IBIIINI\ghitu
+Nom de la configuration : 
+Ordinateur : DESKTOP-IBIIINI (Microsoft Windows NT 10.0.19045.0)
+Application hôte : C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe -ExecutionPolicy Bypass -File C:\Users\ghitu\AccioWork\2026-12-16-13-09-05-232-d7b2d9d6\HAIZERIPTV\build_v210.ps1
+ID de processus : 1584
+PSVersion: 5.1.19041.7663
+PSEdition: Desktop
+PSCompatibleVersions: 1.0, 2.0, 3.0, 4.0, 5.0, 5.1.19041.7663
+BuildVersion: 10.0.19041.7663
+CLRVersion: 4.0.30319.42000
+WSManStackVersion: 3.0
+PSRemotingProtocolVersion: 2.3
+SerializationVersion: 1.1.0.1
+**********************
+[19:03:31] verification du compte GitHub
+Add-Content : Le processus ne peut pas accéder au fichier 
+'C:\Users\ghitu\AccioWork\2026-12-16-13-09-05-232-d7b2d9d6\HAIZERIPTV\build_v210.log', car il est en cours 
+d'utilisation par un autre processus.
+Au caractère C:\Users\ghitu\AccioWork\2026-12-16-13-09-05-232-d7b2d9d6\HAIZERIPTV\build_v210.ps1:32 : 9
++   try { Add-Content -Path $logFile -Value $line -Encoding UTF8 } catc ...
++         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : WriteError: (C:\Users\ghitu\...\build_v210.log:String) [Add-Content], IOException
+    + FullyQualifiedErrorId : GetContentWriterIOError,Microsoft.PowerShell.Commands.AddContentCommand
+Add-Content : Le processus ne peut pas accéder au fichier
+'C:\Users\ghitu\AccioWork\2026-12-16-13-09-05-232-d7b2d9d6\HAIZERIPTV\build_v210.log', car il est en cours
+d'utilisation par un autre processus.
+Au caractère C:\Users\ghitu\AccioWork\2026-12-16-13-09-05-232-d7b2d9d6\HAIZERIPTV\build_v210.ps1:32 : 9
++   try { Add-Content -Path $logFile -Value $line -Encoding UTF8 } catc ...
++         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : WriteError: (C:\Users\ghitu\...\build_v210.log:String) [Add-Content], IOException
+    + FullyQualifiedErrorId : GetContentWriterIOError,Microsoft.PowerShell.Commands.AddContentCommand
+
+[19:03:35] compte gh : scaneiptv-ai
+Add-Content : Le processus ne peut pas accéder au fichier 
+'C:\Users\ghitu\AccioWork\2026-12-16-13-09-05-232-d7b2d9d6\HAIZERIPTV\build_v210.log', car il est en cours 
+d'utilisation par un autre processus.
+Au caractère C:\Users\ghitu\AccioWork\2026-12-16-13-09-05-232-d7b2d9d6\HAIZERIPTV\build_v210.ps1:32 : 9
++   try { Add-Content -Path $logFile -Value $line -Encoding UTF8 } catc ...
++         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : WriteError: (C:\Users\ghitu\...\build_v210.log:String) [Add-Content], IOException
+    + FullyQualifiedErrorId : GetContentWriterIOError,Microsoft.PowerShell.Commands.AddContentCommand
+Add-Content : Le processus ne peut pas accéder au fichier
+'C:\Users\ghitu\AccioWork\2026-12-16-13-09-05-232-d7b2d9d6\HAIZERIPTV\build_v210.log', car il est en cours
+d'utilisation par un autre processus.
+Au caractère C:\Users\ghitu\AccioWork\2026-12-16-13-09-05-232-d7b2d9d6\HAIZERIPTV\build_v210.ps1:32 : 9
++   try { Add-Content -Path $logFile -Value $line -Encoding UTF8 } catc ...
++         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : WriteError: (C:\Users\ghitu\...\build_v210.log:String) [Add-Content], IOException
+    + FullyQualifiedErrorId : GetContentWriterIOError,Microsoft.PowerShell.Commands.AddContentCommand
+
+[19:03:37] envoi project.yml -> project.yml
+Add-Content : Le processus ne peut pas accéder au fichier 
+'C:\Users\ghitu\AccioWork\2026-12-16-13-09-05-232-d7b2d9d6\HAIZERIPTV\build_v210.log', car il est en cours 
+d'utilisation par un autre processus.
+Au caractère C:\Users\ghitu\AccioWork\2026-12-16-13-09-05-232-d7b2d9d6\HAIZERIPTV\build_v210.ps1:32 : 9
++   try { Add-Content -Path $logFile -Value $line -Encoding UTF8 } catc ...
++         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : WriteError: (C:\Users\ghitu\...\build_v210.log:String) [Add-Content], IOException
+    + FullyQualifiedErrorId : GetContentWriterIOError,Microsoft.PowerShell.Commands.AddContentCommand
+Add-Content : Le processus ne peut pas accéder au fichier
+'C:\Users\ghitu\AccioWork\2026-12-16-13-09-05-232-d7b2d9d6\HAIZERIPTV\build_v210.log', car il est en cours
+d'utilisation par un autre processus.
+Au caractère C:\Users\ghitu\AccioWork\2026-12-16-13-09-05-232-d7b2d9d6\HAIZERIPTV\build_v210.ps1:32 : 9
++   try { Add-Content -Path $logFile -Value $line -Encoding UTF8 } catc ...
++         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : WriteError: (C:\Users\ghitu\...\build_v210.log:String) [Add-Content], IOException
+    + FullyQualifiedErrorId : GetContentWriterIOError,Microsoft.PowerShell.Commands.AddContentCommand
+
+[19:03:45] envoi HAIZERIPTV/App/RootView.swift -> HAIZERIPTV/App/RootView.swift
+Add-Content : Le processus ne peut pas accéder au fichier 
+'C:\Users\ghitu\AccioWork\2026-12-16-13-09-05-232-d7b2d9d6\HAIZERIPTV\build_v210.log', car il est en cours 
+d'utilisation par un autre processus.
+Au caractère C:\Users\ghitu\AccioWork\2026-12-16-13-09-05-232-d7b2d9d6\HAIZERIPTV\build_v210.ps1:32 : 9
++   try { Add-Content -Path $logFile -Value $line -Encoding UTF8 } catc ...
++         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : WriteError: (C:\Users\ghitu\...\build_v210.log:String) [Add-Content], IOException
+    + FullyQualifiedErrorId : GetContentWriterIOError,Microsoft.PowerShell.Commands.AddContentCommand
+Add-Content : Le processus ne peut pas accéder au fichier
+'C:\Users\ghitu\AccioWork\2026-12-16-13-09-05-232-d7b2d9d6\HAIZERIPTV\build_v210.log', car il est en cours
+d'utilisation par un autre processus.
+Au caractère C:\Users\ghitu\AccioWork\2026-12-16-13-09-05-232-d7b2d9d6\HAIZERIPTV\build_v210.ps1:32 : 9
++   try { Add-Content -Path $logFile -Value $line -Encoding UTF8 } catc ...
++         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : WriteError: (C:\Users\ghitu\...\build_v210.log:String) [Add-Content], IOException
+    + FullyQualifiedErrorId : GetContentWriterIOError,Microsoft.PowerShell.Commands.AddContentCommand
+
+[19:03:47] envoi HAIZERIPTV/Player/PreviewPlayer.swift -> HAIZERIPTV/Player/PreviewPlayer.swift
+Add-Content : Le processus ne peut pas accéder au fichier 
+'C:\Users\ghitu\AccioWork\2026-12-16-13-09-05-232-d7b2d9d6\HAIZERIPTV\build_v210.log', car il est en cours 
+d'utilisation par un autre processus.
+Au caractère C:\Users\ghitu\AccioWork\2026-12-16-13-09-05-232-d7b2d9d6\HAIZERIPTV\build_v210.ps1:32 : 9
++   try { Add-Content -Path $logFile -Value $line -Encoding UTF8 } catc ...
++         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : WriteError: (C:\Users\ghitu\...\build_v210.log:String) [Add-Content], IOException
+    + FullyQualifiedErrorId : GetContentWriterIOError,Microsoft.PowerShell.Commands.AddContentCommand
+Add-Content : Le processus ne peut pas accéder au fichier
+'C:\Users\ghitu\AccioWork\2026-12-16-13-09-05-232-d7b2d9d6\HAIZERIPTV\build_v210.log', car il est en cours
+d'utilisation par un autre processus.
+Au caractère C:\Users\ghitu\AccioWork\2026-12-16-13-09-05-232-d7b2d9d6\HAIZERIPTV\build_v210.ps1:32 : 9
++   try { Add-Content -Path $logFile -Value $line -Encoding UTF8 } catc ...
++         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : WriteError: (C:\Users\ghitu\...\build_v210.log:String) [Add-Content], IOException
+    + FullyQualifiedErrorId : GetContentWriterIOError,Microsoft.PowerShell.Commands.AddContentCommand
+
+[19:03:49] envoi HAIZERIPTV/Player/PlayerScreen.swift -> HAIZERIPTV/Player/PlayerScreen.swift
+Add-Content : Le processus ne peut pas accéder au fichier 
+'C:\Users\ghitu\AccioWork\2026-12-16-13-09-05-232-d7b2d9d6\HAIZERIPTV\build_v210.log', car il est en cours 
+d'utilisation par un autre processus.
+Au caractère C:\Users\ghitu\AccioWork\2026-12-16-13-09-05-232-d7b2d9d6\HAIZERIPTV\build_v210.ps1:32 : 9
++   try { Add-Content -Path $logFile -Value $line -Encoding UTF8 } catc ...
++         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : WriteError: (C:\Users\ghitu\...\build_v210.log:String) [Add-Content], IOException
+    + FullyQualifiedErrorId : GetContentWriterIOError,Microsoft.PowerShell.Commands.AddContentCommand
+Add-Content : Le processus ne peut pas accéder au fichier
+'C:\Users\ghitu\AccioWork\2026-12-16-13-09-05-232-d7b2d9d6\HAIZERIPTV\build_v210.log', car il est en cours
+d'utilisation par un autre processus.
+Au caractère C:\Users\ghitu\AccioWork\2026-12-16-13-09-05-232-d7b2d9d6\HAIZERIPTV\build_v210.ps1:32 : 9
++   try { Add-Content -Path $logFile -Value $line -Encoding UTF8 } catc ...
++         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : WriteError: (C:\Users\ghitu\...\build_v210.log:String) [Add-Content], IOException
+    + FullyQualifiedErrorId : GetContentWriterIOError,Microsoft.PowerShell.Commands.AddContentCommand
+
+[19:03:51] envoi HAIZERIPTV/Views/ChannelBrowserView.swift -> HAIZERIPTV/Views/ChannelBrowserView.swift
+Add-Content : Le processus ne peut pas accéder au fichier 
+'C:\Users\ghitu\AccioWork\2026-12-16-13-09-05-232-d7b2d9d6\HAIZERIPTV\build_v210.log', car il est en cours 
+d'utilisation par un autre processus.
+Au caractère C:\Users\ghitu\AccioWork\2026-12-16-13-09-05-232-d7b2d9d6\HAIZERIPTV\build_v210.ps1:32 : 9
++   try { Add-Content -Path $logFile -Value $line -Encoding UTF8 } catc ...
++         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : WriteError: (C:\Users\ghitu\...\build_v210.log:String) [Add-Content], IOException
+    + FullyQualifiedErrorId : GetContentWriterIOError,Microsoft.PowerShell.Commands.AddContentCommand
+Add-Content : Le processus ne peut pas accéder au fichier
+'C:\Users\ghitu\AccioWork\2026-12-16-13-09-05-232-d7b2d9d6\HAIZERIPTV\build_v210.log', car il est en cours
+d'utilisation par un autre processus.
+Au caractère C:\Users\ghitu\AccioWork\2026-12-16-13-09-05-232-d7b2d9d6\HAIZERIPTV\build_v210.ps1:32 : 9
++   try { Add-Content -Path $logFile -Value $line -Encoding UTF8 } catc ...
++         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : WriteError: (C:\Users\ghitu\...\build_v210.log:String) [Add-Content], IOException
+    + FullyQualifiedErrorId : GetContentWriterIOError,Microsoft.PowerShell.Commands.AddContentCommand
+
+[19:03:53] envoi HAIZERIPTV/Views/SourcesView.swift -> HAIZERIPTV/Views/SourcesView.swift
+Add-Content : Le processus ne peut pas accéder au fichier 
+'C:\Users\ghitu\AccioWork\2026-12-16-13-09-05-232-d7b2d9d6\HAIZERIPTV\build_v210.log', car il est en cours 
+d'utilisation par un autre processus.
+Au caractère C:\Users\ghitu\AccioWork\2026-12-16-13-09-05-232-d7b2d9d6\HAIZERIPTV\build_v210.ps1:32 : 9
++   try { Add-Content -Path $logFile -Value $line -Encoding UTF8 } catc ...
++         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : WriteError: (C:\Users\ghitu\...\build_v210.log:String) [Add-Content], IOException
+    + FullyQualifiedErrorId : GetContentWriterIOError,Microsoft.PowerShell.Commands.AddContentCommand
+Add-Content : Le processus ne peut pas accéder au fichier
+'C:\Users\ghitu\AccioWork\2026-12-16-13-09-05-232-d7b2d9d6\HAIZERIPTV\build_v210.log', car il est en cours
+d'utilisation par un autre processus.
+Au caractère C:\Users\ghitu\AccioWork\2026-12-16-13-09-05-232-d7b2d9d6\HAIZERIPTV\build_v210.ps1:32 : 9
++   try { Add-Content -Path $logFile -Value $line -Encoding UTF8 } catc ...
++         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : WriteError: (C:\Users\ghitu\...\build_v210.log:String) [Add-Content], IOException
+    + FullyQualifiedErrorId : GetContentWriterIOError,Microsoft.PowerShell.Commands.AddContentCommand
+
+[19:03:56] envoi HAIZERIPTV/Views/HomeView.swift -> HAIZERIPTV/Views/HomeView.swift
+Add-Content : Le processus ne peut pas accéder au fichier 
+'C:\Users\ghitu\AccioWork\2026-12-16-13-09-05-232-d7b2d9d6\HAIZERIPTV\build_v210.log', car il est en cours 
+d'utilisation par un autre processus.
+Au caractère C:\Users\ghitu\AccioWork\2026-12-16-13-09-05-232-d7b2d9d6\HAIZERIPTV\build_v210.ps1:32 : 9
++   try { Add-Content -Path $logFile -Value $line -Encoding UTF8 } catc ...
++         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : WriteError: (C:\Users\ghitu\...\build_v210.log:String) [Add-Content], IOException
+    + FullyQualifiedErrorId : GetContentWriterIOError,Microsoft.PowerShell.Commands.AddContentCommand
+Add-Content : Le processus ne peut pas accéder au fichier
+'C:\Users\ghitu\AccioWork\2026-12-16-13-09-05-232-d7b2d9d6\HAIZERIPTV\build_v210.log', car il est en cours
+d'utilisation par un autre processus.
+Au caractère C:\Users\ghitu\AccioWork\2026-12-16-13-09-05-232-d7b2d9d6\HAIZERIPTV\build_v210.ps1:32 : 9
++   try { Add-Content -Path $logFile -Value $line -Encoding UTF8 } catc ...
++         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : WriteError: (C:\Users\ghitu\...\build_v210.log:String) [Add-Content], IOException
+    + FullyQualifiedErrorId : GetContentWriterIOError,Microsoft.PowerShell.Commands.AddContentCommand
+
+[19:04:01] tentative 1 sur macos-15-intel
+Add-Content : Le processus ne peut pas accéder au fichier 
+'C:\Users\ghitu\AccioWork\2026-12-16-13-09-05-232-d7b2d9d6\HAIZERIPTV\build_v210.log', car il est en cours 
+d'utilisation par un autre processus.
+Au caractère C:\Users\ghitu\AccioWork\2026-12-16-13-09-05-232-d7b2d9d6\HAIZERIPTV\build_v210.ps1:32 : 9
++   try { Add-Content -Path $logFile -Value $line -Encoding UTF8 } catc ...
++         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : WriteError: (C:\Users\ghitu\...\build_v210.log:String) [Add-Content], IOException
+    + FullyQualifiedErrorId : GetContentWriterIOError,Microsoft.PowerShell.Commands.AddContentCommand
+Add-Content : Le processus ne peut pas accéder au fichier
+'C:\Users\ghitu\AccioWork\2026-12-16-13-09-05-232-d7b2d9d6\HAIZERIPTV\build_v210.log', car il est en cours
+d'utilisation par un autre processus.
+Au caractère C:\Users\ghitu\AccioWork\2026-12-16-13-09-05-232-d7b2d9d6\HAIZERIPTV\build_v210.ps1:32 : 9
++   try { Add-Content -Path $logFile -Value $line -Encoding UTF8 } catc ...
++         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : WriteError: (C:\Users\ghitu\...\build_v210.log:String) [Add-Content], IOException
+    + FullyQualifiedErrorId : GetContentWriterIOError,Microsoft.PowerShell.Commands.AddContentCommand
+

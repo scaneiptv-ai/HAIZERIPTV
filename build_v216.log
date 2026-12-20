@@ -1,0 +1,63 @@
+﻿[20:27:13] compte gh : scaneiptv-ai
+[20:27:15] run en attente annule : 50138189567
+[20:27:16] run en attente annule : 50138048070
+[20:27:17] run en attente annule : 50136349176
+[20:27:18] run en attente annule : 50135571607
+[20:27:19] run en attente annule : 50133860878
+[20:27:21] run en attente annule : 50132357566
+[20:27:22] run en attente annule : 50132217454
+[20:27:23] run en attente annule : 50130347762
+[20:27:24] run en attente annule : 50128406781
+[20:27:25] run en attente annule : 50127974353
+[20:27:26] run en attente annule : 50127830468
+[20:27:27] run en attente annule : 50126118808
+[20:27:28] run en attente annule : 50116336380
+[20:27:29] run en attente annule : 50103640676
+[20:27:30] run en attente annule : 50093026051
+[20:27:31] workflow mis en pause pendant l'envoi du code
+[20:27:33] envoi project.yml -> project.yml
+[20:27:35] envoi HAIZERIPTV/App/RootView.swift -> HAIZERIPTV/App/RootView.swift
+[20:27:36] envoi HAIZERIPTV/Models/Models.swift -> HAIZERIPTV/Models/Models.swift
+[20:27:38] envoi HAIZERIPTV/Views/VodSeriesViews.swift -> HAIZERIPTV/Views/VodSeriesViews.swift
+[20:27:40] envoi HAIZERIPTV/Player/PlayerModel.swift -> HAIZERIPTV/Player/PlayerModel.swift
+[20:27:41] envoi HAIZERIPTV/Player/PlayerScreen.swift -> HAIZERIPTV/Player/PlayerScreen.swift
+[20:27:43] envoi HAIZERIPTV/Player/VLCEngine.swift -> HAIZERIPTV/Player/VLCEngine.swift
+[20:27:44] envoi HAIZERIPTV/Player/PreviewPlayer.swift -> HAIZERIPTV/Player/PreviewPlayer.swift
+[20:27:46] envoi HAIZERIPTV/Services/AppModel.swift -> HAIZERIPTV/Services/AppModel.swift
+[20:27:48] envoi HAIZERIPTV/Services/CatalogCache.swift -> HAIZERIPTV/Services/CatalogCache.swift
+[20:27:49] envoi HAIZERIPTV/Services/ContentFilter.swift -> HAIZERIPTV/Services/ContentFilter.swift
+[20:27:51] envoi HAIZERIPTV/Assets.xcassets/BrandAssets.brandassets/Contents.json -> HAIZERIPTV/Assets.xcassets/BrandAssets.brandassets/Contents.json
+[20:27:52] envoi HAIZERIPTV/Assets.xcassets/BrandAssets.brandassets/HomeScreen.imagestack/Contents.json -> HAIZERIPTV/Assets.xcassets/BrandAssets.brandassets/HomeScreen.imagestack/Contents.json
+[20:27:54] envoi HAIZERIPTV/Assets.xcassets/BrandAssets.brandassets/HomeScreen.imagestack/Front.imagestacklayer/Contents.json -> HAIZERIPTV/Assets.xcassets/BrandAssets.brandassets/HomeScreen.imagestack/Front.imagestacklayer/Contents.json
+[20:27:56] envoi HAIZERIPTV/Assets.xcassets/BrandAssets.brandassets/HomeScreen.imagestack/Middle.imagestacklayer/Contents.json -> HAIZERIPTV/Assets.xcassets/BrandAssets.brandassets/HomeScreen.imagestack/Middle.imagestacklayer/Contents.json
+[20:27:57] envoi HAIZERIPTV/Assets.xcassets/BrandAssets.brandassets/HomeScreen.imagestack/Back.imagestacklayer/Contents.json -> HAIZERIPTV/Assets.xcassets/BrandAssets.brandassets/HomeScreen.imagestack/Back.imagestacklayer/Contents.json
+[20:27:59] envoi HAIZERIPTV/Assets.xcassets/BrandAssets.brandassets/AppStore.imagestack/Contents.json -> HAIZERIPTV/Assets.xcassets/BrandAssets.brandassets/AppStore.imagestack/Contents.json
+[20:28:00] envoi HAIZERIPTV/Assets.xcassets/BrandAssets.brandassets/AppStore.imagestack/AppStore.imagestacklayer/Contents.json -> HAIZERIPTV/Assets.xcassets/BrandAssets.brandassets/AppStore.imagestack/AppStore.imagestacklayer/Contents.json
+[20:28:02] envoi HAIZERIPTV/Assets.xcassets/BrandAssets.brandassets/AppStore.imagestack/AppStore.imagestacklayer/Content.imageset/Contents.json -> HAIZERIPTV/Assets.xcassets/BrandAssets.brandassets/AppStore.imagestack/AppStore.imagestacklayer/Content.imageset/Contents.json
+[20:28:04] envoi HAIZERIPTV/Assets.xcassets/BrandAssets.brandassets/AppStore.imagestack/AppStoreBack.imagestacklayer/Contents.json -> HAIZERIPTV/Assets.xcassets/BrandAssets.brandassets/AppStore.imagestack/AppStoreBack.imagestacklayer/Contents.json
+[20:28:05] envoi HAIZERIPTV/Assets.xcassets/BrandAssets.brandassets/AppStore.imagestack/AppStoreBack.imagestacklayer/Content.imageset/Contents.json -> HAIZERIPTV/Assets.xcassets/BrandAssets.brandassets/AppStore.imagestack/AppStoreBack.imagestacklayer/Content.imageset/Contents.json
+[20:28:07] envoi HAIZERIPTV/Assets.xcassets/BrandAssets.brandassets/HomeScreen.imagestack/Front.imagestacklayer/Content.imageset/Contents.json -> HAIZERIPTV/Assets.xcassets/BrandAssets.brandassets/HomeScreen.imagestack/Front.imagestacklayer/Content.imageset/Contents.json
+[20:28:09] envoi HAIZERIPTV/Assets.xcassets/BrandAssets.brandassets/HomeScreen.imagestack/Middle.imagestacklayer/Content.imageset/Contents.json -> HAIZERIPTV/Assets.xcassets/BrandAssets.brandassets/HomeScreen.imagestack/Middle.imagestacklayer/Content.imageset/Contents.json
+[20:28:10] envoi HAIZERIPTV/Assets.xcassets/BrandAssets.brandassets/HomeScreen.imagestack/Back.imagestacklayer/Content.imageset/Contents.json -> HAIZERIPTV/Assets.xcassets/BrandAssets.brandassets/HomeScreen.imagestack/Back.imagestacklayer/Content.imageset/Contents.json
+[20:28:12] envoi HAIZERIPTV/Services/StreamProbe.swift -> HAIZERIPTV/Services/StreamProbe.swift
+[20:28:14] envoi HAIZERIPTV/Services/StreamAddress.swift -> HAIZERIPTV/Services/StreamAddress.swift
+[20:28:16] envoi HAIZERIPTV/Services/StalkerService.swift -> HAIZERIPTV/Services/StalkerService.swift
+[20:28:17] envoi HAIZERIPTV/Storage/SettingsStore.swift -> HAIZERIPTV/Storage/SettingsStore.swift
+[20:28:19] envoi HAIZERIPTV/Views/GeneralSettingsView.swift -> HAIZERIPTV/Views/GeneralSettingsView.swift
+[20:28:20] envoi HAIZERIPTV/Views/CatalogView.swift -> HAIZERIPTV/Views/CatalogView.swift
+[20:28:22] envoi HAIZERIPTV/Views/ChannelBrowserView.swift -> HAIZERIPTV/Views/ChannelBrowserView.swift
+[20:28:24] envoi HAIZERIPTV/Views/SourcesView.swift -> HAIZERIPTV/Views/SourcesView.swift
+[20:28:26] envoi Podfile -> Podfile
+[20:28:27] envoi .github/workflows/build-ipa.yml -> .github/workflows/build-ipa.yml
+[20:28:28] workflow reactive
+[20:28:36] tentative 1 sur macos-15-intel
+[20:28:59] run 50138511912
+[20:38:24] run 50138511912 -> success
+[20:38:28] IPA : 18498842 octets
+[20:38:28] IPA copie dans ATV Loadly
+[20:38:28] db ok
+[20:38:28] reinstall demande (essai 1)
+[20:38:43] installation OK : 2.24 installee sur l'Apple TV
+[20:39:04] capture : C:\Users\ghitu\AccioWork\2026-12-16-13-09-05-232-d7b2d9d6\atv-v216-a.jpg (140404 octets)
+[20:39:05] capture : C:\Users\ghitu\AccioWork\2026-12-16-13-09-05-232-d7b2d9d6\atv-v216-b.jpg (146140 octets)
+[20:39:06] TERMINE

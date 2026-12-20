@@ -1,0 +1,27 @@
+﻿
+============================================================
+Date      : 2026-12-16 23:23:21
+Portail   : http://1.888000.eu/c/
+MAC       : 00:1A:79:00:21:31
+Base      : http://1.888000.eu
+============================================================
+
+=== handshake sur http://1.888000.eu/portal.php
+    HTTP 200
+    
+
+=== handshake sur http://1.888000.eu/server/load.php
+    HTTP 200
+    
+
+=== handshake sur http://1.888000.eu/stalker_portal/server/load.php
+    HTTP 200
+    
+
+=== handshake sur http://1.888000.eu/c/portal.php
+    HTTP 200
+    
+
+VERDICT : aucun jeton. Le portail refuse cette MAC, ou la session est deja
+ouverte ailleurs (une seule connexion a la fois sur beaucoup de portails).
+Essaie en fermant l'application sur l'Apple TV, puis relance ce script.

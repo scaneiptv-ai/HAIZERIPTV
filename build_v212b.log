@@ -1,0 +1,14 @@
+﻿[20:59:01] compte gh : scaneiptv-ai
+[20:59:03] workflow mis en pause pendant l'envoi du code
+[20:59:05] envoi project.yml -> project.yml
+[20:59:06] envoi HAIZERIPTV/App/RootView.swift -> HAIZERIPTV/App/RootView.swift
+[20:59:08] envoi HAIZERIPTV/Player/PlayerModel.swift -> HAIZERIPTV/Player/PlayerModel.swift
+[20:59:09] workflow reactive
+[20:59:17] tentative 1 sur macos-15-intel
+[20:59:40] run 49891189115
+[21:09:04] run 49891189115 -> success
+[21:09:06] IPA : 1178953 octets
+[21:09:06] IPA copie dans ATV Loadly
+[21:09:07] db ok
+[21:09:07] reinstall demande (essai 1)
+[21:14:07] installation non confirmee : regarde ATV Loadly.

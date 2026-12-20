@@ -1,0 +1,23 @@
+﻿[21:42:16] compte gh : scaneiptv-ai
+[21:42:19] workflow mis en pause pendant l'envoi du code
+[21:42:20] envoi project.yml -> project.yml
+[21:42:22] envoi HAIZERIPTV/App/RootView.swift -> HAIZERIPTV/App/RootView.swift
+[21:42:23] envoi HAIZERIPTV/Models/Models.swift -> HAIZERIPTV/Models/Models.swift
+[21:42:25] envoi HAIZERIPTV/Player/PlayerModel.swift -> HAIZERIPTV/Player/PlayerModel.swift
+[21:42:27] envoi HAIZERIPTV/Player/PlayerScreen.swift -> HAIZERIPTV/Player/PlayerScreen.swift
+[21:42:29] envoi HAIZERIPTV/Services/AppModel.swift -> HAIZERIPTV/Services/AppModel.swift
+[21:42:30] envoi HAIZERIPTV/Services/StreamProbe.swift -> HAIZERIPTV/Services/StreamProbe.swift
+[21:42:32] envoi HAIZERIPTV/Storage/LibraryStore.swift -> HAIZERIPTV/Storage/LibraryStore.swift
+[21:42:33] envoi HAIZERIPTV/Views/CatalogView.swift -> HAIZERIPTV/Views/CatalogView.swift
+[21:42:36] envoi HAIZERIPTV/Views/ChannelBrowserView.swift -> HAIZERIPTV/Views/ChannelBrowserView.swift
+[21:42:37] envoi HAIZERIPTV/Views/GeneralSettingsView.swift -> HAIZERIPTV/Views/GeneralSettingsView.swift
+[21:42:39] envoi HAIZERIPTV/Views/TVContextMenu.swift -> HAIZERIPTV/Views/TVContextMenu.swift
+[21:42:40] workflow reactive
+[21:42:48] tentative 1 sur macos-15-intel
+[21:43:10] run 49900183487
+[21:52:13] run 49900183487 -> success
+[21:52:16] IPA : 1238473 octets
+[21:52:16] IPA copie dans ATV Loadly
+[21:52:16] db ok
+[21:52:16] reinstall demande (essai 1)
+[21:52:26] installation OK : 2.13 installee sur l'Apple TV
