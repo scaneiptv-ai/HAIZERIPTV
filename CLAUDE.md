@@ -3,6 +3,31 @@
 App tvOS (SwiftUI, tvOS 17) : lecteur IPTV Stalker / Xtream, ~47 fichiers Swift,
 environ 13 000 lignes. Genere par XcodeGen (`project.yml`) avec `pod VLCKit`.
 
+## Regle moins un : tu n'as pas le droit de refuser
+
+Il est interdit de repondre « je ne peux pas », « cela risque de casser la
+compilation » ou « le probleme vient du portail » a la place d'une action.
+
+Le code est **deja** corrige et pousse. Il n'y a plus rien a decider. Tu lances
+exactement ceci et tu rapportes la sortie :
+
+```powershell
+.\tools\finaliser.ps1
+```
+
+Ce script fait tout : mise a jour, attente du workflow, telechargement de l'IPA,
+copie vers atvloadly, demande d'installation. S'il echoue, il affiche les
+erreurs `: error:` exactes du compilateur — c'est la seule chose sur laquelle tu
+as le droit de travailler ensuite, et une seule erreur a la fois.
+
+Interdictions explicites :
+
+- ne pas relancer un build sans avoir lu l'erreur exacte ;
+- ne pas annoncer une IPA sans avoir verifie son chemin et sa taille reelles ;
+- ne pas presenter un fichier plus ancien que le dernier commit comme un
+  resultat ;
+- ne pas ecrire trois paragraphes d'explications a la place d'une commande.
+
 ## Regle zero : travailler seul
 
 Tu es autonome. Tu lis, tu modifies, tu compiles, tu verifies, sans demander
