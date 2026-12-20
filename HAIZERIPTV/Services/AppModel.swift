@@ -170,6 +170,8 @@ final class AppModel: ObservableObject {
             errorMessage = "Aucune source configurée. Ajoute une playlist pour commencer."
             return
         }
+        let keywords = SettingsStore.adultKeywords
+        let adult = settings.adultFilter
         if !force, loadedSourceID == source.id {
             // Source inchangée au démarrage : essayer de charger depuis le
             /// disque immédiatement. Si le cache disque est vide, on charge
