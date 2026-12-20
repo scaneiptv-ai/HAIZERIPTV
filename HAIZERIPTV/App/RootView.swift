@@ -185,13 +185,13 @@ struct RootView: View {
             player.log = log
             log.info("APP", "Demarrage HAIZER IPTV+ 2.70 (build 71) - direct 1 requete, VOD par pages, recherche portail - diagnostic a l'ecran - tvOS AVPlayer + libVLC")
             Diagnostics.shared.uiReady()
-            await model.load(source: settings.activeSource, settings: settings.settings)
+            await model.load(source: settings.activeSource, settings: settings.settings, startup: true)
             guard !didLaunch else { return }
             didLaunch = true
             if settings.settings.startLastChannel,
                let lastID = settings.settings.lastChannelID,
                let last = model.item(id: lastID) {
-                play(last)
+                play(last, silent: true)
             }
         }
         .onChange(of: settings.settings.lastSourceID) { _, _ in
@@ -266,11 +266,13 @@ struct RootView: View {
 
     // MARK: Lecture
 
-    private func play(_ item: MediaItem) {
+    private func play(_ item: MediaItem, silent: Bool = false) {
         Task {
             Diagnostics.shared.zapBegin(item.name)
-            resolving = true
-            defer { resolving = false }
+            // Au lancement (relance auto de la dernière chaîne), aucun message
+            // « Préparation du flux… » : l'accueil reste affiché tel quel.
+            if !silent { resolving = true }
+            defer { if !silent { resolving = false } }
             // L'adresse est vérifiée avant d'ouvrir le lecteur : on ne montre
             // plus « Lecture impossible » pour un simple mauvais conteneur.
             let resolved = await model.resolveStream(for: item, library: library)

@@ -158,7 +158,13 @@ final class AppModel: ObservableObject {
 
     // MARK: Chargement
 
-    func load(source: SourceConfig?, settings: AppSettings, force: Bool = false) async {
+    /// `startup` = lancement de l'application : on affiche le catalogue local
+    /// tel quel, même s'il date de plus de 12 h ou s'il est incomplet, et on
+    /// ne lance JAMAIS de synchronisation bloquante. Le réseau (chaînes) se
+    /// rafraîchit en silence derrière. Seul « Resynchroniser » (force) ou un
+    /// ajout de playlist déclenche la barre de progression.
+    func load(source: SourceConfig?, settings: AppSettings, force: Bool = false,
+              startup: Bool = false) async {
         guard let source else {
             items = []
             errorMessage = "Aucune source configurée. Ajoute une playlist pour commencer."
@@ -198,9 +204,10 @@ final class AppModel: ObservableObject {
         // laissait l'onglet Films vide pendant trois heures, sans le moindre
         // essai de synchronisation. On la complète donc tout de suite.
         let incomplet = source.kind == .stalker && CatalogCache.neverCompleted(source.id)
-        if !force, !items.isEmpty, CatalogCache.isFresh(source.id), !incomplet {
+        let frais = CatalogCache.isFresh(source.id) && !incomplet
+        if !force, !items.isEmpty, startup || frais {
             loadedSourceID = source.id
-            log?.info("SOURCE", "Catalogue local à jour : portail non interrogé")
+            log?.info("SOURCE", "Catalogue local affiché immédiatement : portail non interrogé")
             Diagnostics.shared.sync("cache local affiche · rafraichissement en arriere-plan")
             // Le cache est affiché tout de suite ; la liste des chaînes est
             // rafraîchie derrière, sans jamais bloquer l'écran.
