@@ -114,7 +114,11 @@ final class PagedCatalog: ObservableObject {
     /// réinitialisait tout le catalogue déjà chargé et l'app moulinait.
     private let cacheLifetime: Double = 7 * 24 * 3600
     private var queue: [Int] = []
-    private var running = false
+    /// 2.73 : jusqu'à trois pages en vol en même temps. Une seule à la fois
+    /// laissait l'utilisateur devant des vignettes « chargement… » quand il
+    /// sautait au milieu d'une grosse catégorie : chaque page attendait la
+    /// précédente. Le plafond global (4 requêtes) reste le garde-fou.
+    private var running = 0
     private var stopped = false
     private var done: Set<Int> = []
     /// Nombre d'essais par page (2 maximum), pour ne pas laisser une page
@@ -208,7 +212,7 @@ final class PagedCatalog: ObservableObject {
                 lues.append((page, result))
                 page += 1
             }
-            let restaurees = await MainActor.run { [weak self] -> Int in
+            let restaurees = await MainActor.run { [weak self] () -> Int in
                 guard let self, !self.stopped else { return 0 }
                 var n = 0
                 for (page, result) in lues {
@@ -281,7 +285,12 @@ final class PagedCatalog: ObservableObject {
         guard !stopped, total > 0, perPage > 0, index >= 0, index < total else { return }
         let page = pageIndex(for: index)
         if slot(index) == nil {
+            // Saut direct (molette rapide, bas de liste) : la page demandée
+            // ET les deux suivantes partent en même temps — trois requêtes en
+            // vol au lieu d'une file qui mouline derrière la télécommande.
             enqueue(page, urgent: true)
+            enqueue(page + 1, urgent: true)
+            enqueue(page + 2, urgent: true)
             return
         }
         guard let last = lastLoadedIndex else { return }
@@ -334,7 +343,7 @@ final class PagedCatalog: ObservableObject {
     /// au lieu d'abandonner la page (c'etait la cause des vignettes
     /// « chargement… » definitives).
     private func pump() {
-        guard !running, !stopped, !queue.isEmpty else { return }
+        guard running < 3, !stopped, !queue.isEmpty else { return }
         if Self.inFlight >= 4 {
             Task { [weak self] in
                 try? await Task.sleep(nanoseconds: 250_000_000)
@@ -345,7 +354,7 @@ final class PagedCatalog: ObservableObject {
         }
         let page = queue.removeFirst()
         let essai = attempts[page, default: 0]
-        running = true
+        running += 1
         Self.inFlight += 1
         Task {
             let result = await self.service.page(type: self.type, genre: self.genreID,
@@ -354,11 +363,11 @@ final class PagedCatalog: ObservableObject {
                                                  forceNumber: essai >= 1)
             Self.inFlight -= 1
             guard !self.stopped else {
-                self.running = false
+                self.running -= 1
                 return
             }
             let accepte = self.apply(result, page: page, fromCache: false)
-            self.running = false
+            self.running -= 1
             if !accepte, self.attempts[page, default: 0] < 2 {
                 // Page refusee (portail muet, tri refuse, ou liste vide alors
                 // qu'il annonce des titres) : on retente, avec sortby=number
