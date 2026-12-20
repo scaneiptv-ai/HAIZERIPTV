@@ -41,7 +41,10 @@ struct LiveTVView: View {
     @State private var epgSuivantDebut: Date? = nil
     @ObservedObject private var epgLive = EpgLive.shared
     /// ch_id du portail : la seule cle du guide.
-    private var chID: String { item.id.hasPrefix("stk-") ? String(item.id.dropFirst(4)) : item.id }
+    private var chID: String { Self.channelID(current?.id ?? "") }
+    private static func channelID(_ id: String) -> String {
+        id.hasPrefix("stk-") ? String(id.dropFirst(4)) : id
+    }
     /// 2.54 : lecture DIRECTE de l'index global a l'affichage. Meme
     /// cle que le plein ecran, meme table, aucun etat intermediaire.
     private var guideIndexe: [EpgProgramme]? { epgLive.index[chID] }
@@ -582,14 +585,15 @@ struct LiveTVView: View {
             appliquer(d)
             epgLive.noteLecture(cle: chID, titre: d.courant.isEmpty ? (d.suivant.isEmpty ? "" : d.suivant) : d.courant)
         }
-        .task(id: item.id) {
+        .task(id: current?.id ?? "") {
+            guard let item = current else { return }
             epgTitre = item.currentProgram
             epgSuivant = item.nextProgram
             epgDebut = item.epgStart
             epgFin = item.epgEnd
             epgSuivantDebut = nil
             guard item.kind == .live, let source = settings.activeSource else { return }
-            let canal = item.id.hasPrefix("stk-") ? String(item.id.dropFirst(4)) : item.id
+            let canal = Self.channelID(item.id)
             if let liste = EpgLive.shared.index[canal] {
                 appliquerIndex(liste)
                 return
