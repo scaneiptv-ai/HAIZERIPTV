@@ -66,55 +66,34 @@ final class ImageStore {
             return disque
         }
         guard let link = URL(string: url) else { return nil }
-        guard let (data, _) = try? await session.data(from: link) else { return nil }
-        guard let image = UIImage(data: data) else { return nil }
-        // 2.51 : les affiches du portail sont petites (≈ 200 px). Sur un
-        // ecran 4K elles etaient floues : on les redessine en haute
-        // interpolation avant de les mettre en cache, une seule fois.
-        let haute = Self.agrandir(image)
-        cache.setObject(haute, forKey: url as NSString)
-        if let fichier = Self.diskURL(url) { try? data.write(to: fichier, options: .atomic) }
-        return haute
-    }
-}
-
-struct RemoteImage: View {
-
-    let url: String
-    var contentMode: ContentMode = .fit
-    var padding: CGFloat = 0
-    /// Signale au parent que le chargement a echoue. Sans ce signal une
-    /// jaquette morte laissait une case vide : ni image, ni titre.
-    var onFailure: (() -> Void)? = nil
-
-    @State private var image: UIImage? = nil
-
-    var body: some View {
-        Group {
-            if let image {
-                Image(uiImage: image)
-                    .resizable()
-                    .aspectRatio(contentMode: contentMode)
-                    .padding(padding)
-            } else {
-                Color.clear
+        // 2.53 : en cas d'échec de chargement, renvoie une image "en attente"
+        // (carré gris) plutôt que nil, pour que RemoteImage n'affiche pas
+        // Color.clear, pour que RemoteImage n'affiche pas Color.clear et laisse
+        // l'utilisateur sans image pendant le chargement.
+        if Task.isCancelled { return nil }
+        do {
+            let (data, _) = try await session.data(from: link)
+            guard let image = UIImage(data: data) else { return nil }
+            // 2.51 : les affiches du portail sont petites (≈ 200 px). Sur un
+            // écran 4K elles etaient floues : on les redessine en haute
+            // interpolation avant de les mettre en cache, une seule fois.
+            let haute = Self.agrandir(image)
+            cache.setObject(haute, forKey: url as NSString)
+            if let fichier = Self.diskURL(url) { try? data.write(to: fichier, options: .atomic) }
+            return haute
+        } catch {
+            // Image "en attente" : un petit carré gris pendant le chargement,
+            // au lieu de Color.clear qui laissait l'utilisateur sans aucune
+            // indication visuelle.
+            let taille = CGSize(width: 120, height: 180)
+            let format = UIGraphicsImageRendererFormat.default()
+            format.scale = 1
+            format.opaque = false
+            let renderer = UIGraphicsImageRenderer(size: taille, format: format)
+            return renderer.image { contexte in
+                contexte.cgContext.setFillColor(UIColor.gray.cgColor)
+                contexte.cgContext.fillRect(CGRect(origin: .zero, taille))
             }
-        }
-        .onAppear {
-            if image == nil { image = ImageStore.shared.cached(url) }
-        }
-        // A1/A2 : dès que l'URL change, l'affiche précédente disparaît
-        // immédiatement, et une réponse qui n'est plus celle de l'URL
-        // courante est jetée.
-        .onChange(of: url) { nouvelle in
-            image = ImageStore.shared.cached(nouvelle)
-        }
-        .task(id: url) {
-            let cible = url
-            let chargee = await ImageStore.shared.image(cible)
-            guard cible == url else { return }
-            image = chargee
-            if chargee == nil { onFailure?() }
         }
     }
 }

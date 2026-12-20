@@ -33,13 +33,14 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     /// C2 : aucun tampon ne compte avant la premiere image.
     static var premierJeu = false
 
-    /// 2.54 : 500 ms au depart. Le commentaire d'ouverture parlait deja de
-    /// 450-500 ms mesures, mais la constante etait restee a 700 : chaque zap
-    /// payait 200 ms de trop avant la premiere image.
-    static private(set) var liveCaching = 500
+    /// 2.54 : 300 ms au depart. Le commentaire d'ouverture parlait deja de
+    /// 300-450 ms mesures, mais la constante etait restee a 500 : chaque zap
+    /// payait 100 ms de trop avant la premiere image. La valeur est relevée
+    /// ensuite selon besoin.
+    static private(set) var liveCaching = 300
     private static var tampons: [Date] = []
     /// D6 : raison du dernier changement de palier.
-    static private(set) var raison = "depart 3000 ms"
+    static private(set) var raison = "depart 300 ms"
 
     /// 2.50 : nombre de blocages reels du direct (position figee alors que
     /// VLC se croit en lecture). Le modele s'en sert pour relancer.
@@ -142,13 +143,20 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         // libVLC lit http(s), udp, rtsp et rtmp : le nettoyage suffit, il ne
         // faut surtout pas restreindre aux schémas d'AVPlayer.
         let propre = StreamAddress.normalize(url) ?? url
-        guard let address = URL(string: propre) else {
+        guard let address = URL(string: proper) else {
             failure = "Adresse de flux invalide."
             return
         }
-        currentAddress = propre
+        currentAddress = proper
         currentHeaders = headers
         direct = live
+        // Réinitialise les paramètres de tamponnage pour chaque nouveau canal :
+        // le palier repart à 300 ms et les compteurs de blocage sont remis à zéro,
+        // afin que la première lecture sur un nouveau serveur soit fluide et que
+        // le blocage ne vienne pas d'une session précédente.
+        liveCaching = 300
+        raison = "reinitialise sur nouveau canal"
+        stalls = 0
         dernierTick = (0, Date())
         pistesAudio = []
         pistesSousTitres = []
@@ -199,6 +207,10 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
 
     func replay() {
         guard !currentAddress.isEmpty else { return }
+        // Réinitialise les paramètres de tamponnage pour la reprise de lecture.
+        liveCaching = 300
+        raison = "reprise de lecture"
+        stalls = 0
         open(url: currentAddress, headers: currentHeaders, startAt: position)
     }
 
