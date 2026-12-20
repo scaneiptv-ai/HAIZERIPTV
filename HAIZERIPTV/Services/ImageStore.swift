@@ -92,7 +92,9 @@ final class ImageStore {
             let renderer = UIGraphicsImageRenderer(size: taille, format: format)
             return renderer.image { contexte in
                 contexte.cgContext.setFillColor(UIColor.gray.cgColor)
-                contexte.cgContext.fillRect(CGRect(origin: .zero, size: taille))
+                // CGContext n'a pas de fillRect : la methode est fill(_:).
+                contexte.cgContext.setFillColor(UIColor.gray.cgColor)
+                contexte.cgContext.fill(CGRect(origin: .zero, size: taille))
             }
         }
     }
