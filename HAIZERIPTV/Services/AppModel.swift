@@ -345,7 +345,17 @@ final class AppModel: ObservableObject {
                 let direct = await service.liveFast()
                 loadProgress = max(loadProgress, 0.80)
                 loadStage = "Mise à jour des chaînes…"
-                let liveDone = Date()
+                let liveDone = Date()
+                // EPG fluide : des que les chaines arrivent, le prechargement du
+                // guide part immediatement (guide global + 20 premieres chaines),
+                // pour que le plein ecran ait le guide des l'ouverture.
+                Task { @MainActor in
+                    let canaux = direct.items.prefix(20).map { item -> (id: String, numero: Int) in
+                        (id: item.id.hasPrefix("stk-") ? String(item.id.dropFirst(4)) : item.id, numero: item.number)
+                    }
+                    await EpgLive.shared.charger(source: source)
+                    await EpgStore.precharger(source: source, canaux: canaux)
+                }
                 Diagnostics.shared.live(String(format: "net %.2fs · dec %.0f ms · groupes %.0f ms · %d Ko · gzip %@ · %d ch. · %d genres · 1re cat %.2fs",
                                                direct.networkMs / 1000, direct.decodeMs, direct.groupMs,
                                                direct.bytes / 1024, direct.gzip ? "oui" : "non",

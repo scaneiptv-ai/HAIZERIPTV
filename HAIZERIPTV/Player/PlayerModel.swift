@@ -384,6 +384,15 @@ final class PlayerModel: ObservableObject {
             loadTracks(from: item)
             let total = item.duration.seconds
             if total.isFinite, total > 0, !isLive { duration = total }
+            // Stabilisation VOD : le manifest HLS peut annoncer les pistes
+            // audio / sous-titres un peu apres le readyToPlay. On relit les
+            // pistes une deuxieme fois apres 2,5 s pour que le menu les ait
+            // toujours quand il s'ouvre.
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 2_500_000_000)
+                guard let self, self.activeSlot == slot, self.token == currentToken else { return }
+                if !self.useVLC, let it = target.currentItem { self.loadTracks(from: it) }
+            }
         }
         startStallWatchdog()
         scheduleOSDHide()
