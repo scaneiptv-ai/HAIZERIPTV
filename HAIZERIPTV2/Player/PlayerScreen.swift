@@ -897,6 +897,33 @@ struct PlayerScreen: View {
         .padding(.vertical, 22)
         .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 22))
         .overlay(RoundedRectangle(cornerRadius: 22).stroke(.white.opacity(0.14), lineWidth: 1))
+        // 2.50k : en mode non live, afficher la liste des chaines en transparence
+        // lorsqu'on appuie sur HAUT, et garder la barre de controle OK visible.
+        if !model.isLive, model.isPlaying {
+            // Barre de controle audio/sous-titres qui persiste
+            VStack(spacing: 12) {
+                HStack(spacing: 24) {
+                    HStack(spacing: 6) {
+                        Text("◀").font(.system(size: 16, weight: .bold)).foregroundStyle(.white.opacity(0.7))
+                        Text("▶").font(.system(size: 16, weight: .bold)).foregroundStyle(.white.opacity(0.7))
+                    }
+                    Text("± 30 s").font(.system(size: 17, weight: .medium)).foregroundStyle(.white.opacity(0.78))
+                    Spacer()
+                    HStack(spacing: 6) {
+                        Image(systemName: "speaker.wave.2").font(.system(size: 14)).foregroundStyle(.white.opacity(0.7))
+                        Text("Audio").font(.system(size: 17, weight: .medium)).foregroundStyle(.white.opacity(0.78))
+                    }
+                    HStack(spacing: 6) {
+                        Image(systemName: "text.bubble").font(.system(size: 14)).foregroundStyle(.white.opacity(0.7))
+                        Text("Sous-titres").font(.system(size: 17, weight: .medium)).foregroundStyle(.white.opacity(0.78))
+                    }
+                }
+            }
+            .padding(.horizontal, 30)
+            .padding(.vertical, 16)
+            .background(.black.opacity(0.3), in: RoundedRectangle(cornerRadius: 20))
+            .transition(.opacity)
+        }
     }
 
     /// Bandeau des films et séries : position, durée, reprise, raccourcis.
