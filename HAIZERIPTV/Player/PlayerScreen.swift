@@ -1121,10 +1121,15 @@ struct PlayerScreen: View {
                         proxy.scrollTo(browseChannels[index].id, anchor: .center)
                     }
                     .onAppear {
+                        // La liste est paresseuse : on amène la chaîne en cours
+                        // au centre puis on repose le focus dessus une fois la
+                        // ligne réellement construite.
                         let cible = browseChanIndex
-                        DispatchQueue.main.async {
-                            guard browseChannels.indices.contains(cible) else { return }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                            guard panel == .browse, browseColumn == .chaines,
+                                  browseChannels.indices.contains(cible) else { return }
                             proxy.scrollTo(browseChannels[cible].id, anchor: .center)
+                            focusMenu = .chaine(cible)
                         }
                     }
                 }

@@ -1,4 +1,4 @@
-import SwiftUI
+﻿import SwiftUI
 
 // MARK: - Navigation
 
@@ -24,7 +24,7 @@ struct PlaybackRequest: Identifiable {
     var urls: [String]
     var isLive: Bool
     var resumeAt: Double
-    /// En-têtes exigés par le portail (Stalker : MAC + jeton). Vide ailleurs.
+    /// En-tÃªtes exigÃ©s par le portail (Stalker : MAC + jeton). Vide ailleurs.
     var headers: [String: String] = [:]
     /// Conteneur illisible par AVFoundation : lecture par libVLC.
     var useVLC: Bool = false
@@ -47,7 +47,7 @@ struct RootView: View {
     @State private var didLaunch = false
     @State private var lastItem: MediaItem? = nil
     /// 2.51 : ligne jaune d'avancement (ajout de liste, synchro, changement
-    /// de liste active), puis « c'est fait » et retour a l'accueil.
+    /// de liste active), puis Â« c'est fait Â» et retour a l'accueil.
     @State private var avancement: String? = nil
 
     var body: some View {
@@ -69,14 +69,14 @@ struct RootView: View {
             model.setPinned(Set(liste))
         }
         .onChange(of: settings.sources.count) { _, _ in
-            avancement = "Nouvelle liste ajoutee — synchronisation en cours…"
+            avancement = "Nouvelle liste ajoutee â€” synchronisation en coursâ€¦"
         }
         .onChange(of: settings.settings.lastSourceID) { _, _ in
-            avancement = "Changement de liste active — chargement…"
+            avancement = "Changement de liste active â€” chargementâ€¦"
         }
         .onChange(of: model.status) { _, nouveau in
             guard avancement != nil, !nouveau.isEmpty else { return }
-            avancement = "C'est fait · \(nouveau)"
+            avancement = "C'est fait Â· \(nouveau)"
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
                 avancement = nil
@@ -91,7 +91,7 @@ struct RootView: View {
             // est TERMINE. La barre de progression occupe tout l'ecran, donc
             // l'utilisateur ne navigue pas : le ramener chez lui est logique.
             //
-            // On annonce d'abord « C'est fait », puis on revient. Avant, ce
+            // On annonce d'abord Â« C'est fait Â», puis on revient. Avant, ce
             // retour ne se declenchait jamais : le chargement n'aboutissait pas
             // (blocage a 45 pourcent), donc isLoading ne repassait pas a faux.
             guard !charge else { return }
@@ -105,7 +105,7 @@ struct RootView: View {
         }
         .overlay(alignment: .top) {
             if resolving {
-                Text("Préparation du flux…")
+                Text("PrÃ©paration du fluxâ€¦")
                     .font(.system(size: 18, weight: .medium))
                     .padding(.horizontal, 22).padding(.vertical, 12)
                     .background(.ultraThinMaterial, in: Capsule())
@@ -123,7 +123,7 @@ struct RootView: View {
                 ZStack {
                     Color.black.opacity(0.74).ignoresSafeArea()
                     VStack(spacing: 26) {
-                        Text(model.loadStage.isEmpty ? "Synchronisation…" : model.loadStage)
+                        Text(model.loadStage.isEmpty ? "Synchronisationâ€¦" : model.loadStage)
                             .font(.system(size: 32, weight: .semibold))
                             .foregroundStyle(.white)
                         GeometryReader { geo in
@@ -141,7 +141,7 @@ struct RootView: View {
                             .font(.system(size: 58, weight: .heavy, design: .rounded))
                             .monospacedDigit()
                             .foregroundStyle(.white)
-                        Text("Mise à jour de la playlist")
+                        Text("Mise Ã  jour de la playlist")
                             .font(.system(size: 20, weight: .medium))
                             .foregroundStyle(Color.white.opacity(0.6))
                     }
@@ -193,7 +193,7 @@ struct RootView: View {
             SettingsStoreRef.current = settings
             model.log = log
             player.log = log
-            log.info("APP", "Demarrage HAIZER IPTV+ 2.79 (build 77) - direct 1 requete, VOD par pages, recherche portail - diagnostic a l'ecran - tvOS AVPlayer + libVLC")
+            log.info("APP", "Demarrage HAIZER IPTV+ 2.80 (build 78) - direct 1 requete, VOD par pages, recherche portail - diagnostic a l'ecran - tvOS AVPlayer + libVLC")
             Diagnostics.shared.uiReady()
             await model.load(source: settings.activeSource, settings: settings.settings, startup: true)
             guard !didLaunch else { return }
@@ -206,8 +206,8 @@ struct RootView: View {
         }
         .onChange(of: settings.settings.lastSourceID) { _, _ in
             // Changement de playlist : on affiche d'abord le catalogue local et
-            // on ne force pas un réimport complet. Un import forcé à chaque
-            // bascule rendait le changement « interminable » ; le rafraîchissement
+            // on ne force pas un rÃ©import complet. Un import forcÃ© Ã  chaque
+            // bascule rendait le changement Â« interminable Â» ; le rafraÃ®chissement
             // se fait tout seul quand la copie locale a plus de 12 h.
             Task { await model.load(source: settings.activeSource, settings: settings.settings) }
         }
@@ -247,9 +247,9 @@ struct RootView: View {
         case .sourceEditor(let source, let isNew):
             SourceEditorScreen(settings: settings, source: source, isNew: isNew) {
                 if !path.isEmpty { path.removeLast() }
-                // Liste modifiée (adresse, MAC, identifiants) : son catalogue
-                // local ne correspond plus, on relit. Liste ajoutée : rien en
-                // local non plus, donc l'import part de toute façon.
+                // Liste modifiÃ©e (adresse, MAC, identifiants) : son catalogue
+                // local ne correspond plus, on relit. Liste ajoutÃ©e : rien en
+                // local non plus, donc l'import part de toute faÃ§on.
                 reloadActive(force: !isNew)
             }
         case .settings:
@@ -257,7 +257,7 @@ struct RootView: View {
                 path.append(.logs)
             }, onReload: {
                 // B5 : le filtre pays vient de changer, la liste locale est
-                // relue depuis le disque sans rien télécharger.
+                // relue depuis le disque sans rien tÃ©lÃ©charger.
                 Task { await model.load(source: settings.activeSource, settings: settings.settings, force: true) }
             })
         case .logs:
@@ -267,9 +267,9 @@ struct RootView: View {
         }
     }
 
-    /// `force` seulement sur demande explicite (« Resynchroniser »).
-    /// Une simple bascule de playlist doit rester instantanée : le catalogue
-    /// enregistré sur l'appareil s'affiche, la synchro suit en arrière-plan.
+    /// `force` seulement sur demande explicite (Â« Resynchroniser Â»).
+    /// Une simple bascule de playlist doit rester instantanÃ©e : le catalogue
+    /// enregistrÃ© sur l'appareil s'affiche, la synchro suit en arriÃ¨re-plan.
     private func reloadActive(force: Bool = false) {
         Task { await model.load(source: settings.activeSource, settings: settings.settings, force: force) }
     }
@@ -279,12 +279,12 @@ struct RootView: View {
     private func play(_ item: MediaItem, silent: Bool = false) {
         Task {
             Diagnostics.shared.zapBegin(item.name)
-            // Au lancement (relance auto de la dernière chaîne), aucun message
-            // « Préparation du flux… » : l'accueil reste affiché tel quel.
+            // Au lancement (relance auto de la derniÃ¨re chaÃ®ne), aucun message
+            // Â« PrÃ©paration du fluxâ€¦ Â» : l'accueil reste affichÃ© tel quel.
             if !silent { resolving = true }
             defer { if !silent { resolving = false } }
-            // L'adresse est vérifiée avant d'ouvrir le lecteur : on ne montre
-            // plus « Lecture impossible » pour un simple mauvais conteneur.
+            // L'adresse est vÃ©rifiÃ©e avant d'ouvrir le lecteur : on ne montre
+            // plus Â« Lecture impossible Â» pour un simple mauvais conteneur.
             let resolved = await model.resolveStream(for: item, library: library)
             Diagnostics.shared.zapResolved()
             guard !resolved.urls.isEmpty else {
@@ -293,15 +293,15 @@ struct RootView: View {
                 return
             }
             if !resolved.detail.isEmpty {
-                log.info("LECTURE", "\(item.name) · \(resolved.detail)")
+                log.info("LECTURE", "\(item.name) Â· \(resolved.detail)")
             }
             let resume = settings.settings.resumePlayback ? library.progress(for: item.id) : 0
             if let current = request?.item, current.kind == .live, current.id != item.id {
                 lastItem = current
             }
             // Portail Stalker : le flux exige la MAC et le jeton de session,
-            // même une fois l'adresse obtenue. Sans eux le portail renvoie une
-            // page d'erreur et le lecteur affiche « Cannot Open ».
+            // mÃªme une fois l'adresse obtenue. Sans eux le portail renvoie une
+            // page d'erreur et le lecteur affiche Â« Cannot Open Â».
             var headers: [String: String] = [:]
             if let source = settings.source(withID: item.sourceID), source.kind == .stalker {
                 headers = StalkerService.playbackHeaders(
@@ -326,8 +326,8 @@ struct RootView: View {
         }
     }
 
-    /// Adresses neuves pour la chaîne en cours : utilisé quand le direct ne
-    /// répond plus, pour relancer sans repartir de zéro.
+    /// Adresses neuves pour la chaÃ®ne en cours : utilisÃ© quand le direct ne
+    /// rÃ©pond plus, pour relancer sans repartir de zÃ©ro.
     private func freshURLs() async -> [String] {
         guard let item = request?.item else { return [] }
         let resolved = await model.resolveStream(for: item, library: library, ignoreMemory: true)
@@ -345,7 +345,7 @@ struct RootView: View {
 
     private func zapToLast() {
         guard let lastItem else {
-            toast = "Aucune chaîne précédente"
+            toast = "Aucune chaÃ®ne prÃ©cÃ©dente"
             clearToastLater()
             return
         }
@@ -354,7 +354,7 @@ struct RootView: View {
 
     private func jump(to number: Int) {
         guard let channel = model.channel(number: number) else {
-            toast = "Chaîne n°\(number) introuvable"
+            toast = "ChaÃ®ne nÂ°\(number) introuvable"
             clearToastLater()
             return
         }
