@@ -94,11 +94,8 @@ struct PlayerScreen: View {
 
     // MARK: Sélecteur deux colonnes du direct (flèche HAUT)
     @State private var browseCategories: [BrowseCategorie] = []
-    @State private var browseCategory: String = "__ALL__"
-    @State private var browseChannels: [MediaItem] = []
-    @State private var browseCatIndex: Int = 0
-    @State private var browseChanIndex: Int = 0
-    @State private var browseColumn: BrowseColonne = .chaines
+    @State private var browseGroupes: [String: [MediaItem]] = [:]
+    @State private var browseFavoris: Set<String> = []
 
     enum Panel: String, Identifiable {
         /// Direct : fiche de la chaîne + toutes les options (OK en plein écran).
@@ -110,15 +107,6 @@ struct PlayerScreen: View {
         case audio, subtitles
         var id: String { rawValue }
     }
-
-    /// Une ligne de la colonne « catégories » du sélecteur de direct.
-    struct BrowseCategorie: Identifiable, Hashable {
-        let id: String
-        let label: String
-        let count: Int?
-    }
-
-    enum BrowseColonne { case categories, chaines }
 
     var body: some View {
         ZStack {
@@ -173,7 +161,7 @@ struct PlayerScreen: View {
         }
         .animation(.easeInOut(duration: 0.18), value: model.showOSD)
         .animation(.easeInOut(duration: 0.15), value: model.seekHint)
-        .animation(.easeInOut(duration: 0.18), value: panel)
+        .animation(.easeOut(duration: 0.12), value: panel)
         .overlay(alignment: .topTrailing) {
             DebugOverlay(fontSize: 16)
         }
@@ -626,8 +614,22 @@ struct PlayerScreen: View {
     @ViewBuilder
     private func panelOverlay(_ panel: Panel) -> some View {
         if panel == .browse {
-            // Direct, flèche HAUT : deux colonnes transparentes par-dessus l'image.
-            browseOverlay
+            // Direct, flèche HAUT : deux colonnes transparentes par-dessus
+            // l'image. Le panneau gère lui-même les flèches (gauche/droite =
+            // changer de colonne, haut/bas = défiler, OK = choisir).
+            DirectBrowserView(
+                currentID: item.id,
+                currentCategory: item.kind == .live ? item.category : "__ALL__",
+                categories: browseCategories,
+                groupes: browseGroupes,
+                favoris: browseFavoris,
+                onActivity: { relancerFermetureAuto() },
+                onSelect: { cible in
+                    fermerPanneau()
+                    if cible.id != item.id { onSelectChannel(cible) }
+                },
+                onClose: { fermerPanneau() }
+            )
         } else {
             // Menu en bas de l'ecran, comme sur les autres applications IPTV.
             ZStack(alignment: .bottom) {
@@ -709,7 +711,14 @@ struct PlayerScreen: View {
                 }
                 .padding(panel == .controls || panel == .info ? 38 : 46)
                 .frame(width: panel == .controls || panel == .info ? 1500 : 820, alignment: .leading)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 26))
+                // Fond opaque plutôt que du flou « material » : le flou en
+                // direct sur du 1080p coûtait cher au GPU et ralentissait
+                // l'ouverture comme les déplacements.
+                .background(Color.black.opacity(0.84), in: RoundedRectangle(cornerRadius: 26))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 26)
+                        .strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
+                )
                 .padding(.bottom, 46)
             }
         }
@@ -780,8 +789,6 @@ struct PlayerScreen: View {
     /// Identifiants de focus du menu : un par bouton.
     enum MenuID: Hashable {
         case lecture, moins, plus, favori, chaines, recharger, fermer, st, audio, format, piste(Int)
-        /// Sélecteur deux colonnes du direct : catégorie / chaîne par index.
-        case cat(Int), chaine(Int)
     }
 
     /// Ordre des boutons du panneau courant (navigation lineaire).
@@ -804,10 +811,8 @@ struct PlayerScreen: View {
     }
 
     private func deplacerFocus(_ direction: MoveCommandDirection) {
-        if panel == .browse {
-            deplacerSelection(direction)
-            return
-        }
+        // Le sélecteur deux colonnes du direct gère ses propres flèches.
+        if panel == .browse { return }
         let ids = idsMenu()
         guard !ids.isEmpty else { return }
         let courant = focusMenu.flatMap { ids.firstIndex(of: $0) } ?? 0
@@ -832,7 +837,11 @@ struct PlayerScreen: View {
     /// 4a/4c : ouvre le menu, donne le focus au premier bouton et arme la
     /// fermeture automatique de 8 s.
     private func ouvrirMenu(_ p: Panel) {
-        if p == .browse { preparerSelection() }
+        if p == .browse {
+            preparerSelection()
+            // Le sélecteur deux colonnes prend le focus à lui seul.
+            focusMenu = nil
+        }
         panel = p
         Diagnostics.shared.menu("ouvert \(p.rawValue) · audio \(model.audioTracks.count) · sous-titres \(model.subtitleTracks.count)")
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
@@ -845,11 +854,7 @@ struct PlayerScreen: View {
             case .subtitles:
                 focusMenu = .piste(-1)
             case .browse:
-                if browseColumn == .chaines, !browseChannels.isEmpty {
-                    focusMenu = .chaine(min(browseChanIndex, browseChannels.count - 1))
-                } else if !browseCategories.isEmpty {
-                    focusMenu = .cat(min(browseCatIndex, browseCategories.count - 1))
-                }
+                break
             }
             relancerFermetureAuto()
         }
@@ -881,28 +886,30 @@ struct PlayerScreen: View {
 
     // MARK: Sélecteur deux colonnes du direct (catégories / chaînes)
 
-    /// Prépare les deux colonnes à l'ouverture : la catégorie de la chaîne en
-    /// cours est mise en avant et le focus part sur cette chaîne.
+    /// Prépare les données du sélecteur à l'ouverture : les chaînes du direct
+    /// sont rangées une seule fois par catégorie, ce qui rend ensuite le
+    /// changement de catégorie instantané dans DirectBrowserView.
     private func preparerSelection() {
-        browseCategories = computeBrowseCategories()
-        let categorieCourante = item.kind == .live && browseCategories.contains(where: { $0.id == item.category })
-            ? item.category
-            : "__ALL__"
-        browseCatIndex = browseCategories.firstIndex(where: { $0.id == categorieCourante }) ?? 0
-        browseCategory = categorieCourante
-        browseChannels = computeBrowseChannels(categorieCourante)
-        if let position = browseChannels.firstIndex(where: { $0.id == item.id }) {
-            browseChanIndex = position
-        } else {
-            browseChanIndex = 0
+        let base = app.filtered(kind: .live,
+                                sort: settings.settings.sortMode,
+                                radio: settings.settings.tvRadio)
+            .filter { !library.isHidden($0.category) && !library.isItemHidden($0.id) }
+        let favorisListe = base.filter { library.isFavorite($0.id) }
+        var groupes: [String: [MediaItem]] = [:]
+        groupes["__ALL__"] = base
+        groupes["__FAV__"] = favorisListe
+        for chaine in base {
+            groupes[chaine.category, default: []].append(chaine)
         }
-        browseColumn = .chaines
+        browseGroupes = groupes
+        browseFavoris = Set(favorisListe.map(\.id))
+        browseCategories = computeBrowseCategories()
     }
 
     private func computeBrowseCategories() -> [BrowseCategorie] {
         var liste: [BrowseCategorie] = [
-            BrowseCategorie(id: "__ALL__", label: "Toutes les chaînes", count: nil),
-            BrowseCategorie(id: "__FAV__", label: "Favoris", count: library.data.favorites.count)
+            BrowseCategorie(id: "__ALL__", label: "Toutes les chaînes", count: browseGroupes["__ALL__"]?.count),
+            BrowseCategorie(id: "__FAV__", label: "Favoris", count: browseGroupes["__FAV__"]?.count)
         ]
         let categories = library.ordered(app.categories(kind: .live,
                                                         hidden: library.data.hiddenCategories,
@@ -911,280 +918,9 @@ struct PlayerScreen: View {
         for categorie in categories {
             liste.append(BrowseCategorie(id: categorie.name,
                                          label: library.title(for: categorie.name),
-                                         count: categorie.count))
+                                         count: browseGroupes[categorie.name]?.count ?? categorie.count))
         }
         return liste
-    }
-
-    private func computeBrowseChannels(_ identifiant: String) -> [MediaItem] {
-        var liste = app.filtered(kind: .live, sort: settings.settings.sortMode, radio: settings.settings.tvRadio)
-        liste = liste.filter { !library.isHidden($0.category) && !library.isItemHidden($0.id) }
-        if identifiant == "__FAV__" {
-            liste = liste.filter { library.isFavorite($0.id) }
-        } else if identifiant != "__ALL__" && !identifiant.isEmpty {
-            liste = liste.filter { $0.category == identifiant }
-        }
-        return liste
-    }
-
-    private func selectionnerCategorie(_ index: Int) {
-        guard browseCategories.indices.contains(index) else { return }
-        browseCatIndex = index
-        browseCategory = browseCategories[index].id
-        browseChannels = computeBrowseChannels(browseCategory)
-        browseChanIndex = 0
-    }
-
-    /// OK sur une catégorie : elle est sélectionnée, la liste des chaînes est
-    /// reconstruite et le focus passe dans la colonne des chaînes.
-    private func validerCategorie(_ index: Int) {
-        selectionnerCategorie(index)
-        guard !browseChannels.isEmpty else {
-            focusMenu = .cat(index)
-            return
-        }
-        browseColumn = .chaines
-        browseChanIndex = 0
-        focusMenu = .chaine(0)
-    }
-
-    /// OK sur une chaîne : on ferme le sélecteur et on bascule dessus.
-    private func validerChaine(_ index: Int) {
-        guard browseChannels.indices.contains(index) else { return }
-        let cible = browseChannels[index]
-        let actuelle = item.id
-        fermerPanneau()
-        if cible.id != actuelle {
-            onSelectChannel(cible)
-        }
-    }
-
-    /// Navigation du sélecteur : GAUCHE / DROITE passent d'une colonne à
-    /// l'autre, HAUT / BAS se déplacent dans la colonne active.
-    private func deplacerSelection(_ direction: MoveCommandDirection) {
-        guard !browseCategories.isEmpty else { return }
-        switch direction {
-        case .left:
-            if browseColumn == .chaines {
-                browseColumn = .categories
-                focusMenu = .cat(min(browseCatIndex, browseCategories.count - 1))
-            }
-        case .right:
-            if browseColumn == .categories {
-                guard !browseChannels.isEmpty else { return }
-                browseColumn = .chaines
-                browseChanIndex = min(browseChanIndex, browseChannels.count - 1)
-                focusMenu = .chaine(browseChanIndex)
-            }
-        case .up, .down:
-            let pas = direction == .up ? -1 : 1
-            if browseColumn == .categories {
-                let suivant = min(max(0, browseCatIndex + pas), browseCategories.count - 1)
-                if suivant != browseCatIndex { selectionnerCategorie(suivant) }
-                focusMenu = .cat(suivant)
-            } else {
-                guard !browseChannels.isEmpty else { return }
-                let suivant = min(max(0, browseChanIndex + pas), browseChannels.count - 1)
-                browseChanIndex = suivant
-                focusMenu = .chaine(suivant)
-            }
-        @unknown default:
-            break
-        }
-        let colonne = browseColumn == .categories ? "catégories" : "chaînes"
-        let rang = browseColumn == .categories ? browseCatIndex + 1 : browseChanIndex + 1
-        Diagnostics.shared.menu("direct \(colonne) \(rang) · cat \(browseCategories.count) · chaînes \(browseChannels.count)")
-        relancerFermetureAuto()
-    }
-
-    private var libelleCategorieActive: String {
-        browseCategories.first(where: { $0.id == browseCategory })?.label ?? "Toutes les chaînes"
-    }
-
-    /// Deux colonnes transparentes posées sur l'image : catégories à gauche,
-    /// chaînes à droite. Un simple voile dégradé assure la lisibilité sans
-    /// masquer le flux.
-    private var browseOverlay: some View {
-        ZStack {
-            LinearGradient(colors: [.black.opacity(0.62), .black.opacity(0.26), .black.opacity(0.66)],
-                           startPoint: .top, endPoint: .bottom)
-                .ignoresSafeArea()
-
-            HStack(alignment: .top, spacing: 34) {
-                colonneCategories
-                    .frame(width: 470)
-                colonneChaines
-                    .frame(maxWidth: .infinity)
-            }
-            .padding(.horizontal, 70)
-            .padding(.top, 64)
-            .padding(.bottom, 56)
-        }
-    }
-
-    private var colonneCategories: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                Image(systemName: "square.grid.2x2.fill").font(.system(size: 20))
-                Text("CATÉGORIES").font(.system(size: 23, weight: .heavy))
-                Spacer(minLength: 0)
-            }
-            .foregroundStyle(.white.opacity(0.88))
-            .padding(.horizontal, 6)
-
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 8) {
-                        ForEach(browseCategories.indices, id: \.self) { index in
-                            categorieLigne(index)
-                                .id(browseCategories[index].id)
-                        }
-                    }
-                    .padding(.vertical, 4)
-                }
-                .onChange(of: browseCatIndex) { _, index in
-                    guard browseCategories.indices.contains(index) else { return }
-                    proxy.scrollTo(browseCategories[index].id, anchor: .center)
-                }
-            }
-        }
-    }
-
-    private func categorieLigne(_ index: Int) -> some View {
-        let categorie = browseCategories[index]
-        let active = browseCatIndex == index
-        return Button {
-            validerCategorie(index)
-        } label: {
-            HStack(spacing: 10) {
-                Text(categorie.label)
-                    .font(.system(size: 25, weight: active ? .bold : .medium))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                Spacer(minLength: 6)
-                if let compte = categorie.count, compte > 0 {
-                    Text("\(compte)")
-                        .font(.system(size: 19, weight: .semibold))
-                        .monospacedDigit()
-                        .opacity(0.75)
-                }
-            }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 16).padding(.vertical, 13)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 12)
-                    .fill(active ? Color.white.opacity(0.20) : Color.clear)
-            )
-        }
-        .buttonStyle(.card)
-        .focused($focusMenu, equals: .cat(index))
-    }
-
-    private var colonneChaines: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
-                Image(systemName: "tv.fill").font(.system(size: 20))
-                Text("CHAÎNES").font(.system(size: 23, weight: .heavy))
-                Text(libelleCategorieActive)
-                    .font(.system(size: 19, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.72))
-                    .lineLimit(1)
-                Spacer(minLength: 8)
-                Text("\(browseChannels.count)")
-                    .font(.system(size: 19, weight: .semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(.white.opacity(0.72))
-            }
-            .foregroundStyle(.white.opacity(0.88))
-            .padding(.horizontal, 6)
-
-            if browseChannels.isEmpty {
-                Text("Aucune chaîne dans cette catégorie")
-                    .font(.system(size: 24, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.7))
-                    .padding(.top, 46).padding(.leading, 12)
-                Spacer(minLength: 0)
-            } else {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 8) {
-                            ForEach(browseChannels.indices, id: \.self) { index in
-                                chaineLigne(index)
-                                    .id(browseChannels[index].id)
-                            }
-                        }
-                        .padding(.vertical, 4)
-                    }
-                    .onChange(of: browseChanIndex) { _, index in
-                        guard browseChannels.indices.contains(index) else { return }
-                        proxy.scrollTo(browseChannels[index].id, anchor: .center)
-                    }
-                    .onAppear {
-                        // La liste est paresseuse : on amène la chaîne en cours
-                        // au centre puis on repose le focus dessus une fois la
-                        // ligne réellement construite.
-                        let cible = browseChanIndex
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
-                            guard panel == .browse, browseColumn == .chaines,
-                                  browseChannels.indices.contains(cible) else { return }
-                            proxy.scrollTo(browseChannels[cible].id, anchor: .center)
-                            focusMenu = .chaine(cible)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private func chaineLigne(_ index: Int) -> some View {
-        let chaine = browseChannels[index]
-        let enCours = chaine.id == item.id
-        return Button {
-            validerChaine(index)
-        } label: {
-            HStack(spacing: 14) {
-                if !chaine.displayNumber.isEmpty {
-                    Text(chaine.displayNumber)
-                        .font(.system(size: 20, weight: .heavy))
-                        .foregroundStyle(Palette.focusCyan)
-                        .frame(minWidth: 54, alignment: .trailing)
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(chaine.name)
-                        .font(.system(size: 25, weight: enCours ? .bold : .semibold))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                    if !chaine.currentProgram.isEmpty {
-                        Text(chaine.currentProgram)
-                            .font(.system(size: 17))
-                            .foregroundStyle(.white.opacity(0.65))
-                            .lineLimit(1)
-                    }
-                }
-                Spacer(minLength: 8)
-                if library.isFavorite(chaine.id) {
-                    Image(systemName: "star.fill")
-                        .font(.system(size: 18))
-                        .foregroundStyle(.yellow)
-                }
-                if enCours {
-                    Text("EN COURS")
-                        .font(.system(size: 14, weight: .heavy))
-                        .foregroundStyle(.black)
-                        .padding(.horizontal, 9).padding(.vertical, 4)
-                        .background(Palette.focusCyan, in: Capsule())
-                }
-            }
-            .padding(.horizontal, 16).padding(.vertical, 10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 12)
-                    .fill(enCours ? Color.white.opacity(0.18) : Color.clear)
-            )
-        }
-        .buttonStyle(.card)
-        .focused($focusMenu, equals: .chaine(index))
     }
 
     private func panelButton(_ label: String, _ symbol: String, action: @escaping () -> Void) -> some View {
