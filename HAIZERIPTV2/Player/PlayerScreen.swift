@@ -1036,19 +1036,36 @@ struct PlayerScreen: View {
             // ou get_short_epg repond vide.
             let info = await EpgStore.maintenant(source: source, canal: channelID)
             guard !Task.isCancelled else { return }
-            guard !info.courant.isEmpty else { return }
-            epgCurrent = info.courant
-            epgNext = info.suivant
-            epgStart = info.debut
-            epgEnd = info.fin
+            // Garde TOUJOURS les valeurs courantes si la requete repond,
+            // meme si "courant" est vide : on ne doit pas garder d'anciennes
+            // valeurs indéfiniment si le portail ne renvoie rien.
+            if !info.courant.isEmpty {
+                epgCurrent = info.courant
+            }
+            if !info.suivant.isEmpty {
+                epgNext = info.suivant
+            }
+            if info.debut != nil {
+                epgStart = info.debut
+            }
+            if info.fin != nil {
+                epgEnd = info.fin
+            }
         } else if source.kind == .xtream, item.xtreamID > 0 {
             let info = await XtreamService(source: source).epg(streamID: item.xtreamID)
             guard !Task.isCancelled else { return }
-            guard !info.current.isEmpty else { return }
-            epgCurrent = info.current
-            epgNext = info.next
-            epgStart = info.start
-            epgEnd = info.end
+            if !info.current.isEmpty {
+                epgCurrent = info.current
+            }
+            if !info.next.isEmpty {
+                epgNext = info.next
+            }
+            if info.start != nil {
+                epgStart = info.start
+            }
+            if info.end != nil {
+                epgEnd = info.end
+            }
         }
     }
     private func saveProgress() {
