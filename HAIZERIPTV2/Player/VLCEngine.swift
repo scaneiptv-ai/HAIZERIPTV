@@ -98,8 +98,8 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         let now = Date()
         tampons = tampons.filter { now.timeIntervalSince($0) < 30 }
         tampons.append(now)
-        if tampons.count > 2, premierJeu, liveCaching < 2000 {
-            liveCaching = min(2000, liveCaching + 500)
+        if tampons.count > 2, premierJeu, liveCaching < 1200 {
+            liveCaching = min(1200, liveCaching + 500)
             raison = "montee a \(liveCaching) ms (\(tampons.count) tampons/30 s)"
             UserDefaults.standard.set(liveCaching, forKey: "vlcCacheMs")
         }
@@ -125,9 +125,9 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     override init() {
         super.init()
         player.delegate = self
-        // C1 : le palier repart TOUJOURS de 700 ms au lancement.
-        Self.liveCaching = 700
-        Self.raison = "depart 700 ms (plafond 2000)"
+        // C1 : le palier repart TOUJOURS de 500 ms au lancement.
+        Self.liveCaching = 500
+        Self.raison = "depart 500 ms (plafond 1200)"
     }
 
     // MARK: Ouverture
