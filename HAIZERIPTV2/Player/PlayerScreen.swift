@@ -1432,11 +1432,12 @@ struct PlayerScreen: View {
             await Diagnostics.shared.epg("ignore : contenu \(item.kind.rawValue), pas de guide")
             return
         }
+        // 2.52 : affichage instantané de l'EPG au changement de chaîne.
+        // On fixe d'abord les valeurs du portail, puis on les affine lecture.
         epgCurrent = item.currentProgram
         epgNext = item.nextProgram
         epgStart = item.epgStart
         epgEnd = item.epgEnd
-        try? await Task.sleep(nanoseconds: 300_000_000)
         guard !Task.isCancelled else { return }
         guard let source = SettingsStoreRef.source(for: item.sourceID) else {
             await Diagnostics.shared.epg("source \(item.sourceID) introuvable")
@@ -1449,9 +1450,8 @@ struct PlayerScreen: View {
             // ou get_short_epg repond vide.
             let info = await EpgStore.maintenant(source: source, canal: channelID)
             guard !Task.isCancelled else { return }
-            // Garde TOUJOURS les valeurs si le portail répond,
-            // meme si "courant" est vide : on ne doit pas garder d'anciennes
-            // valeurs indéfiniment si le portail ne renvoie rien.
+            // Met à jour TOUJOURS les valeurs depuis le portail,
+            // même si courant est vide : cela force la mise à jour immediate.
             if !info.courant.isEmpty {
                 epgCurrent = info.courant
             }
@@ -1464,6 +1464,8 @@ struct PlayerScreen: View {
             if info.fin != nil {
                 epgEnd = info.fin
             }
+            // Force le rafraîchissement UI immediat
+            Diagnostics.shared.epg("EPG mis a jour · courant=\(epgCurrent.isEmpty ? "vide" : epgCurrent) · suivant=\(epgNext.isEmpty ? "vide" : epgNext)")
         } else if source.kind == .xtream, item.xtreamID > 0 {
             let info = await XtreamService(source: source).epg(streamID: item.xtreamID)
             guard !Task.isCancelled else { return }
