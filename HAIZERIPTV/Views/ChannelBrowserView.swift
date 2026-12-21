@@ -235,14 +235,7 @@ struct LiveTVView: View {
         }
         .padding(16)
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(
-            RoundedRectangle(cornerRadius: 16)
-                .fill(Color(hex: 0x0E1A3A).opacity(0.85))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 16)
-                .stroke(Color(hex: 0x38BDF8).opacity(0.20), lineWidth: 1)
-        )
+        .background(RoundedRectangle(cornerRadius: 16).fill(Color(hex: 0x0A1626).opacity(0.9)))
     }
 
     private func categoryRow(_ value: String, _ label: String, _ count: Int?) -> some View {
@@ -268,12 +261,7 @@ struct LiveTVView: View {
             .foregroundStyle(isOn ? Palette.focusPillText : Palette.textSecondary)
             .padding(.horizontal, 18).padding(.vertical, 14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 10).fill(isOn ? Color(hex: 0x1E3A8A) : Color(hex: 0x0D233A).opacity(0.9)))
-            .overlay(
-                RoundedRectangle(cornerRadius: 10)
-                    .stroke(isOn ? Color(hex: 0x38BDF8) : Color(hex: 0x5B8DF5).opacity(0.45),
-                            lineWidth: isOn ? 3 : 1)
-            )
+            .background(RoundedRectangle(cornerRadius: 10).fill(isOn ? Palette.focusCyan : Color.clear))
         }
         .buttonStyle(.card)
 
@@ -420,10 +408,7 @@ struct LiveTVView: View {
         }
         .padding(16)
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(
-            RoundedRectangle(cornerRadius: 16)
-                .fill(Color(hex: 0x0E1A3A).opacity(0.85))
-        )
+        .background(RoundedRectangle(cornerRadius: 16).fill(Color(hex: 0x080F1C).opacity(0.85)))
     }
 
     private func channelRow(_ item: MediaItem) -> some View {
@@ -468,7 +453,7 @@ struct LiveTVView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 12)
-                    .fill(isSelected ? Color(hex: 0x1E3A8A).opacity(0.9) : Color(hex: 0x0D233A).opacity(0.8))
+                    .fill(isSelected ? Palette.focusPill : Color(hex: 0x0A1626).opacity(0.65))
             )
         }
         .buttonStyle(.card)

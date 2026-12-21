@@ -89,7 +89,9 @@ struct DirectBrowserView: View {
         .onAppear {
             // Le panneau prend le focus immédiatement : les flèches lui
             // arrivent directement, sans passer par le moteur de focus tvOS.
-            focused = true
+            // async : laisse le temps à la vue d'entrer dans la hiérarchie,
+            // sinon l'affectation est perdue à l'ouverture.
+            DispatchQueue.main.async { focused = true }
         }
         .onMoveCommand(perform: deplacer)
         .onTapGesture(perform: valider)

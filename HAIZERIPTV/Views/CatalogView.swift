@@ -137,11 +137,10 @@ struct CatalogScreen: View {
         .padding(18)
         .frame(maxHeight: .infinity, alignment: .top)
         .background(
-            RoundedRectangle(cornerRadius: 22)
-                .fill(Color(hex: 0x0F2E56).opacity(0.70))  // bleu plus profond pour le sidebar
+            RoundedRectangle(cornerRadius: 22).fill(Color(hex: 0x0B2A66).opacity(0.72))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 22).stroke(Color(hex: 0x38BDF8).opacity(0.15), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 22).stroke(Color.white.opacity(0.10), lineWidth: 1)
         )
     }
 

@@ -18,7 +18,7 @@ struct HomeHubView: View {
     @State private var now = Date()
     @FocusState private var focusedTile: String?
 
-    private let clock = Timer.publish(every: 100, on: .main, in: .common).autoconnect()
+    private let clock = Timer.publish(every: 20, on: .main, in: .common).autoconnect()
 
     // MARK: - Géométrie (maquette 1920 x 1080)
 
@@ -96,30 +96,20 @@ struct HomeHubView: View {
 
     private var background: some View {
         ZStack {
-            // Dégradé profond avec trois teintes bleues pour de la profondeur
             LinearGradient(
-                colors: [
-                    Color(hex: 0x1E3A8A),    // bleu nuit profond en haut à gauche
-                    Color(hex: 0x2E5C7A),    // bleu moyen en haut à droite
-                    Color(hex: 0x1A3A5C),    // bleu sidéral au centre
-                    Color(hex: 0x0D233A),    // bleu très foncé en bas
+                stops: [
+                    .init(color: Color(hex: 0x2E7BE8), location: 0.0),
+                    .init(color: Color(hex: 0x1B5CC4), location: 0.38),
+                    .init(color: Color(hex: 0x0D3A8C), location: 0.72),
+                    .init(color: Color(hex: 0x082A6B), location: 1.0)
                 ],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
-            // Nuance radiale subtile en haut à gauche pour de la profondeur
-            RadialGradient(colors: [
-                Color(hex: 0x2E86C1).opacity(0.35),
-                Color(hex: 0x1E4D70).opacity(0.15),
-                .clear
-            ],
-                           center: .init(x: 0.05, y: -0.1), startRadius: 0, endRadius: 900)
-            // Petite nuance en bas à droite pour l'équilibre
-            RadialGradient(colors: [
-                Color(hex: 0x1E3A8A).opacity(0.25),
-                .clear
-            ],
-                           center: .init(x: 0.95, y: 1.05), startRadius: 30, endRadius: 800)
+            RadialGradient(colors: [Color(hex: 0x8CC2FF).opacity(0.42), .clear],
+                           center: .init(x: 0.10, y: -0.05), startRadius: 8, endRadius: 1100)
+            RadialGradient(colors: [Color(hex: 0x041B4A).opacity(0.55), .clear],
+                           center: .init(x: 0.95, y: 1.05), startRadius: 20, endRadius: 1000)
         }
         .ignoresSafeArea()
     }
@@ -136,6 +126,12 @@ struct HomeHubView: View {
                 Image(systemName: "chevron.right.2")
                     .font(.system(size: 40, weight: .black))
                     .foregroundStyle(Palette.amberBright)
+                Text(versionTexte)
+                    .font(.system(size: 22, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(.white.opacity(0.78))
+                    .padding(.leading, 10)
+                    .padding(.top, 18)
             }
 
             Spacer(minLength: 0)
@@ -261,10 +257,22 @@ struct HomeHubView: View {
 
     private var seriesCount: Int { model.filtered(kind: .series).count }
 
-    private var timeText: String {
+    /// Version + numero de build lus dans l'Info.plist : affiches sur
+    /// l'accueil pour reconnaitre d'un coup d'oeil l'IPA installee.
+    private var versionTexte: String {
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
+        return "v\(version) · build \(build)"
+    }
+
+    private static let formatterHeure: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "fr_FR")
         formatter.dateFormat = "HH:mm"
-        return formatter.string(from: now)
+        return formatter
+    }()
+
+    private var timeText: String {
+        Self.formatterHeure.string(from: now)
     }
 }
