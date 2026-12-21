@@ -6,13 +6,13 @@ on:
       runner:
         description: "Runner macOS"
         required: false
-        default: "macos-latest"
+        default: "macos-15"
   push:
     branches: [ main ]
 
 jobs:
   ipa:
-    runs-on: ${{ inputs.runner || 'macos-latest' }}
+    runs-on: ${{ inputs.runner || 'macos-15' }}
     timeout-minutes: 60
     steps:
       - name: Checkout
