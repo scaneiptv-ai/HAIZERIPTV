@@ -98,7 +98,10 @@ struct RootView: View {
             let synchronisation = avancement != nil
             if synchronisation { avancement = "C'est fait" }
             Task { @MainActor in
-                try? await Task.sleep(nanoseconds: synchronisation ? 1_400_000_000 : 600_000_000)
+                // UInt64 explicite : un ternaire de litteraux serait deduit en
+                // Int, et Task.sleep refuse alors de compiler.
+                let attente: UInt64 = synchronisation ? 1_400_000_000 : 600_000_000
+                try? await Task.sleep(nanoseconds: attente)
                 avancement = nil
                 if !path.isEmpty { path.removeAll() }
             }

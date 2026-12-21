@@ -877,7 +877,9 @@ struct PlayerScreen: View {
     private func relancerFermetureAuto() {
         menuTask?.cancel()
         guard panel != nil else { return }
-        let duree = (panel == .audio || panel == .subtitles) ? 12_000_000_000 : 8_000_000_000
+        // Task.sleep attend un UInt64 : sans l'annotation, le ternaire de deux
+        // litteraux est deduit en Int et la compilation echoue.
+        let duree: UInt64 = (panel == .audio || panel == .subtitles) ? 12_000_000_000 : 8_000_000_000
         menuTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: duree)
             guard !Task.isCancelled, self.panel != nil else { return }
