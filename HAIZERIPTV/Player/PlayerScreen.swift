@@ -67,8 +67,26 @@ struct PlayerScreen: View {
     var onResolveFresh: () async -> [String] = { [] }
 
     @State private var panel: Panel? = nil
+    /// 2.77 (8) : liste de chaines pour le panneau transparent (film / serie).
+    var channelList: () -> [MediaItem] = { [] }
+    var onPlayChannel: (MediaItem) -> Void = { _ in }
+    /// 2.77 (8) : liste de chaines en transparence, ouverte par HAUT en film.
+    @State private var showChannelList = false
+    @State private var listItems: [MediaItem] = []
+    @State private var listIndex = 0
+    // 2.78 : selecteur a deux colonnes. 0 = categories, 1 = chaines.
+    // Gauche / droite passent d'une colonne a l'autre, haut / bas circulent
+    // dans la colonne active, OK valide.
+    @State private var colonne: Int = 1
+    @State private var catIndex: Int = 0
+    /// Toutes les chaines du direct, avant filtrage par categorie.
+    @State private var toutesChaines: [MediaItem] = []
+    @State private var listTask: Task<Void, Never>? = nil
+    /// 2.77 (7) : message bref apres un changement de piste audio / sous-titres.
+    @State private var trackToast: String? = nil
+    @State private var trackToastTask: Task<Void, Never>? = nil
     /// 4a : focus explicite sur le premier bouton du menu, et fermeture
-    /// automatique apres 8 s sans action.
+    /// automatique apres 30 s sans action.
     @FocusState private var focusMenu: MenuID?
     @State private var menuTask: Task<Void, Never>? = nil
     @State private var showKeypad = false
@@ -256,11 +274,54 @@ struct PlayerScreen: View {
         }
         guard !showKeypad else { return }
 
-        // 2.50j : fleche HAUT ouvre le menu de lecture (audio, sous-titres,
-        // format, favori). C'est le geste attendu sur une box.
-        if direction == .up {
-            model.showOSD = false
-            ouvrirMenu(.controls)
+        // --- NOUVEAU : flèche HAUT en mode live = deux colonnes cat/chaîne ---
+        if model.isLive && direction == .up {
+            if !showChannelList {
+                ouvrirListe()
+            } else {
+                deplacerListe(direction)
+            }
+            return
+        }
+
+        // --- flèche HAUT en film/series = ouvrir liste cat/chaîne transparente ---
+        if !model.isLive && direction == .up {
+            if !showChannelList {
+                ouvrirListe()
+            } else {
+                deplacerListe(direction)
+            }
+            return
+        }
+
+        // --- flèche BAS : changer piste (audio/sous-titres) ou fermer liste ---
+        if direction == .down {
+            if showChannelList {
+                fermerListe()
+            } else {
+                changerPiste(-1)
+            }
+            return
+        }
+
+        // --- Liste de chaines ouverte : HAUT/BAS la parcourent ---
+        if showChannelList {
+            deplacerListe(direction)
+            return
+        }
+
+        // 2.77 (7) : HAUT / BAS pendant la lecture (hors liste).
+        //  - direct : HAUT = piste audio precedente, BAS = suivante ;
+        //    sans piste audio multiple, ils pilotent les sous-titres.
+        //  - film / serie : HAUT ouvre la liste de chaines transparente,
+        //    BAS change de piste (audio, sinon sous-titres).
+        // Le menu complet reste accessible par OK (appui court ou long).
+        if direction == .up || direction == .down {
+            if !model.isLive, direction == .up, !channelList().isEmpty {
+                ouvrirListe()
+            } else {
+                changerPiste(direction == .up ? -1 : 1)
+            }
             return
         }
 
@@ -485,32 +546,44 @@ struct PlayerScreen: View {
     private var playbackBar: some View {
         VStack(spacing: 12) {
             if model.duration > 0 {
-                VStack(spacing: 8) {
-                    GeometryReader { geo in
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(.white.opacity(0.22)).frame(height: 8)
-                            Capsule().fill(.white)
-                                .frame(width: max(0, min(geo.size.width, geo.size.width * model.position / max(model.duration, 1))),
-                                       height: 8)
-                        }
-                    }
-                    .frame(height: 8)
-                    HStack {
+                HStack(spacing: 20) {
+                    VStack(alignment: .leading, spacing: 4) {
                         Text(timeString(model.position))
-                        Spacer()
-                        Text("-" + timeString(max(0, model.duration - model.position)))
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(.white)
+                        Text("—").font(.system(size: 12)).foregroundStyle(.white.opacity(0.5))
                     }
-                    .font(.system(size: 20, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.82))
-                    .monospacedDigit()
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color(hex: 0x7DD3FC).opacity(0.30)).frame(height: 6)
+                        Capsule().fill(Palette.amberBright)
+                            .frame(width: max(0, min(model.duration > 0 ? model.duration : 1, model.position / max(model.duration, 1)) * 280),
+                                   height: 6)
+                    }
+                    .frame(width: 280, height: 6)
+                    VStack(alignment: .trailing, spacing: 4) {
+                        Text("-" + timeString(max(0, model.duration - model.position)))
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(.white)
+                        Text("—").font(.system(size: 12)).foregroundStyle(.white.opacity(0.5))
+                    }
                 }
                 .padding(.bottom, 4)
             }
-            HStack(spacing: 26) {
-                hint("◀ ▶", "± 30 s")
-                hint("OK", model.isPlaying ? "Pause" : "Lecture")
-                hint("Maintenir OK", "Options · ★ favori")
-                hint("Menu", "Retour")
+            HStack(spacing: 24) {
+                HStack(spacing: 6) {
+                    Text("◀").font(.system(size: 16, weight: .bold)).foregroundStyle(.white.opacity(0.7))
+                    Text("▶").font(.system(size: 16, weight: .bold)).foregroundStyle(.white.opacity(0.7))
+                }
+                Text("± 30 s").font(.system(size: 17, weight: .medium)).foregroundStyle(.white.opacity(0.78))
+                Spacer()
+                HStack(spacing: 6) {
+                    Image(systemName: "speaker.wave.2").font(.system(size: 14)).foregroundStyle(.white.opacity(0.7))
+                    Text("Audio").font(.system(size: 17, weight: .medium)).foregroundStyle(.white.opacity(0.78))
+                }
+                HStack(spacing: 6) {
+                    Image(systemName: "text.bubble").font(.system(size: 14)).foregroundStyle(.white.opacity(0.7))
+                    Text("Sous-titres").font(.system(size: 17, weight: .medium)).foregroundStyle(.white.opacity(0.78))
+                }
             }
         }
     }
@@ -773,7 +846,7 @@ struct PlayerScreen: View {
     private func relancerFermetureAuto() {
         menuTask?.cancel()
         menuTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 300_000_000)
+            try? await Task.sleep(nanoseconds: 30_000_000_000)
             guard !Task.isCancelled else { return }
             self.panel = nil
         }
@@ -961,6 +1034,233 @@ struct PlayerScreen: View {
         return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%02d:%02d", m, s)
     }
 
+    // MARK: 2.77 : pistes au clavier et liste de chaines
+
+    private func montrerToast(_ texte: String) {
+        trackToast = texte
+        trackToastTask?.cancel()
+        trackToastTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            guard !Task.isCancelled else { return }
+            trackToast = nil
+        }
+    }
+
+    /// step = -1 (HAUT) ou +1 (BAS). Audio d'abord, sous-titres sinon.
+    private func changerPiste(_ step: Int) {
+        let audio = model.audioTracks
+        if audio.count > 1 {
+            let courant = audio.firstIndex(where: { $0.id == model.selectedAudioID }) ?? 0
+            let piste = audio[(courant + step + audio.count) % audio.count]
+            model.selectAudio(piste)
+            montrerToast("Audio : " + (piste.language.isEmpty ? piste.label : piste.label + " · " + piste.language))
+            return
+        }
+        // Sous-titres : « desactives » puis chaque piste, en boucle.
+        let subs = model.subtitleTracks
+        guard !subs.isEmpty else {
+            montrerToast("Une seule piste audio, aucun sous-titre")
+            return
+        }
+        var choix: [TrackChoice] = [TrackChoice(id: "off", label: "Desactives", language: "")]
+        choix += subs
+        let courant = choix.firstIndex(where: { $0.id == model.selectedSubtitleID }) ?? 0
+        let piste = choix[(courant + step + choix.count) % choix.count]
+        model.selectSubtitle(piste)
+        montrerToast(piste.id == "off" ? "Sous-titres : desactives" : "Sous-titres : " + (piste.language.isEmpty ? piste.label : piste.language))
+    }
+
+    /// 2.78 : categories du direct, deduites des chaines elles-memes.
+    /// « Toutes » reste en tete pour revenir a la liste complete.
+    private var categoriesListe: [String] {
+        var vues = Set<String>()
+        var ordre: [String] = []
+        for c in toutesChaines where !c.category.isEmpty {
+            if vues.insert(c.category).inserted { ordre.append(c.category) }
+        }
+        return ["Toutes"] + ordre.sorted()
+    }
+
+    /// Applique la categorie choisie a la colonne des chaines.
+    private func appliquerCategorie() {
+        let liste = categoriesListe
+        guard liste.indices.contains(catIndex) else { listItems = toutesChaines; return }
+        let choix = liste[catIndex]
+        listItems = choix == "Toutes" ? toutesChaines : toutesChaines.filter { $0.category == choix }
+        if listItems.isEmpty { listItems = toutesChaines }
+        listIndex = 0
+    }
+
+    private func ouvrirListe() {
+        toutesChaines = channelList()
+        listItems = toutesChaines
+        // On se place sur la categorie de la chaine regardee, et sur la chaine.
+        let cats = categoriesListe
+        if let c = cats.firstIndex(of: item.category), c > 0 { catIndex = c } else { catIndex = 0 }
+        appliquerCategorie()
+        listIndex = max(0, listItems.firstIndex(where: { $0.id == item.id }) ?? 0)
+        colonne = 1
+        model.showOSD = false
+        showChannelList = true
+        relancerFermetureListe()
+    }
+
+    private func fermerListe() {
+        listTask?.cancel()
+        showChannelList = false
+    }
+
+    private func deplacerListe(_ direction: MoveCommandDirection) {
+        guard !toutesChaines.isEmpty else { fermerListe(); return }
+        switch direction {
+        case .left:
+            colonne = 0
+        case .right:
+            colonne = 1
+        case .up:
+            if colonne == 0 {
+                catIndex = max(0, catIndex - 1)
+                appliquerCategorie()
+            } else {
+                listIndex = max(0, listIndex - 1)
+            }
+        case .down:
+            if colonne == 0 {
+                catIndex = min(categoriesListe.count - 1, catIndex + 1)
+                appliquerCategorie()
+            } else {
+                listIndex = min(listItems.count - 1, listIndex + 1)
+            }
+        default:
+            break
+        }
+        relancerFermetureListe()
+    }
+
+    private func validerListe() {
+        // 2.78 : OK sur une categorie ne lance rien : cela passe la main a la
+        // colonne des chaines, comme sur les grosses applications IPTV.
+        if colonne == 0 {
+            colonne = 1
+            relancerFermetureListe()
+            return
+        }
+        guard listItems.indices.contains(listIndex) else { fermerListe(); return }
+        let cible = listItems[listIndex]
+        fermerListe()
+        if cible.id != item.id { onPlayChannel(cible) }
+    }
+
+    private func relancerFermetureListe() {
+        listTask?.cancel()
+        listTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 8_000_000_000)
+            guard !Task.isCancelled else { return }
+            showChannelList = false
+        }
+    }
+
+    /// Fenetre de 9 chaines centree sur la selection.
+    private var fenetreListe: [(offset: Int, element: MediaItem)] {
+        guard !listItems.isEmpty else { return [] }
+        let debut = max(0, min(listIndex - 4, listItems.count - 9))
+        let fin = min(listItems.count, debut + 9)
+        return Array(listItems.enumerated()).filter { $0.offset >= debut && $0.offset < fin }
+    }
+
+    private var channelListOverlay: some View {
+        HStack(alignment: .top, spacing: 18) {
+            Spacer(minLength: 0)
+
+            // Colonne 1 : categories. Fond translucide, on voit la chaine
+            // derriere, comme sur les grosses applications IPTV.
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Categories")
+                    .font(.system(size: 22, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.9))
+                    .padding(.bottom, 4)
+                ForEach(Array(categoriesListe.enumerated()), id: \.offset) { idx, nom in
+                    let choisi = idx == catIndex
+                    let focus = choisi && colonne == 0
+                    Text(nom)
+                        .font(.system(size: 20, weight: focus ? .bold : .regular))
+                        .foregroundStyle(focus ? Color.black : .white.opacity(0.92))
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 12).padding(.vertical, 8)
+                        .background(focus ? Palette.amberBright.opacity(0.95)
+                                          : Color.white.opacity(choisi ? 0.14 : 0.04),
+                                    in: RoundedRectangle(cornerRadius: 10))
+                }
+            }
+            .padding(16)
+            .frame(width: 300, alignment: .leading)
+            .background(.black.opacity(0.40), in: RoundedRectangle(cornerRadius: 20))
+            .overlay(RoundedRectangle(cornerRadius: 20).stroke(.white.opacity(0.10), lineWidth: 1))
+
+            // Colonne 2 : chaines de la categorie choisie.
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Chaines")
+                    .font(.system(size: 26, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.9))
+                    .padding(.bottom, 6)
+                ForEach(fenetreListe, id: \.element.id) { entry in
+                    let actif = entry.offset == listIndex
+                    HStack(spacing: 12) {
+                        Text(entry.element.name)
+                            .font(.system(size: 24, weight: actif ? .bold : .regular))
+                            .foregroundStyle(actif ? Color.black : .white)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                        if entry.element.id == item.id {
+                            Image(systemName: "play.fill").font(.system(size: 16))
+                                .foregroundStyle(actif ? Color.black : Palette.amberBright)
+                        }
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    .background(actif ? Palette.amberBright.opacity(0.92) : Color.white.opacity(0.06),
+                                in: RoundedRectangle(cornerRadius: 12))
+                }
+                Text("GAUCHE / DROITE : colonne · HAUT / BAS : defiler · OK : regarder · Menu : fermer")
+                    .font(.system(size: 15))
+                    .foregroundStyle(.white.opacity(0.55))
+                    .padding(.top, 8)
+            }
+            .padding(24)
+            .frame(width: 480)
+            .background(.black.opacity(0.42), in: RoundedRectangle(cornerRadius: 22))
+            .overlay(RoundedRectangle(cornerRadius: 22).stroke(.white.opacity(0.12), lineWidth: 1))
+            .padding(.trailing, 48)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// Barre discrete en bas de l'image (film / serie) : etat audio et
+    /// sous-titres, visible meme quand le bandeau complet est masque.
+    private var persistentBar: some View {
+        HStack(spacing: 22) {
+            HStack(spacing: 8) {
+                Image(systemName: "speaker.wave.2").font(.system(size: 18))
+                Text(audioLabel).font(.system(size: 20, weight: .medium))
+            }
+            HStack(spacing: 8) {
+                Image(systemName: "captions.bubble").font(.system(size: 18))
+                Text(sousTitreLabel).font(.system(size: 20, weight: .medium))
+            }
+        }
+        .foregroundStyle(.white.opacity(0.85))
+        .padding(.horizontal, 26).padding(.vertical, 12)
+        .background(.black.opacity(0.45), in: Capsule())
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        .padding(.bottom, 28)
+    }
+
+    private func horodatage(_ secondes: Double) -> String {
+        let t = Int(max(0, secondes))
+        let h = t / 3600, m = (t % 3600) / 60, s = t % 60
+        return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%02d:%02d", m, s)
+    }
+
     private func startPlayback() {
         // Les en-têtes du portail doivent être posés avant la création de
         // l'élément à lire, sinon le lecteur part avec l'agent d'Apple.
@@ -1011,7 +1311,6 @@ struct PlayerScreen: View {
         epgNext = item.nextProgram
         epgStart = item.epgStart
         epgEnd = item.epgEnd
-        try? await Task.sleep(nanoseconds: 300_000_000)
         guard !Task.isCancelled else { return }
         guard let source = SettingsStoreRef.source(for: item.sourceID) else {
             await Diagnostics.shared.epg("source \(item.sourceID) introuvable")
@@ -1024,19 +1323,36 @@ struct PlayerScreen: View {
             // ou get_short_epg repond vide.
             let info = await EpgStore.maintenant(source: source, canal: channelID)
             guard !Task.isCancelled else { return }
-            guard !info.courant.isEmpty else { return }
-            epgCurrent = info.courant
-            epgNext = info.suivant
-            epgStart = info.debut
-            epgEnd = info.fin
+            // Garde TOUJOURS les valeurs courantes si la requete repond,
+            // meme si "courant" est vide : on ne doit pas garder d'anciennes
+            // valeurs indéfiniment si le portail ne renvoie rien.
+            if !info.courant.isEmpty {
+                epgCurrent = info.courant
+            }
+            if !info.suivant.isEmpty {
+                epgNext = info.suivant
+            }
+            if info.debut != nil {
+                epgStart = info.debut
+            }
+            if info.fin != nil {
+                epgEnd = info.fin
+            }
         } else if source.kind == .xtream, item.xtreamID > 0 {
             let info = await XtreamService(source: source).epg(streamID: item.xtreamID)
             guard !Task.isCancelled else { return }
-            guard !info.current.isEmpty else { return }
-            epgCurrent = info.current
-            epgNext = info.next
-            epgStart = info.start
-            epgEnd = info.end
+            if !info.current.isEmpty {
+                epgCurrent = info.current
+            }
+            if !info.next.isEmpty {
+                epgNext = info.next
+            }
+            if info.start != nil {
+                epgStart = info.start
+            }
+            if info.end != nil {
+                epgEnd = info.end
+            }
         }
     }
     private func saveProgress() {
