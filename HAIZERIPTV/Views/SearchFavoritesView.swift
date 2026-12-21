@@ -12,6 +12,7 @@ struct SearchView: View {
 
     @State private var query: String = ""
     @State private var favoritesOnly = false
+    @FocusState private var isSearchFieldFocused: Bool
 
     private var results: [MediaItem] {
         model.search(query, favoritesOnly: favoritesOnly, library: library)
@@ -29,6 +30,7 @@ struct SearchView: View {
                         TextField("Nom d'une chaîne, d'un film, d'une série ou d'une catégorie", text: $query)
                             .font(.system(size: 26))
                             .textFieldStyle(.plain)
+                            .focused($isSearchFieldFocused)
                     }
                     .padding(.horizontal, 22).padding(.vertical, 16)
                     .background(Palette.card, in: RoundedRectangle(cornerRadius: 14))

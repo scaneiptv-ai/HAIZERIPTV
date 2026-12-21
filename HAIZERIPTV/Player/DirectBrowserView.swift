@@ -229,8 +229,8 @@ struct DirectBrowserView: View {
             .frame(height: hauteurListe, alignment: .top)
             .clipped()
             // Glissement doux de la fenêtre d'un cran à chaque flèche.
-            .animation(.easeOut(duration: 0.09), value: catIndex)
-            .animation(.easeOut(duration: 0.09), value: colonne)
+            .animation(.easeOut(duration: 0.05), value: catIndex)
+            .animation(.easeOut(duration: 0.05), value: colonne)
         }
         .frame(height: hauteurListe + hauteurEntete + ecartEnteteListe, alignment: .top)
     }
@@ -285,8 +285,8 @@ struct DirectBrowserView: View {
                 .clipped()
                 // Glissement doux de la fenêtre d'un cran à chaque flèche ;
                 // l'animation ne touche que les lignes ajoutées/retirées.
-                .animation(.easeOut(duration: 0.09), value: chanIndex)
-                .animation(.easeOut(duration: 0.09), value: colonne)
+                .animation(.easeOut(duration: 0.05), value: chanIndex)
+                .animation(.easeOut(duration: 0.05), value: colonne)
             }
         }
         .frame(height: hauteurListe + hauteurEntete + ecartEnteteListe, alignment: .top)
