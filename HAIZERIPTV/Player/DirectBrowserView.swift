@@ -9,11 +9,25 @@ struct BrowseCategorie: Identifiable, Hashable {
 
 /// Sélecteur à deux colonnes du direct : catégories à gauche, chaînes à droite.
 ///
-/// Particularité importante : le panneau garde LUI-MÊME le focus et traite les
-/// quatre flèches. Aucun bouton natif n'intercepte les touches, donc :
+/// 2.83 : deux changements par rapport à 2.81.
+///
+/// 1. **Panneau au lieu du plein écran** : les deux colonnes sont posées dans
+///    un panneau sombre arrondi à droite (~60 % de la largeur), le direct
+///    reste visible à gauche.
+///
+/// 2. **Fenêtres de lignes au lieu d'un ScrollView** : seules 10 catégories et
+///    9 chaînes sont rendues à la fois ; la ligne sélectionnée reste au
+///    centre et la fenêtre glisse d'un cran à chaque flèche. Avec un
+///    `ScrollView`/`scrollTo` sur une liste paresseuse de 12 000 chaînes,
+///    chaque pas de HAUT/BAS relançait la mise en page et tout en bas de la
+///    colonne devenait très lent. Ici chaque appui ne redessine que ~20
+///    lignes : le défilement reste instantané jusqu'à la dernière chaîne.
+///
+/// Le panneau garde LUI-MÊME le focus et traite les quatre flèches. Aucun
+/// bouton natif n'intercepte les touches, donc :
 ///   • GAUCHE / DROITE passent toujours d'une colonne à l'autre ;
 ///   • HAUT / BAS défilent dans la colonne active, sans attendre le moteur de
-///     focus de tvOS (c'était la cause du blocage dans la colonne des chaînes) ;
+///     focus de tvOS ;
 ///   • OK valide la ligne en surbrillance.
 ///
 /// Les listes sont indexées par catégorie une seule fois à l'ouverture : le
@@ -37,6 +51,27 @@ struct DirectBrowserView: View {
     @FocusState private var focused: Bool
 
     private enum Colonne { case categories, chaines }
+
+    // MARK: Géométrie du panneau (écran tvOS 1920 x 1080)
+
+    private let panneauLargeur: CGFloat = 1160
+    private let panneauHauteur: CGFloat = 880
+    private let largeurCategories: CGFloat = 350
+    private let margeInterieure: CGFloat = 26
+    private let hauteurEntete: CGFloat = 38
+    private let ecartEnteteListe: CGFloat = 10
+
+    private let hauteurCategorie: CGFloat = 54
+    private let ecartCategorie: CGFloat = 6
+    private let rangeesCategories = 10
+
+    private let hauteurChaine: CGFloat = 78
+    private let ecartChaine: CGFloat = 8
+    private let rangeesChaines = 9
+
+    private var hauteurListe: CGFloat {
+        panneauHauteur - 2 * margeInterieure - hauteurEntete - ecartEnteteListe
+    }
 
     init(currentID: String,
          currentCategory: String,
@@ -67,25 +102,30 @@ struct DirectBrowserView: View {
     }
 
     var body: some View {
-        ZStack {
-            // Voile dégradé : lisible sans masquer complètement le direct.
-            LinearGradient(colors: [.black.opacity(0.68), .black.opacity(0.30), .black.opacity(0.74)],
-                           startPoint: .top, endPoint: .bottom)
-                .ignoresSafeArea()
-
-            HStack(alignment: .top, spacing: 36) {
+        ZStack(alignment: .trailing) {
+            HStack(alignment: .top, spacing: 24) {
                 colonneCategories
-                    .frame(width: 480)
+                    .frame(width: largeurCategories)
                 colonneChaines
                     .frame(maxWidth: .infinity)
             }
-            .padding(.horizontal, 68)
-            .padding(.top, 56)
-            .padding(.bottom, 44)
+            .padding(margeInterieure)
+            .frame(width: panneauLargeur, height: panneauHauteur, alignment: .topLeading)
+            .background(
+                RoundedRectangle(cornerRadius: 26)
+                    .fill(Color.black.opacity(0.82))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 26)
+                    .stroke(Color.white.opacity(0.12), lineWidth: 1)
+            )
+            .padding(.trailing, 64)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
         .contentShape(Rectangle())
         .focusable()
         .focused($focused)
+        .focusEffectDisabled()
         .onAppear {
             // Le panneau prend le focus immédiatement : les flèches lui
             // arrivent directement, sans passer par le moteur de focus tvOS.
@@ -155,33 +195,38 @@ struct DirectBrowserView: View {
         chanIndex = 0
     }
 
+    // MARK: Fenêtres visibles (la sélection reste au centre)
+
+    private var fenetreCategories: Range<Int> {
+        let total = categories.count
+        guard total > rangeesCategories else { return 0..<total }
+        let depart = min(max(0, catIndex - rangeesCategories / 2), total - rangeesCategories)
+        return depart..<(depart + rangeesCategories)
+    }
+
+    private var fenetreChaines: Range<Int> {
+        let total = chaines.count
+        guard total > rangeesChaines else { return 0..<total }
+        let depart = min(max(0, chanIndex - rangeesChaines / 2), total - rangeesChaines)
+        return depart..<(depart + rangeesChaines)
+    }
+
     // MARK: Colonnes
 
     private var colonneCategories: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: ecartEnteteListe) {
             entete("square.grid.2x2.fill", "CATÉGORIES", detail: nil, nombre: nil)
 
-            ScrollViewReader { proxy in
-                ScrollView(.vertical, showsIndicators: false) {
-                    LazyVStack(alignment: .leading, spacing: 6) {
-                        ForEach(categories.indices, id: \.self) { index in
-                            ligneCategorie(index)
-                                .id(categories[index].id)
-                        }
-                    }
-                    .padding(.vertical, 4)
+            VStack(alignment: .leading, spacing: ecartCategorie) {
+                ForEach(Array(fenetreCategories), id: \.self) { index in
+                    ligneCategorie(index)
                 }
-                .onChange(of: catIndex) { _, index in
-                    guard categories.indices.contains(index) else { return }
-                    proxy.scrollTo(categories[index].id, anchor: .center)
-                }
-                .onAppear {
-                    guard categories.indices.contains(catIndex) else { return }
-                    let cible = categories[catIndex].id
-                    DispatchQueue.main.async { proxy.scrollTo(cible, anchor: .center) }
-                }
+                Spacer(minLength: 0)
             }
+            .frame(height: hauteurListe, alignment: .top)
+            .clipped()
         }
+        .frame(height: hauteurListe + hauteurEntete + ecartEnteteListe, alignment: .top)
     }
 
     private func ligneCategorie(_ index: Int) -> some View {
@@ -190,20 +235,20 @@ struct DirectBrowserView: View {
         let active = selectionnee && colonne == .categories
         return HStack(spacing: 10) {
             Text(categorie.label)
-                .font(.system(size: 25, weight: active ? .bold : .medium))
+                .font(.system(size: 23, weight: active ? .bold : .medium))
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
             Spacer(minLength: 6)
             if let compte = categorie.count, compte > 0 {
                 Text("\(compte)")
-                    .font(.system(size: 19, weight: .semibold))
+                    .font(.system(size: 18, weight: .semibold))
                     .monospacedDigit()
                     .opacity(active ? 0.9 : 0.65)
             }
         }
         .foregroundStyle(.white.opacity(active ? 1 : (selectionnee ? 0.9 : 0.72)))
-        .padding(.horizontal, 16)
-        .padding(.vertical, 13)
+        .padding(.horizontal, 14)
+        .frame(height: hauteurCategorie)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 12)
@@ -213,7 +258,7 @@ struct DirectBrowserView: View {
     }
 
     private var colonneChaines: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: ecartEnteteListe) {
             entete("tv.fill", "CHAÎNES", detail: libelleCategorieActive, nombre: chaines.count)
 
             if chaines.isEmpty {
@@ -224,37 +269,17 @@ struct DirectBrowserView: View {
                     .padding(.leading, 12)
                 Spacer(minLength: 0)
             } else {
-                ScrollViewReader { proxy in
-                    ScrollView(.vertical, showsIndicators: false) {
-                        LazyVStack(alignment: .leading, spacing: 6) {
-                            ForEach(chaines.indices, id: \.self) { index in
-                                ligneChaine(index)
-                                    .id(chaines[index].id)
-                            }
-                        }
-                        .padding(.vertical, 4)
+                VStack(alignment: .leading, spacing: ecartChaine) {
+                    ForEach(Array(fenetreChaines), id: \.self) { index in
+                        ligneChaine(index)
                     }
-                    .onChange(of: chanIndex) { _, index in
-                        guard chaines.indices.contains(index) else { return }
-                        proxy.scrollTo(chaines[index].id, anchor: .center)
-                    }
-                    .onChange(of: categorieActive) { _, _ in
-                        // Nouvelle catégorie : on repart du haut de la liste.
-                        DispatchQueue.main.async {
-                            guard let premiere = chaines.first else { return }
-                            proxy.scrollTo(premiere.id, anchor: .top)
-                        }
-                    }
-                    .onAppear {
-                        let cible = chaines.indices.contains(chanIndex) ? chaines[chanIndex].id : chaines.first?.id
-                        DispatchQueue.main.async {
-                            guard let cible else { return }
-                            proxy.scrollTo(cible, anchor: .center)
-                        }
-                    }
+                    Spacer(minLength: 0)
                 }
+                .frame(height: hauteurListe, alignment: .top)
+                .clipped()
             }
         }
+        .frame(height: hauteurListe + hauteurEntete + ecartEnteteListe, alignment: .top)
     }
 
     private func ligneChaine(_ index: Int) -> some View {
@@ -297,13 +322,14 @@ struct DirectBrowserView: View {
             }
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 10)
+        .frame(height: hauteurChaine)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 12)
                 .fill(active ? Color.white.opacity(0.30)
                              : (selectionnee ? Color.white.opacity(0.13) : Color.clear))
         )
+        .clipped()
     }
 
     private var libelleCategorieActive: String {
@@ -332,5 +358,6 @@ struct DirectBrowserView: View {
         }
         .foregroundStyle(.white.opacity(0.88))
         .padding(.horizontal, 6)
+        .frame(height: hauteurEntete)
     }
 }
