@@ -166,6 +166,7 @@ struct RootView: View {
                 model: player,
                 settings: settings,
                 library: library,
+                app: model,
                 item: req.item,
                 urls: req.urls,
                 resumeAt: req.resumeAt,
@@ -176,6 +177,7 @@ struct RootView: View {
                 onNextChannel: { zap(reverse: false) },
                 onLastChannel: { zapToLast() },
                 onJumpToNumber: { jump(to: $0) },
+                onSelectChannel: { play($0) },
                 onResolveFresh: { await freshURLs() }
             )
             .ignoresSafeArea()
@@ -191,7 +193,7 @@ struct RootView: View {
             SettingsStoreRef.current = settings
             model.log = log
             player.log = log
-            log.info("APP", "Demarrage HAIZER IPTV+ 2.73 (build 72) - direct 1 requete, VOD par pages, recherche portail - diagnostic a l'ecran - tvOS AVPlayer + libVLC")
+            log.info("APP", "Demarrage HAIZER IPTV+ 2.79 (build 77) - direct 1 requete, VOD par pages, recherche portail - diagnostic a l'ecran - tvOS AVPlayer + libVLC")
             Diagnostics.shared.uiReady()
             await model.load(source: settings.activeSource, settings: settings.settings, startup: true)
             guard !didLaunch else { return }

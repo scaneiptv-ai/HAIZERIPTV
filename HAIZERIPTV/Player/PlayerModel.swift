@@ -803,7 +803,9 @@ final class PlayerModel: ObservableObject {
 
     private func loadTracks(from item: AVPlayerItem) {
         var audio: [TrackChoice] = [TrackChoice(id: "auto", label: "Automatique", language: "")]
-        var subs: [TrackChoice] = [TrackChoice(id: "off", label: "Désactivés", language: "")]
+        // Pas de ligne « off » ici : le panneau Sous-titres ajoute lui-meme
+        // « Desactives » en tete. En mettre une deuxieme creait un doublon.
+        var subs: [TrackChoice] = []
 
         if let group = item.asset.mediaSelectionGroup(forMediaCharacteristic: .audible) {
             for option in group.options {
