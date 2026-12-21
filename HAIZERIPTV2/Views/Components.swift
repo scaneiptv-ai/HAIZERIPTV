@@ -175,7 +175,7 @@ struct Poster: View {
     var height: CGFloat = 340
 
     var body: some View {
-        ZStack {
+        ZStack(alignment: .bottom) {
             RoundedRectangle(cornerRadius: 14).fill(Palette.glass)
             if !url.isEmpty {
                 RemoteImage(url: url, contentMode: .fill)
@@ -183,20 +183,26 @@ struct Poster: View {
             } else {
                 fallback
             }
+            // Bandeau sombre en bas pour le titre
+            VStack {
+                Spacer()
+                Rectangle()
+                    .fill(LinearGradient(colors: [Color.black.opacity(0.8), Color.black.opacity(0.0)],
+                                         startPoint: .bottom, endPoint: .top))
+                    .frame(height: 60)
+                HStack {
+                    Text(name)
+                        .font(.system(size: 22, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 12)
+                }
+                .frame(height: 50)
+            }
         }
         .frame(width: width, height: height)
         .clipped()
-    }
-
-    private var fallback: some View {
-        VStack(spacing: 8) {
-            Image(systemName: "film").font(.system(size: 34)).foregroundStyle(Palette.textMuted)
-            Text(name).font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(Palette.textSecondary)
-                .multilineTextAlignment(.center)
-                .lineLimit(2)
-                .padding(.horizontal, 10)
-        }
     }
 }
 

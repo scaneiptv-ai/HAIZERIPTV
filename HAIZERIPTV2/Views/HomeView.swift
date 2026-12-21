@@ -169,10 +169,10 @@ struct HomeHubView: View {
             .clipShape(RoundedRectangle(cornerRadius: 16))
             .overlay(
                 RoundedRectangle(cornerRadius: 16)
-                    .strokeBorder(Color.white.opacity(isFocused ? 1.0 : 0.22),
-                                  lineWidth: isFocused ? 5 : 1)
+                    .strokeBorder(Color.white.opacity(isFocused ? 1.0 : 0.18),
+                                  lineWidth: isFocused ? 3 : 1)
             )
-            .animation(.easeOut(duration: 0.10), value: isFocused)
+            .animation(.easeOut(duration: 0.08), value: isFocused)
         }
         .buttonStyle(.plain)
         .focused($focusedTile, equals: tile.id)

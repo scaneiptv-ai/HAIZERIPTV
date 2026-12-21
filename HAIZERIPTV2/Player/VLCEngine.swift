@@ -33,10 +33,10 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     /// C2 : aucun tampon ne compte avant la premiere image.
     static var premierJeu = false
 
-    static private(set) var liveCaching = 700
+    static private(set) var liveCaching = 500
     private static var tampons: [Date] = []
     /// D6 : raison du dernier changement de palier.
-    static private(set) var raison = "depart 3000 ms"
+    static private(set) var raison = "depart 500 ms"
 
     /// 2.50 : nombre de blocages reels du direct (position figee alors que
     /// VLC se croit en lecture). Le modele s'en sert pour relancer.

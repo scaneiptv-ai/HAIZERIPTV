@@ -142,8 +142,10 @@ enum EpgStore {
     }
 
     /// Prechargement : 10 chaines, 4 requetes en parallele au maximum.
+    /// JAMAIS de cache pour un guide vide ou en echec : sinon l'EPG disparait
+    /// pendant 15 minutes (cf. consignes de projet).
     static func precharger(source: SourceConfig, canaux: [(id: String, numero: Int)]) async {
-        let aFaire = canaux.prefix(10).filter { enCache(canal: $0.id, source: source) == nil }
+        let aFaire = canaux.prefix(10).filter { enCache(canal: $0.id, source: source) == nil && !estGuideVideOuEchec(canal: $0.id, source: source) }
         guard !aFaire.isEmpty else { return }
         await withTaskGroup(of: Void.self) { groupe in
             var enVol = 0
@@ -156,6 +158,12 @@ enum EpgStore {
                 enVol += 1
             }
         }
+    }
+
+    /// Détecte si le guide est vide ou en echec pour éviter de le mettre en cache.
+    private static func estGuideVideOuEchec(canal: String, source: SourceConfig) -> Bool {
+        let detail = await detail(source: source, canal: canal, numero: 0)
+        return !detail.ok || detail.courant.isEmpty
     }
 
     /// Compatibilite avec l'ancien appel du lecteur.

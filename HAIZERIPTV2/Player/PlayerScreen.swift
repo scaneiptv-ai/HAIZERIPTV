@@ -485,32 +485,44 @@ struct PlayerScreen: View {
     private var playbackBar: some View {
         VStack(spacing: 12) {
             if model.duration > 0 {
-                VStack(spacing: 8) {
-                    GeometryReader { geo in
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(.white.opacity(0.22)).frame(height: 8)
-                            Capsule().fill(.white)
-                                .frame(width: max(0, min(geo.size.width, geo.size.width * model.position / max(model.duration, 1))),
-                                       height: 8)
-                        }
-                    }
-                    .frame(height: 8)
-                    HStack {
+                HStack(spacing: 20) {
+                    VStack(alignment: .leading, spacing: 4) {
                         Text(timeString(model.position))
-                        Spacer()
-                        Text("-" + timeString(max(0, model.duration - model.position)))
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(.white)
+                        Text("—").font(.system(size: 12)).foregroundStyle(.white.opacity(0.5))
                     }
-                    .font(.system(size: 20, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.82))
-                    .monospacedDigit()
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color(hex: 0x7DD3FC).opacity(0.30)).frame(height: 6)
+                        Capsule().fill(Palette.amberBright)
+                            .frame(width: max(0, min(model.duration > 0 ? model.duration : 1, model.position / max(model.duration, 1)) * 280),
+                                   height: 6)
+                    }
+                    .frame(width: 280, height: 6)
+                    VStack(alignment: .trailing, spacing: 4) {
+                        Text("-" + timeString(max(0, model.duration - model.position)))
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(.white)
+                        Text("—").font(.system(size: 12)).foregroundStyle(.white.opacity(0.5))
+                    }
                 }
                 .padding(.bottom, 4)
             }
-            HStack(spacing: 26) {
-                hint("◀ ▶", "± 30 s")
-                hint("OK", model.isPlaying ? "Pause" : "Lecture")
-                hint("Maintenir OK", "Options · ★ favori")
-                hint("Menu", "Retour")
+            HStack(spacing: 24) {
+                HStack(spacing: 6) {
+                    Text("◀").font(.system(size: 16, weight: .bold)).foregroundStyle(.white.opacity(0.7))
+                    Text("▶").font(.system(size: 16, weight: .bold)).foregroundStyle(.white.opacity(0.7))
+                }
+                Text("± 30 s").font(.system(size: 17, weight: .medium)).foregroundStyle(.white.opacity(0.78))
+                Spacer()
+                HStack(spacing: 6) {
+                    Image(systemName: "speaker.wave.2").font(.system(size: 14)).foregroundStyle(.white.opacity(0.7))
+                    Text("Audio").font(.system(size: 17, weight: .medium)).foregroundStyle(.white.opacity(0.78))
+                }
+                HStack(spacing: 6) {
+                    Image(systemName: "text.bubble").font(.system(size: 14)).foregroundStyle(.white.opacity(0.7))
+                    Text("Sous-titres").font(.system(size: 17, weight: .medium)).foregroundStyle(.white.opacity(0.78))
+                }
             }
         }
     }
