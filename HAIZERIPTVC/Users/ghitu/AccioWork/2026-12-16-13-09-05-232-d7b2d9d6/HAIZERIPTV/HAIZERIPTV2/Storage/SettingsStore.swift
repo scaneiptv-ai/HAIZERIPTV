@@ -1,0 +1,168 @@
+import Foundation
+import SwiftUI
+
+// MARK: - Réglages persistés
+
+struct AppSettings: Codable {
+    var sources: [SourceConfig] = []
+    var mapping: [String: RemoteAction] = RemoteButton.defaultMapping
+
+    // Flux
+    var useHLS: Bool = true
+    var autoFailover: Bool = true
+
+    // Affichage
+    var showLogos: Bool = true
+    var osdDuration: Double = 4
+    var sortMode: ChannelSortMode = .original
+    var tvRadio: TvRadioFilter = .all
+    var showEPG: Bool = true
+
+    // Confort
+    var nightMode: Bool = false
+    var sleepTimer: SleepTimer = .off
+    var adultFilter: Bool = false
+
+    // Télécommande
+    var swapUpDown: Bool = false
+
+    // Reprise
+    var resumePlayback: Bool = true
+    var startLastChannel: Bool = true
+    var lastChannelID: String?
+    var lastSourceID: UUID?
+}
+
+@MainActor
+final class SettingsStore: ObservableObject {
+
+    private static let storageKey = "haizer.settings.v2"
+    private static let legacyKey = "haizer.settings.v1"
+
+    @Published var settings: AppSettings {
+        didSet { persist() }
+    }
+
+    init() {
+        if let data = UserDefaults.standard.data(forKey: Self.storageKey),
+           let decoded = try? JSONDecoder().decode(AppSettings.self, from: data) {
+            settings = decoded
+        } else if let legacy = UserDefaults.standard.data(forKey: Self.legacyKey),
+                  let old = try? JSONDecoder().decode(LegacySettings.self, from: legacy) {
+            var migrated = AppSettings()
+            migrated.sources = old.sources
+            migrated.mapping = old.mapping
+            migrated.useHLS = old.useHLS
+            migrated.showLogos = old.showLogos
+            migrated.osdDuration = old.osdDuration
+            migrated.swapUpDown = old.swapUpDown
+            migrated.startLastChannel = old.startLastChannel
+            migrated.lastChannelID = old.lastChannelID
+            migrated.lastSourceID = old.lastSourceID
+            settings = migrated
+        } else {
+            settings = AppSettings()
+        }
+    }
+
+    private func persist() {
+        guard let data = try? JSONEncoder().encode(settings) else { return }
+        UserDefaults.standard.set(data, forKey: Self.storageKey)
+    }
+
+    // MARK: Sources
+
+    var sources: [SourceConfig] { settings.sources }
+
+    var activeSource: SourceConfig? {
+        settings.sources.first { $0.id == settings.lastSourceID }
+            ?? settings.sources.first { $0.isActive }
+            ?? settings.sources.first
+    }
+
+    func upsert(_ source: SourceConfig) {
+        if let index = settings.sources.firstIndex(where: { $0.id == source.id }) {
+            settings.sources[index] = source
+        } else {
+            settings.sources.append(source)
+        }
+    }
+
+    func deleteSource(_ id: UUID) {
+        settings.sources.removeAll { $0.id == id }
+        // Le catalogue écrit sur le disque suit la playlist : sans cela un
+        // fichier orphelin resterait pour toujours dans l'application.
+        CatalogCache.remove(for: id)
+        if settings.lastSourceID == id { settings.lastSourceID = settings.sources.first?.id }
+    }
+
+    func source(withID id: UUID?) -> SourceConfig? {
+        guard let id else { return nil }
+        return settings.sources.first { $0.id == id }
+    }
+
+    func activate(_ source: SourceConfig) {
+        for index in settings.sources.indices {
+            settings.sources[index].isActive = (settings.sources[index].id == source.id)
+        }
+        settings.lastSourceID = source.id
+    }
+
+    // MARK: Télécommande
+
+    func action(for button: RemoteButton) -> RemoteAction {
+        if settings.swapUpDown {
+            if button == .up { return settings.mapping[RemoteButton.down.rawValue] ?? .none }
+            if button == .down { return settings.mapping[RemoteButton.up.rawValue] ?? .none }
+        }
+        return settings.mapping[button.rawValue] ?? .none
+    }
+
+    func setAction(_ action: RemoteAction, for button: RemoteButton) {
+        settings.mapping[button.rawValue] = action
+    }
+
+    func resetMapping() {
+        settings.mapping = RemoteButton.defaultMapping
+    }
+
+    // MARK: Reprise
+
+    func remember(source: SourceConfig, itemID: String) {
+        settings.lastSourceID = source.id
+        settings.lastChannelID = itemID
+    }
+}
+
+// MARK: - Ancien format (migration)
+
+private struct LegacySettings: Codable {
+    var sources: [SourceConfig] = []
+    var mapping: [String: RemoteAction] = RemoteButton.defaultMapping
+    var useHLS: Bool = true
+    var showLogos: Bool = true
+    var osdDuration: Double = 4
+    var swapUpDown: Bool = false
+    var startLastChannel: Bool = true
+    var confirmMenuLong: Bool = false
+    var lastChannelID: String?
+    var lastSourceID: UUID?
+
+    private enum CodingKeys: String, CodingKey {
+        case sources, mapping, useHLS, showLogos, osdDuration, swapUpDown, startLastChannel, confirmMenuLong, lastChannelID, lastSourceID
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        sources = (try? container.decodeIfPresent([SourceConfig].self, forKey: .sources)) ?? []
+        mapping = (try? container.decodeIfPresent([String: RemoteAction].self, forKey: .mapping)) ?? RemoteButton.defaultMapping
+        useHLS = (try? container.decodeIfPresent(Bool.self, forKey: .useHLS)) ?? true
+        showLogos = (try? container.decodeIfPresent(Bool.self, forKey: .showLogos)) ?? true
+        osdDuration = (try? container.decodeIfPresent(Double.self, forKey: .osdDuration)) ?? 4
+        swapUpDown = (try? container.decodeIfPresent(Bool.self, forKey: .swapUpDown)) ?? false
+        startLastChannel = (try? container.decodeIfPresent(Bool.self, forKey: .startLastChannel)) ?? true
+        confirmMenuLong = (try? container.decodeIfPresent(Bool.self, forKey: .confirmMenuLong)) ?? false
+        lastChannelID = try? container.decodeIfPresent(String.self, forKey: .lastChannelID)
+        lastSourceID = try? container.decodeIfPresent(UUID.self, forKey: .lastSourceID)
+    }
+}

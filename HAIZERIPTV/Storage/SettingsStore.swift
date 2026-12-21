@@ -31,6 +31,17 @@ struct AppSettings: Codable {
     var startLastChannel: Bool = true
     var lastChannelID: String?
     var lastSourceID: UUID?
+
+    // Options ajoutees en 2.84 : optionnelles pour que les reglages deja
+    // enregistres sur l'Apple TV se decodent sans perdre les sources.
+    /// Saute automatiquement le debut d'un episode de serie (auto-skip intro).
+    var autoSkipIntro: Bool? = nil
+    /// Duree sautee au debut d'un episode, en secondes.
+    var introSeconds: Double? = nil
+    /// Taille de police des sous-titres externes (points).
+    var subtitleFontSize: Double? = nil
+    /// Decalage de synchronisation des sous-titres externes (secondes).
+    var subtitleDelay: Double? = nil
 }
 
 @MainActor
@@ -69,6 +80,13 @@ final class SettingsStore: ObservableObject {
         guard let data = try? JSONEncoder().encode(settings) else { return }
         UserDefaults.standard.set(data, forKey: Self.storageKey)
     }
+
+    // MARK: Options 2.84 (lecture / sous-titres)
+
+    var autoSkipIntro: Bool { settings.autoSkipIntro ?? true }
+    var introSeconds: Double { settings.introSeconds ?? 60 }
+    var subtitleFontSize: Double { settings.subtitleFontSize ?? 34 }
+    var subtitleDelay: Double { settings.subtitleDelay ?? 0 }
 
     // MARK: Sources
 

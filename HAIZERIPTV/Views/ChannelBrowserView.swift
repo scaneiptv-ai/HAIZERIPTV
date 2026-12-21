@@ -32,6 +32,19 @@ struct LiveTVView: View {
 
     @StateObject private var preview = PreviewPlayer()
     @State private var focusedItem: MediaItem? = nil
+
+    // MARK: 2.84 · favoris rapides, recherche, logos, contrôle parental
+    @ObservedObject private var parental = ParentalControl.shared
+    /// Catégorie active avant l'appui sur l'étoile « Favoris ».
+    @State private var avantFavoris: String = ""
+    @State private var showQuickSearch = false
+    @State private var showLogoPrompt = false
+    @State private var logoCible: MediaItem? = nil
+    @State private var logoValeur = ""
+    /// Catégorie / chaîne déverrouillée pour la session en cours.
+    @State private var deverrouilles: Set<String> = []
+    /// Catégorie en attente du code PIN.
+    @State private var pinCategorie: String? = nil
     /// 2.51 : guide du direct affiche dans le panneau de droite. Chaine
     /// courante uniquement, requete legere (get_short_epg&ch_id).
     @State private var epgTitre = ""
@@ -70,6 +83,8 @@ struct LiveTVView: View {
         "\(category)|\(settings.settings.sortMode.rawValue)|\(settings.settings.tvRadio.rawValue)"
             + "|\(library.data.hiddenCategories.count)|\(library.data.favorites.count)|\(model.dataVersion)"
             + "|\(library.data.hiddenItems.count)|\(library.data.pinned.count)"
+            + "|\(parental.enabled)|\(parental.lockedCategories.count)|\(parental.lockedItemNames.count)"
+            + "|\(deverrouilles.count)"
     }
 
     private var channels: [MediaItem] {
@@ -80,7 +95,9 @@ struct LiveTVView: View {
     private func computeChannels() -> [MediaItem] {
         var list = model.filtered(kind: .live, sort: settings.settings.sortMode, radio: settings.settings.tvRadio)
         // Catégories masquées et chaînes supprimées via le menu appui long.
-        list = list.filter { !library.isHidden($0.category) && !library.isItemHidden($0.id) }
+        // 2.84 : les chaînes / catégories verrouillées par code PIN sont
+        // masquées tant qu'elles ne sont pas déverrouillées pour la session.
+        list = list.filter { !library.isHidden($0.category) && !library.isItemHidden($0.id) && !estMasqueParParental($0) }
         if category == "__FAV__" {
             list = list.filter { library.isFavorite($0.id) }
         } else if !category.isEmpty {
@@ -145,6 +162,59 @@ struct LiveTVView: View {
             if showStreamInfo { streamInfoOverlay }
 
             contextMenuOverlay
+
+            // 2.84 : logo personnalisé de la chaîne ciblée.
+            if showLogoPrompt, let cible = logoCible {
+                TextPromptView(
+                    titre: "Logo personnalisé · \(cible.name)",
+                    message: "Adresse d'une image (PNG, JPG, WebP). Laisse vide pour revenir au logo du portail.",
+                    placeholder: "https://exemple.com/logo.png",
+                    valeurInitiale: logoValeur,
+                    bouton: "Enregistrer",
+                    onValider: { adresse in
+                        library.setLogoOverride(adresse, for: cible.id)
+                        showLogoPrompt = false
+                        logoCible = nil
+                        cache = computeChannels()
+                    },
+                    onAnnuler: {
+                        showLogoPrompt = false
+                        logoCible = nil
+                    }
+                )
+            }
+
+            // 2.84 : recherche rapide par nom ou numéro de chaîne.
+            if showQuickSearch {
+                QuickChannelSearchView(
+                    items: tousLesCanaux,
+                    titre: "Recherche de chaîne",
+                    onSelect: { item in
+                        showQuickSearch = false
+                        openFullScreen(item)
+                    },
+                    onClose: { showQuickSearch = false }
+                )
+            }
+
+            // 2.84 : une catégorie verrouillée demande le code PIN.
+            if let nom = pinCategorie {
+                PinPadView(
+                    titre: "Contrôle parental",
+                    sousTitre: "Entre le code PIN pour ouvrir « \(library.title(for: nom)) ».",
+                    onComplete: { code in
+                        guard parental.verify(code) else { return false }
+                        deverrouilles.insert("cat:\(nom)")
+                        pinCategorie = nil
+                        category = nom
+                        cache = computeChannels()
+                        focusedItem = cache?.first
+                        return true
+                    },
+                    onAnnuler: { pinCategorie = nil }
+                )
+                .id(nom)
+            }
         }
         .navigationTitle("")
         .onAppear {
@@ -193,11 +263,39 @@ struct LiveTVView: View {
 
             Spacer()
 
+            TVPillButton(icon: "magnifyingglass", title: "Recherche") { showQuickSearch = true }
+            TVPillButton(icon: category == "__FAV__" ? "star.fill" : "star",
+                         title: "Favoris", filled: category == "__FAV__") { basculerFavorisRapide() }
             TVPillButton(icon: "square.grid.3x3.fill", title: "Clavier TV") { showKeypad = true }
             TVPillButton(icon: "arrow.up.arrow.down", title: settings.settings.sortMode.title) { cycleSort() }
             TVPillButton(icon: "dot.radiowaves.left.and.right", title: settings.settings.tvRadio.title) { cycleRadio() }
             TVPillButton(icon: "info.circle", title: "Flux") { showStreamInfo = true }
         }
+    }
+
+    /// 2.84 : un appui sur l'étoile n'affiche QUE les favoris ; un second
+    /// appui revient à la catégorie précédente.
+    private func basculerFavorisRapide() {
+        if category == "__FAV__" {
+            category = avantFavoris == "__FAV__" ? "" : avantFavoris
+        } else {
+            avantFavoris = category
+            category = "__FAV__"
+        }
+        cache = computeChannels()
+        focusedItem = cache?.first
+    }
+
+    /// Toutes les chaînes visibles (hors catégories masquées et verrous PIN).
+    private var tousLesCanaux: [MediaItem] {
+        model.filtered(kind: .live, sort: settings.settings.sortMode, radio: settings.settings.tvRadio)
+            .filter { !library.isHidden($0.category) && !library.isItemHidden($0.id) && !estMasqueParParental($0) }
+    }
+
+    private func estMasqueParParental(_ item: MediaItem) -> Bool {
+        guard parental.enabled else { return false }
+        if deverrouilles.contains("id:\(item.id)") || deverrouilles.contains("cat:\(item.category)") { return false }
+        return parental.isLocked(item)
     }
 
     private func cycleSort() {
@@ -241,7 +339,14 @@ struct LiveTVView: View {
     private func categoryRow(_ value: String, _ label: String, _ count: Int?) -> some View {
         let isOn = category == value
         let menuEligible = !value.hasPrefix("__")
+        let verrouillee = menuEligible && parental.isCategoryLocked(value)
+            && !deverrouilles.contains("cat:\(value)")
         let row = Button {
+            // 2.84 : catégorie protégée -> code PIN avant d'ouvrir la liste.
+            if verrouillee {
+                pinCategorie = value
+                return
+            }
             category = (value == "__ALL__" ? "" : value)
             focusedItem = computeChannels().first
         } label: {
@@ -250,8 +355,13 @@ struct LiveTVView: View {
                     .font(.system(size: 27, weight: isOn ? .bold : .medium))
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
+                if verrouillee {
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 17, weight: .bold))
+                        .opacity(0.85)
+                }
                 Spacer(minLength: 6)
-                if let count, count > 0 {
+                if let count, count > 0, !verrouillee {
                     Text("\(count)")
                         .font(.system(size: 20, weight: .semibold))
                         .monospacedDigit()
@@ -339,6 +449,30 @@ struct LiveTVView: View {
             openFullScreen(item)
         })
 
+        // 2.84 : logo personnalisé choisi par l'utilisateur.
+        let logoPerso = library.logoOverride(for: item.id) != nil
+        list.append(TVMenuAction(title: logoPerso ? "Changer le logo personnalisé" : "Logo personnalisé…",
+                                 symbol: "photo") {
+            logoCible = item
+            logoValeur = library.logoOverride(for: item.id) ?? ""
+            showLogoPrompt = true
+        })
+        if logoPerso {
+            list.append(TVMenuAction(title: "Retirer le logo personnalisé", symbol: "photo.badge.minus", isDestructive: true) {
+                library.setLogoOverride(nil, for: item.id)
+                cache = computeChannels()
+            })
+        }
+
+        // 2.84 : verrouillage par code PIN.
+        let verrouillee = parental.isItemLocked(item.id)
+        list.append(TVMenuAction(title: verrouillee ? "Déverrouiller (contrôle parental)" : "Verrouiller (contrôle parental)",
+                                 symbol: verrouillee ? "lock.open" : "lock") {
+            parental.toggleItem(item)
+            cache = computeChannels()
+            if focusedItem?.id == item.id { focusedItem = nil }
+        })
+
         list.append(TVMenuAction(title: "Supprimer de la liste", symbol: "eye.slash", isDestructive: true) {
             library.hideItem(item.id)
             cache = computeChannels()
@@ -364,6 +498,14 @@ struct LiveTVView: View {
             TVMenuAction(title: "Masquer la catégorie", symbol: "eye.slash", isDestructive: true) {
                 library.toggleHidden(name)
                 if category == name { category = "" }
+                cache = computeChannels()
+                focusedItem = cache?.first
+            },
+            // 2.84 : verrouillage d'une catégorie entière par code PIN.
+            TVMenuAction(title: parental.isCategoryLocked(name) ? "Déverrouiller la catégorie" : "Verrouiller la catégorie (PIN)",
+                         symbol: parental.isCategoryLocked(name) ? "lock.open" : "lock") {
+                parental.toggleCategory(name)
+                if category == name && parental.isCategoryLocked(name) { category = "" }
                 cache = computeChannels()
                 focusedItem = cache?.first
             }
@@ -416,7 +558,7 @@ struct LiveTVView: View {
         return Button { openFullScreen(item) } label: {
             HStack(spacing: 14) {
                 if settings.settings.showLogos {
-                    MediaLogo(url: item.logo, name: item.name, size: CGSize(width: 62, height: 48))
+                    MediaLogo(url: library.logo(for: item), name: item.name, size: CGSize(width: 62, height: 48))
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 8) {
@@ -479,7 +621,7 @@ struct LiveTVView: View {
                 if preview.currentURL.isEmpty {
                     VStack(spacing: 10) {
                         if let item = current {
-                            MediaLogo(url: item.logo, name: item.name, size: CGSize(width: 150, height: 96))
+                            MediaLogo(url: library.logo(for: item), name: item.name, size: CGSize(width: 150, height: 96))
                         } else {
                             Image(systemName: "tv").font(.system(size: 46)).foregroundStyle(Palette.textMuted)
                         }

@@ -15,6 +15,21 @@ struct GeneralSettingsView: View {
     @State private var precharge: Bool = UserDefaults.standard.object(forKey: "prefetchLinks") == nil
         || UserDefaults.standard.bool(forKey: "prefetchLinks")
 
+    // MARK: 2.84 · contrôle parental
+    @ObservedObject private var parental = ParentalControl.shared
+    @State private var pinFlow: PinFlow? = nil
+
+    private enum PinFlow: String, Identifiable {
+        case creer, verifierAncien, changerNouveau, desactiver
+        var id: String { rawValue }
+    }
+
+    private var versionLabel: String {
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
+        return "\(version) (build \(build))"
+    }
+
     var body: some View {
         ZStack {
             Palette.background.ignoresSafeArea()
@@ -43,6 +58,95 @@ struct GeneralSettingsView: View {
                                 settings.settings.osdDuration = 4
                             }
                         }
+                        // 2.84 : auto-skip intro des séries.
+                        toggleRow("Sauter l'intro (séries)",
+                                  subtitle: "Démarre l'épisode après le générique d'ouverture",
+                                  isOn: settings.autoSkipIntro) {
+                            settings.settings.autoSkipIntro = !settings.autoSkipIntro
+                        }
+                        optionRow("Durée de l'intro sautée", value: "\(Int(settings.introSeconds)) s") {
+                            let values: [Double] = [15, 30, 45, 60, 90, 120]
+                            if let index = values.firstIndex(of: settings.introSeconds) {
+                                settings.settings.introSeconds = values[(index + 1) % values.count]
+                            } else {
+                                settings.settings.introSeconds = 60
+                            }
+                        }
+                    }
+
+                    section("SOUS-TITRES") {
+                        optionRow("Taille des sous-titres externes", value: "\(Int(settings.subtitleFontSize)) pt") {
+                            let values: [Double] = [24, 28, 34, 40, 48, 56]
+                            if let index = values.firstIndex(of: settings.subtitleFontSize) {
+                                settings.settings.subtitleFontSize = values[(index + 1) % values.count]
+                            } else {
+                                settings.settings.subtitleFontSize = 34
+                            }
+                        }
+                        optionRow("Décalage de synchronisation", value: decalageLabel(settings.subtitleDelay)) {
+                            let values: [Double] = [-5, -2, -1, -0.5, 0, 0.5, 1, 2, 5]
+                            if let index = values.firstIndex(of: settings.subtitleDelay) {
+                                settings.settings.subtitleDelay = values[(index + 1) % values.count]
+                            } else {
+                                settings.settings.subtitleDelay = 0
+                            }
+                        }
+                        infoRow("Sources", "Flux · OpenSubtitles · .srt / .vtt")
+                    }
+
+                    section("CONTRÔLE PARENTAL") {
+                        toggleRow("Contrôle parental",
+                                  subtitle: "Code PIN à 4 chiffres pour les chaînes et catégories verrouillées",
+                                  isOn: parental.enabled) {
+                            if parental.enabled {
+                                pinFlow = .desactiver
+                            } else if parental.hasPin {
+                                parental.enabled = true
+                            } else {
+                                pinFlow = .creer
+                            }
+                        }
+                        optionRow("Code PIN", value: parental.hasPin ? "Modifier" : "Définir") {
+                            pinFlow = parental.hasPin ? .verifierAncien : .creer
+                        }
+                        if !parental.lockedCategories.isEmpty {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("Catégories verrouillées")
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .foregroundStyle(.white.opacity(0.6))
+                                ForEach(Array(parental.lockedCategories).sorted(), id: \.self) { nom in
+                                    HStack(spacing: 12) {
+                                        Image(systemName: "lock.fill").foregroundStyle(Palette.amberBright)
+                                        Text(nom).font(.system(size: 18)).lineLimit(1)
+                                        Spacer()
+                                        Button("Déverrouiller") { parental.unlockCategory(nom) }
+                                            .buttonStyle(.card)
+                                    }
+                                    .padding(.horizontal, 22).padding(.vertical, 8)
+                                }
+                            }
+                        }
+                        if !parental.lockedItemNames.isEmpty {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("Chaînes verrouillées")
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .foregroundStyle(.white.opacity(0.6))
+                                ForEach(Array(parental.lockedItemNames.keys).sorted(by: {
+                                    (parental.lockedItemNames[$0] ?? "") < (parental.lockedItemNames[$1] ?? "")
+                                }), id: \.self) { ident in
+                                    HStack(spacing: 12) {
+                                        Image(systemName: "lock.fill").foregroundStyle(Palette.amberBright)
+                                        Text(parental.lockedItemNames[ident] ?? ident)
+                                            .font(.system(size: 18)).lineLimit(1)
+                                        Spacer()
+                                        Button("Déverrouiller") { parental.unlockItem(ident) }
+                                            .buttonStyle(.card)
+                                    }
+                                    .padding(.horizontal, 22).padding(.vertical, 8)
+                                }
+                            }
+                        }
+                        infoRow("Verrouillage", "Appui long sur une chaîne ou catégorie dans LIVE TV")
                     }
 
                     section("AFFICHAGE") {
@@ -108,7 +212,7 @@ struct GeneralSettingsView: View {
                         if let onOpenLog {
                             optionRow("Journal technique", value: "Ouvrir") { onOpenLog() }
                         }
-                        optionRow("Version", value: "2.24 (build 46)") { }
+                        optionRow("Version", value: versionLabel) { }
                     }
 
                     section("CONFORT") {
@@ -149,8 +253,76 @@ struct GeneralSettingsView: View {
                 .padding(.horizontal, 60)
                 .padding(.vertical, 40)
             }
+
+            if let flux = pinFlow {
+                pinPad(flux).id(flux)
+            }
         }
         .navigationTitle("Réglages")
+    }
+
+    // MARK: Contrôle parental (2.84)
+
+    private func decalageLabel(_ valeur: Double) -> String {
+        if abs(valeur) < 0.01 { return "0 s" }
+        let signe = valeur > 0 ? "+" : "−"
+        let absValeur = abs(valeur)
+        let texte = absValeur == absValeur.rounded()
+            ? String(format: "%.0f", absValeur)
+            : String(format: "%.1f", absValeur)
+        return "\(signe) \(texte) s"
+    }
+
+    @ViewBuilder
+    private func pinPad(_ flux: PinFlow) -> some View {
+        switch flux {
+        case .creer:
+            PinPadView(
+                titre: "Nouveau code PIN",
+                sousTitre: "Choisis 4 chiffres. Ils protégeront les chaînes verrouillées et le menu.",
+                onComplete: { code in
+                    guard parental.setPin(code) else { return false }
+                    parental.enabled = true
+                    pinFlow = nil
+                    return true
+                },
+                onAnnuler: { pinFlow = nil }
+            )
+        case .verifierAncien:
+            PinPadView(
+                titre: "Code PIN actuel",
+                sousTitre: "Entre le code existant pour le modifier.",
+                onComplete: { code in
+                    guard parental.verify(code) else { return false }
+                    pinFlow = .changerNouveau
+                    return true
+                },
+                onAnnuler: { pinFlow = nil }
+            )
+        case .changerNouveau:
+            PinPadView(
+                titre: "Nouveau code PIN",
+                sousTitre: "Choisis 4 nouveaux chiffres.",
+                onComplete: { code in
+                    guard parental.setPin(code) else { return false }
+                    pinFlow = nil
+                    return true
+                },
+                onAnnuler: { pinFlow = nil }
+            )
+        case .desactiver:
+            PinPadView(
+                titre: "Désactiver le contrôle parental",
+                sousTitre: "Entre le code PIN pour désactiver.",
+                onComplete: { code in
+                    guard parental.verify(code) else { return false }
+                    parental.enabled = false
+                    pinFlow = nil
+                    return true
+                },
+                onAnnuler: { pinFlow = nil }
+            )
+        }
     }
 
     // MARK: Composants

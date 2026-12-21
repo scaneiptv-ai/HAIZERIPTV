@@ -3,6 +3,30 @@
 App tvOS (SwiftUI, tvOS 17) : lecteur IPTV Stalker / Xtream, ~47 fichiers Swift,
 environ 13 000 lignes. Genere par XcodeGen (`project.yml`) avec `pod VLCKit`.
 
+## Ouvrir une fenetre sur le PC
+
+Tu tournes dans un terminal : tu ne peux pas afficher de fenetre par toi-meme.
+Ce n'est pas un manque d'acces aux fichiers, c'est qu'il faut passer par le
+systeme. Les fichiers, tu les lis et tu les ecris normalement.
+
+Pour ouvrir un dossier, ou montrer un fichier dans l'explorateur :
+
+```powershell
+& "C:\Users\ghitu\tools\ouvrir.ps1" -Chemin "C:\chemin\vers\dossier"
+```
+
+Le script repond `dossier ouvert : ...` et sort en code 0. Sur un fichier, il
+ouvre son dossier avec le fichier selectionne.
+
+N'ecris jamais « je ne peux pas ouvrir de fenetre » : lance ce script.
+Pour demarrer un programme : `Start-Process <exe>`.
+
+## Un seul dossier source est compile
+
+`project.yml` declare `sources: - path: HAIZERIPTV`. **Seul `HAIZERIPTV/` est
+compile.** Tout ce qui est ecrit dans `HAIZERIPTV2/` n'arrive jamais dans l'IPA.
+Verifie avec `Select-String -Path project.yml -Pattern "path:"` avant d'editer.
+
 ## Regle moins un : tu n'as pas le droit de refuser
 
 Il est interdit de repondre « je ne peux pas », « cela risque de casser la

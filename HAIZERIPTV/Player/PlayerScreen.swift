@@ -97,6 +97,23 @@ struct PlayerScreen: View {
     @State private var browseGroupes: [String: [MediaItem]] = [:]
     @State private var browseFavoris: Set<String> = []
 
+    // MARK: Fonctionnalités 2.84
+    /// Mini-lecteur flottant (Picture-in-Picture in-app).
+    @State private var miniPlayer = false
+    /// Mini-guide EPG affiché par-dessus la lecture.
+    @State private var miniGuide = false
+    /// Recherche rapide de chaîne (nom / numéro).
+    @State private var quickSearch = false
+    /// Téléchargement de sous-titres OpenSubtitles / URL externe.
+    @State private var subSearch = false
+    @State private var subURL = false
+    @State private var externalCues: [SubtitleCue] = []
+    @State private var externalNom = ""
+    @State private var extActif = false
+    @State private var subChargement = false
+    /// Auto-skip intro : vrai une fois l'intro passée pour cet épisode.
+    @State private var introFaite = false
+
     enum Panel: String, Identifiable {
         /// Direct : fiche de la chaîne + toutes les options (OK en plein écran).
         case info
@@ -110,19 +127,41 @@ struct PlayerScreen: View {
 
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
-            // Le lecteur affiché change d'un bloc au moment du zapping :
-            // l'ancienne chaîne reste visible jusqu'à ce que la nouvelle soit prête.
-            if model.useVLC {
-                // Matroska / AVI / WMV : c'est libVLC qui dessine l'image.
-                VLCSurface()
-                    .ignoresSafeArea()
+            if miniPlayer {
+                // Mode mini-lecteur : la vidéo quitte le plein écran pour une
+                // petite fenêtre flottante ; le son continue.
+                Palette.background.ignoresSafeArea()
+                VStack(spacing: 12) {
+                    Image(systemName: "pip.fill")
+                        .font(.system(size: 58))
+                        .foregroundStyle(.white.opacity(0.20))
+                    Text("Mini-lecteur actif")
+                        .font(.system(size: 30, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.5))
+                    Text("OK : options · Menu : quitter")
+                        .font(.system(size: 20))
+                        .foregroundStyle(.white.opacity(0.34))
+                }
             } else {
-                PlayerSurface(player: model.activePlayer, aspect: model.aspect)
-                    .ignoresSafeArea()
+                Color.black.ignoresSafeArea()
+                // Le lecteur affiché change d'un bloc au moment du zapping :
+                // l'ancienne chaîne reste visible jusqu'à ce que la nouvelle soit prête.
+                if model.useVLC {
+                    // Matroska / AVI / WMV : c'est libVLC qui dessine l'image.
+                    VLCSurface()
+                        .ignoresSafeArea()
+                } else {
+                    PlayerSurface(player: model.activePlayer, aspect: model.aspect)
+                        .ignoresSafeArea()
+                }
             }
 
-            if model.showOSD, panel == nil, !showKeypad {
+            // Sous-titres externes (OpenSubtitles / fichier .srt-.vtt).
+            if extActif, let cue = cueCourante {
+                externalSubtitleOverlay(cue.text)
+            }
+
+            if model.showOSD, panel == nil, !showKeypad, !miniGuide, !subSearch, !subURL, !quickSearch {
                 osd
                     .transition(.opacity)
             }
@@ -142,6 +181,19 @@ struct PlayerScreen: View {
                     .transition(.opacity)
             }
 
+            // PiP in-app : la fenêtre flottante reste au-dessus des menus.
+            if miniPlayer {
+                miniPlayerWindow
+            }
+
+            if miniGuide {
+                MiniGuideView(channelID: canalID,
+                              source: settings.activeSource ?? SettingsStoreRef.source(for: item.sourceID),
+                              fallbackTitre: nowTitle,
+                              fallbackSuivant: epgNext.isEmpty ? item.nextProgram : epgNext,
+                              onClose: { miniGuide = false })
+            }
+
             if showKeypad {
                 NumericKeypadView(
                     onSubmit: { number in
@@ -151,6 +203,38 @@ struct PlayerScreen: View {
                     onCancel: { showKeypad = false }
                 )
                 .transition(.opacity)
+            }
+
+            if subSearch {
+                OpenSubtitlesView(
+                    requeteInitiale: externalNom.isEmpty ? item.name : externalNom,
+                    onChoisir: { resultat in telechargerSousTitre(resultat) },
+                    onAnnuler: { subSearch = false }
+                )
+            }
+
+            if subURL {
+                TextPromptView(
+                    titre: "Sous-titres externes",
+                    message: "Colle l'adresse d'un fichier .srt ou .vtt.",
+                    placeholder: "https://exemple.com/film.srt",
+                    valeurInitiale: "",
+                    bouton: "Charger",
+                    onValider: { adresse in chargerSousTitreURL(adresse) },
+                    onAnnuler: { subURL = false }
+                )
+            }
+
+            if quickSearch {
+                QuickChannelSearchView(
+                    items: chainesDirect,
+                    titre: "Recherche de chaîne",
+                    onSelect: { cible in
+                        quickSearch = false
+                        if cible.id != item.id { onSelectChannel(cible) }
+                    },
+                    onClose: { quickSearch = false }
+                )
             }
 
             if let error = model.errorText {
@@ -168,7 +252,7 @@ struct PlayerScreen: View {
         // 2.50j : quand le menu est ouvert, c'est lui qui recoit le focus de la
         // telecommande. Avant, l'image gardait le focus et aucun bouton
         // n'etait atteignable.
-        .focusable(panel == nil && !showKeypad)
+        .focusable(panel == nil && !showKeypad && !subSearch && !subURL && !quickSearch)
         // 5d : « Reprise a hh:mm:ss » + « Depuis le debut » pendant 5 s.
         .overlay(alignment: .bottomLeading) {
             if let cible = bandeauReprise {
@@ -206,10 +290,22 @@ struct PlayerScreen: View {
             // F9 : ce que l'appareil a reellement en memoire pour ce contenu.
             Diagnostics.shared.resume("cle \(item.id) · enregistree \(Int(library.progress(for: item.id))) s · duree connue \(Int(model.duration)) s")
             preparerReprise()
+            introFaite = false
             startSleepTimerIfNeeded()
         }
         .onChange(of: item.id) { _, _ in
+            introFaite = false
+            extActif = false
+            externalCues = []
+            externalNom = ""
+            miniGuide = false
+            quickSearch = false
+            subSearch = false
+            subURL = false
             startPlayback()
+        }
+        .onChange(of: model.position) { _, position in
+            verifierIntroAutomatique(position)
         }
         .onReceive(Timer.publish(every: 15, on: .main, in: .common).autoconnect()) { value in
             now = value
@@ -243,10 +339,24 @@ struct PlayerScreen: View {
             }
         }
         .onExitCommand {
-            if panel != nil { fermerPanneau() } else { onClose() }
+            if miniGuide {
+                miniGuide = false
+            } else if panel != nil {
+                fermerPanneau()
+            } else if subSearch {
+                subSearch = false
+            } else if subURL {
+                subURL = false
+            } else if quickSearch {
+                quickSearch = false
+            } else if showKeypad {
+                showKeypad = false
+            } else {
+                onClose()
+            }
         }
         .onPlayPauseCommand {
-            model.togglePlayPause()
+            model.toggleLivePlayPause()
             model.bumpOSD()
         }
         // 4b : quand le menu est ouvert, les fleches doivent aller au focus
@@ -260,12 +370,13 @@ struct PlayerScreen: View {
         // sous-titres, format, favori, chaînes…) ; film / série = barre de
         // lecture avec les mêmes options.
         .onTapGesture {
-            guard panel == nil, !showKeypad else { return }
+            if miniGuide { miniGuide = false; return }
+            guard panel == nil, !showKeypad, !subSearch, !subURL, !quickSearch else { return }
             model.showOSD = false
             ouvrirMenu(model.isLive ? .info : .controls)
         }
         .onLongPressGesture(minimumDuration: 0.7) {
-            guard panel == nil, !showKeypad else { return }
+            guard panel == nil, !showKeypad, !subSearch, !subURL, !quickSearch, !miniGuide else { return }
             model.showOSD = false
             ouvrirMenu(model.isLive ? .info : .controls)
         }
@@ -274,6 +385,8 @@ struct PlayerScreen: View {
     // MARK: Télécommande
 
     private func handleMove(_ direction: MoveCommandDirection) {
+        // Les boîtes de saisie et le mini-guide gèrent seuls la navigation.
+        if subSearch || subURL || quickSearch || miniGuide { return }
         // 4c : menu ouvert, on deplace NOUS-MEMES le focus d'un bouton a
         // l'autre. Le moteur de focus de tvOS ne suffisait pas : les fleches
         // restaient sans effet dans le panneau.
@@ -414,7 +527,7 @@ struct PlayerScreen: View {
     /// l'OSD et disparaît donc tout seul après quelques secondes.
     private var liveInfoBar: some View {
         HStack(alignment: .center, spacing: 26) {
-            MediaLogo(url: item.logo, name: item.name, size: CGSize(width: 110, height: 74))
+            MediaLogo(url: library.logo(for: item), name: item.name, size: CGSize(width: 110, height: 74))
 
             VStack(alignment: .leading, spacing: 7) {
                 HStack(spacing: 12) {
@@ -459,6 +572,25 @@ struct PlayerScreen: View {
                         Text("mise en tampon")
                             .font(.system(size: 18))
                             .foregroundStyle(.orange)
+                    }
+                    // 2.84 : force du signal en temps réel.
+                    HStack(spacing: 7) {
+                        SignalBarsView(bars: model.signalBars)
+                        Text(qualiteSignalLabel)
+                            .font(.system(size: 17, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.72))
+                    }
+                    // 2.84 : time-shift du direct (retard / pause).
+                    if model.isLive, model.errorText == nil {
+                        if !model.isPlaying {
+                            Text(model.liveDelay > 2 ? "Direct en pause · retard \(horodatage(model.liveDelay))" : "Direct en pause")
+                                .font(.system(size: 18, weight: .semibold))
+                                .foregroundStyle(Palette.amberBright)
+                        } else if model.liveDelay > 2 {
+                            Text("Retard \(horodatage(model.liveDelay))")
+                                .font(.system(size: 18, weight: .semibold))
+                                .foregroundStyle(Palette.amberBright)
+                        }
                     }
                 }
             }
@@ -554,18 +686,225 @@ struct PlayerScreen: View {
     /// Petit repère discret pendant une bascule de chaîne : l'image de l'ancienne
     /// chaîne reste affichée, on indique simplement que la suivante arrive.
     private var switchingBadge: some View {
-        HStack(spacing: 12) {
-            ProgressView()
-                .scaleEffect(0.9)
-            Text("Bascule…")
-                .font(.system(size: 20, weight: .semibold))
+        VStack(alignment: .trailing, spacing: 8) {
+            HStack(spacing: 12) {
+                ProgressView()
+                    .scaleEffect(0.9)
+                Text("Recherche du signal…")
+                    .font(.system(size: 20, weight: .semibold))
+                SignalBarsView(bars: model.signalBars)
+            }
+            Text(item.name)
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(.white.opacity(0.72))
+                .lineLimit(1)
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 22).padding(.vertical, 12)
-        .background(.black.opacity(0.55), in: Capsule())
-        .overlay(Capsule().stroke(.white.opacity(0.18), lineWidth: 1))
+        .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 18))
+        .overlay(RoundedRectangle(cornerRadius: 18).stroke(.white.opacity(0.18), lineWidth: 1))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
         .padding(38)
+    }
+
+    // MARK: 2.84 · qualité du signal, sous-titres externes, mini-lecteur
+
+    private var qualiteSignalLabel: String {
+        switch model.signalBars {
+        case 4: return "Signal excellent"
+        case 3: return "Signal bon"
+        case 2: return "Signal moyen"
+        case 1: return "Signal faible"
+        default: return "Signal —"
+        }
+    }
+
+    /// Identifiant portail de la chaîne (clé de l'index EPG).
+    private var canalID: String {
+        item.id.hasPrefix("stk-") ? String(item.id.dropFirst(4)) : item.id
+    }
+
+    private var chainesDirect: [MediaItem] {
+        app.filtered(kind: .live, sort: settings.settings.sortMode, radio: settings.settings.tvRadio)
+            .filter { !library.isHidden($0.category) && !library.isItemHidden($0.id) }
+    }
+
+    private var cueCourante: SubtitleCue? {
+        guard extActif, !externalCues.isEmpty else { return nil }
+        let t = model.position + settings.subtitleDelay
+        return externalCues.first { t >= $0.start && t <= $0.end }
+    }
+
+    private func externalSubtitleOverlay(_ texte: String) -> some View {
+        Text(texte)
+            .font(.system(size: CGFloat(settings.subtitleFontSize), weight: .semibold))
+            .foregroundStyle(.white)
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 18).padding(.vertical, 8)
+            .background(Color.black.opacity(0.62), in: RoundedRectangle(cornerRadius: 10))
+            .shadow(color: .black.opacity(0.9), radius: 3, x: 0, y: 2)
+            .frame(maxWidth: 1500)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            .padding(.bottom, model.showOSD ? 190 : 64)
+            .allowsHitTesting(false)
+    }
+
+    /// Mini-lecteur flottant : la vidéo continue dans une petite fenêtre en
+    /// haut à droite, au-dessus des menus et des panneaux.
+    private var miniPlayerWindow: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ZStack {
+                Color.black
+                if model.useVLC {
+                    VLCSurface()
+                } else {
+                    PlayerSurface(player: model.activePlayer, aspect: model.aspect)
+                }
+            }
+            .frame(width: 560, height: 315)
+            .clipShape(RoundedRectangle(cornerRadius: 18))
+
+            HStack(spacing: 10) {
+                Image(systemName: "pip.fill")
+                    .font(.system(size: 18, weight: .bold))
+                    .foregroundStyle(Palette.focusCyan)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(model.title)
+                        .font(.system(size: 20, weight: .bold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    if !model.subtitle.isEmpty {
+                        Text(model.subtitle)
+                            .font(.system(size: 15))
+                            .foregroundStyle(.white.opacity(0.65))
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 6)
+                SignalBarsView(bars: model.signalBars)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 10)
+            .background(Color.black.opacity(0.78))
+        }
+        .frame(width: 560)
+        .clipShape(RoundedRectangle(cornerRadius: 18))
+        .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.white.opacity(0.22), lineWidth: 1.5))
+        .shadow(color: .black.opacity(0.55), radius: 18, y: 8)
+        .padding(.trailing, 56).padding(.top, 54)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+    }
+
+    private func basculerMiniPlayer() {
+        miniPlayer.toggle()
+        fermerPanneau()
+        if !miniPlayer { model.bumpOSD() }
+    }
+
+    private func ouvrirMiniGuide() {
+        fermerPanneau()
+        miniGuide = true
+    }
+
+    private func ouvrirRechercheRapide() {
+        fermerPanneau()
+        quickSearch = true
+    }
+
+    /// 2.84 : saut automatique du générique d'ouverture des séries.
+    private func verifierIntroAutomatique(_ pos: Double) {
+        guard item.kind == .series, settings.autoSkipIntro, !introFaite else { return }
+        let intro = max(10, settings.introSeconds)
+        guard repriseCible < 5, model.isPlaying else { return }
+        guard pos >= 0.4, pos < intro - 3 else { return }
+        introFaite = true
+        model.seek(to: intro)
+        model.notice = "Intro passée · +\(Int(intro)) s"
+        model.bumpOSD()
+    }
+
+    private func passerIntro() {
+        introFaite = true
+        var cible = max(settings.introSeconds, model.position + 5)
+        if model.duration > 0 { cible = min(cible, max(0, model.duration - 1)) }
+        model.seek(to: cible)
+        fermerPanneau()
+        model.notice = "Intro passée"
+        model.bumpOSD()
+    }
+
+    private func telechargerSousTitre(_ resultat: SubtitleSearchResult) {
+        subSearch = false
+        subChargement = true
+        model.notice = "Téléchargement des sous-titres…"
+        model.bumpOSD()
+        Task { @MainActor in
+            do {
+                let cues = try await SubtitleService.downloadOpenSubtitles(resultat)
+                guard !cues.isEmpty else { throw SubtitleError.illisible }
+                externalCues = cues
+                externalNom = resultat.name
+                extActif = true
+                model.selectSubtitle(TrackChoice(id: "off", label: "Désactivés", language: ""))
+                model.notice = "Sous-titres chargés · \(cues.count) répliques"
+            } catch {
+                model.notice = "Sous-titres : \((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)"
+            }
+            subChargement = false
+            model.bumpOSD()
+        }
+    }
+
+    private func chargerSousTitreURL(_ adresse: String) {
+        let propre = adresse.trimmingCharacters(in: .whitespacesAndNewlines)
+        subURL = false
+        guard !propre.isEmpty else { return }
+        subChargement = true
+        model.notice = "Chargement des sous-titres…"
+        model.bumpOSD()
+        Task { @MainActor in
+            do {
+                let cues = try await SubtitleService.load(from: propre)
+                externalCues = cues
+                externalNom = propre
+                extActif = true
+                model.selectSubtitle(TrackChoice(id: "off", label: "Désactivés", language: ""))
+                model.notice = "Sous-titres chargés · \(cues.count) répliques"
+            } catch {
+                model.notice = "Sous-titres : \((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)"
+            }
+            subChargement = false
+            model.bumpOSD()
+        }
+    }
+
+    private func cycleSubtitleFontSize() {
+        let valeurs: [Double] = [24, 28, 34, 40, 48, 56]
+        if let index = valeurs.firstIndex(of: settings.subtitleFontSize) {
+            settings.settings.subtitleFontSize = valeurs[(index + 1) % valeurs.count]
+        } else {
+            settings.settings.subtitleFontSize = 34
+        }
+        relancerFermetureAuto()
+    }
+
+    private func cycleSubtitleDelay() {
+        let valeurs: [Double] = [-5, -2, -1, -0.5, 0, 0.5, 1, 2, 5]
+        if let index = valeurs.firstIndex(of: settings.subtitleDelay) {
+            settings.settings.subtitleDelay = valeurs[(index + 1) % valeurs.count]
+        } else {
+            settings.settings.subtitleDelay = 0
+        }
+        relancerFermetureAuto()
+    }
+
+    private func formaterDecalage(_ valeur: Double) -> String {
+        if abs(valeur) < 0.01 { return "0 s" }
+        let signe = valeur > 0 ? "+" : "−"
+        let absValeur = abs(valeur)
+        let texte = absValeur == absValeur.rounded()
+            ? String(format: "%.0f", absValeur)
+            : String(format: "%.1f", absValeur)
+        return "\(signe) \(texte) s"
     }
 
     private var nowTitle: String {
@@ -661,15 +1000,20 @@ struct PlayerScreen: View {
                                 tuile(library.isFavorite(item.id) ? "Favori ✓" : "Favori", "star", id: .favori) {
                                     toggleFavorite()
                                 }
+                                tuile(miniPlayer ? "Plein écran" : "Mini-lecteur",
+                                      miniPlayer ? "arrow.up.left.and.arrow.down.right" : "pip", id: .mini) {
+                                    basculerMiniPlayer()
+                                }
                                 tuile("Recharger", "arrow.clockwise", id: .recharger) { model.reload() }
                                 tuile("Fermer", "xmark", id: .fermer) { fermerPanneau() }
                             }
                             HStack(spacing: 16) {
-                                tuileLarge(sousTitreLabel, "captions.bubble", 380, id: .st) { ouvrirMenu(.subtitles) }
-                                tuileLarge(audioLabel, "speaker.wave.2", 380, id: .audio) { ouvrirMenu(.audio) }
-                                tuileLarge("Format : \(model.aspect.title)", "rectangle.on.rectangle", 380, id: .format) {
+                                tuileLarge(sousTitreLabel, "captions.bubble", 270, id: .st) { ouvrirMenu(.subtitles) }
+                                tuileLarge(audioLabel, "speaker.wave.2", 270, id: .audio) { ouvrirMenu(.audio) }
+                                tuileLarge("Format : \(model.aspect.title)", "rectangle.on.rectangle", 270, id: .format) {
                                     model.cycleAspect()
                                 }
+                                tuileLarge("Passer l'intro", "forward.end", 270, id: .intro) { passerIntro() }
                             }
                         }
                     case .audio:
@@ -686,21 +1030,54 @@ struct PlayerScreen: View {
                         }
                         .frame(width: 720, alignment: .leading)
                     case .subtitles:
-                        VStack(spacing: 12) {
+                        VStack(spacing: 10) {
+                            if subChargement {
+                                HStack(spacing: 8) {
+                                    ProgressView().scaleEffect(0.8)
+                                    Text("Chargement des sous-titres…")
+                                        .font(.system(size: 18))
+                                        .foregroundStyle(.white.opacity(0.7))
+                                }
+                            }
+                            // 2.84 : piste externe téléchargée (OpenSubtitles / .srt).
+                            if extActif {
+                                lignePiste("Externe : \(externalNom.isEmpty ? "sous-titres" : externalNom)",
+                                           actif: true, id: .piste(-2)) {
+                                    extActif = true
+                                    fermerPanneau()
+                                    model.bumpOSD()
+                                }
+                            }
                             // Toujours proposer « Desactives » en tete, meme quand
                             // le fichier n'annonce aucune piste.
-                            lignePiste("Desactives", actif: model.selectedSubtitleID == "off", id: .piste(-1)) {
-                                model.selectSubtitle(TrackChoice(id: "off", label: "Desactives", language: ""))
+                            lignePiste("Désactivés", actif: !extActif && model.selectedSubtitleID == "off", id: .piste(-1)) {
+                                extActif = false
+                                model.selectSubtitle(TrackChoice(id: "off", label: "Désactivés", language: ""))
                                 fermerPanneau()
                                 model.bumpOSD()
                             }
                             ForEach(Array(model.subtitleTracks.enumerated()), id: \.element.id) { index, track in
                                 lignePiste(track.label + (track.language.isEmpty ? "" : " · \(track.language)"),
-                                           actif: track.id == model.selectedSubtitleID, id: .piste(index)) {
+                                           actif: !extActif && track.id == model.selectedSubtitleID, id: .piste(index)) {
+                                    extActif = false
                                     model.selectSubtitle(track)
                                     fermerPanneau()
                                     model.bumpOSD()
                                 }
+                            }
+                            ligneOption("Télécharger (OpenSubtitles)", "arrow.down.circle", id: .stOpen) {
+                                fermerPanneau()
+                                subSearch = true
+                            }
+                            ligneOption("Charger un fichier .srt / .vtt", "link", id: .stURL) {
+                                fermerPanneau()
+                                subURL = true
+                            }
+                            ligneOption("Taille : \(Int(settings.subtitleFontSize)) pt", "textformat.size", id: .stTaille) {
+                                cycleSubtitleFontSize()
+                            }
+                            ligneOption("Décalage : \(formaterDecalage(settings.subtitleDelay))", "clock.arrow.circlepath", id: .stDecalage) {
+                                cycleSubtitleDelay()
                             }
                             lignePiste("Fermer", actif: false, id: .fermer) { fermerPanneau() }
                         }
@@ -729,29 +1106,41 @@ struct PlayerScreen: View {
     private var optionsDirect: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 16) {
-                tuile(model.isPlaying ? "Pause" : "Lecture",
-                      model.isPlaying ? "pause.fill" : "play.fill", id: .lecture) {
-                    model.togglePlayPause()
+                tuile(model.isPlaying ? "Pause" : "Reprendre",
+                      model.isPlaying ? "pause.fill" : "play.fill", id: .timeshift) {
+                    model.toggleLivePlayPause()
+                }
+                tuile("Direct", "forward.end.fill", id: .direct) {
+                    model.retourAuDirect()
+                    fermerPanneau()
+                    model.bumpOSD()
                 }
                 tuile(library.isFavorite(item.id) ? "Favori ✓" : "Favori", "star", id: .favori) {
                     toggleFavorite()
                 }
                 tuile("Chaînes", "list.bullet", id: .chaines) { ouvrirMenu(.browse) }
+                tuile(miniPlayer ? "Plein écran" : "Mini-lecteur",
+                      miniPlayer ? "arrow.up.left.and.arrow.down.right" : "pip", id: .mini) {
+                    basculerMiniPlayer()
+                }
                 tuile("Recharger", "arrow.clockwise", id: .recharger) { model.reload() }
                 tuile("Fermer", "xmark", id: .fermer) { fermerPanneau() }
             }
             HStack(spacing: 16) {
-                tuileLarge(sousTitreLabel, "captions.bubble", 380, id: .st) { ouvrirMenu(.subtitles) }
-                tuileLarge(audioLabel, "speaker.wave.2", 380, id: .audio) { ouvrirMenu(.audio) }
-                tuileLarge("Format : \(model.aspect.title)", "rectangle.on.rectangle", 380, id: .format) {
+                tuileLarge(sousTitreLabel, "captions.bubble", 270, id: .st) { ouvrirMenu(.subtitles) }
+                tuileLarge(audioLabel, "speaker.wave.2", 270, id: .audio) { ouvrirMenu(.audio) }
+                tuileLarge("Format : \(model.aspect.title)", "rectangle.on.rectangle", 270, id: .format) {
                     model.cycleAspect()
                 }
+                tuileLarge("Mini-guide", "calendar.badge.clock", 270, id: .miniguide) { ouvrirMiniGuide() }
+                tuileLarge("Recherche", "magnifyingglass", 270, id: .recherche) { ouvrirRechercheRapide() }
             }
         }
     }
 
-    /// « ST : desactives » / « ST : FR » : l'etat est lisible sans ouvrir.
+    /// « ST : desactives » / « ST : FR » / « ST : externe » : l'etat est lisible sans ouvrir.
     private var sousTitreLabel: String {
+        if extActif { return "ST : externe" }
         guard model.selectedSubtitleID != "off" else { return "ST : desactives" }
         if let choix = model.subtitleTracks.first(where: { $0.id == model.selectedSubtitleID }) {
             return "ST : \(choix.language.isEmpty ? choix.label : choix.language)"
@@ -789,22 +1178,30 @@ struct PlayerScreen: View {
     /// Identifiants de focus du menu : un par bouton.
     enum MenuID: Hashable {
         case lecture, moins, plus, favori, chaines, recharger, fermer, st, audio, format, piste(Int)
+        case timeshift, direct, mini, miniguide, recherche, intro
+        case stOpen, stURL, stTaille, stDecalage
     }
 
     /// Ordre des boutons du panneau courant (navigation lineaire).
     private func idsMenu() -> [MenuID] {
         switch panel {
         case .info:
-            return [.lecture, .favori, .chaines, .recharger, .fermer, .st, .audio, .format]
+            return [.timeshift, .direct, .favori, .chaines, .mini, .recharger, .fermer,
+                    .st, .audio, .format, .miniguide, .recherche]
         case .controls:
             var ids: [MenuID] = [.lecture]
             if !model.isLive { ids += [.moins, .plus] }
-            ids += [.favori, .recharger, .fermer, .st, .audio, .format]
+            ids += [.favori, .mini, .recharger, .fermer, .st, .audio, .format, .intro]
             return ids
         case .audio:
             return model.audioTracks.indices.map { MenuID.piste($0) } + [.fermer]
         case .subtitles:
-            return [.piste(-1)] + model.subtitleTracks.indices.map { MenuID.piste($0) } + [.fermer]
+            var ids: [MenuID] = []
+            if extActif { ids.append(.piste(-2)) }
+            ids.append(.piste(-1))
+            ids += model.subtitleTracks.indices.map { MenuID.piste($0) }
+            ids += [.stOpen, .stURL, .stTaille, .stDecalage, .fermer]
+            return ids
         case .browse, .none:
             return []
         }
@@ -847,12 +1244,14 @@ struct PlayerScreen: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
             guard panel == p else { return }
             switch p {
-            case .controls, .info:
+            case .controls:
                 focusMenu = .lecture
+            case .info:
+                focusMenu = .timeshift
             case .audio:
                 focusMenu = .piste(0)
             case .subtitles:
-                focusMenu = .piste(-1)
+                focusMenu = extActif ? .piste(-2) : .piste(-1)
             case .browse:
                 break
             }
@@ -940,10 +1339,10 @@ struct PlayerScreen: View {
     private func tuile(_ label: String, _ symbol: String, id: MenuID, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 8) {
-                Image(systemName: symbol).font(.system(size: 30, weight: .semibold))
-                Text(label).font(.system(size: 22, weight: .semibold)).lineLimit(1)
+                Image(systemName: symbol).font(.system(size: 28, weight: .semibold))
+                Text(label).font(.system(size: 21, weight: .semibold)).lineLimit(1)
             }
-            .frame(width: 210, height: 108)
+            .frame(width: 184, height: 108)
         }
         .buttonStyle(.card)
         .focused($focusMenu, equals: id)
@@ -953,13 +1352,32 @@ struct PlayerScreen: View {
     private func tuileLarge(_ label: String, _ symbol: String, _ width: CGFloat, id: MenuID,
                             action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 14) {
-                Image(systemName: symbol).font(.system(size: 26, weight: .semibold))
-                Text(label).font(.system(size: 23, weight: .semibold)).lineLimit(1)
+            HStack(spacing: 12) {
+                Image(systemName: symbol).font(.system(size: 24, weight: .semibold))
+                Text(label).font(.system(size: 21, weight: .semibold)).lineLimit(1)
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 18)
+            .padding(.horizontal, 16)
             .frame(width: width, height: 84)
+        }
+        .buttonStyle(.card)
+        .focused($focusMenu, equals: id)
+    }
+
+    /// Ligne d'option compacte (téléchargement, taille, décalage).
+    private func ligneOption(_ label: String, _ symbol: String, id: MenuID, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 14) {
+                Image(systemName: symbol).font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(Palette.focusCyan)
+                Text(label).font(.system(size: 21, weight: .medium)).lineLimit(1)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.4))
+            }
+            .padding(.horizontal, 20)
+            .frame(height: 56)
+            .frame(maxWidth: .infinity)
         }
         .buttonStyle(.card)
         .focused($focusMenu, equals: id)

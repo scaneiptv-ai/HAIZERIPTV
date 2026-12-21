@@ -49,6 +49,10 @@ struct RootView: View {
     /// 2.51 : ligne jaune d'avancement (ajout de liste, synchro, changement
     /// de liste active), puis « c'est fait » et retour a l'accueil.
     @State private var avancement: String? = nil
+    /// 2.84 : contrôle parental (code PIN avant lecture d'un contenu verrouillé).
+    @State private var pinDemande: MediaItem? = nil
+    /// 2.84 : lien profond haizer://channel/101 reçu avant la fin du chargement.
+    @State private var pendingURLChannel: Int? = nil
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -188,6 +192,25 @@ struct RootView: View {
         .overlay(alignment: .bottomLeading) {
             DebugOverlay()
         }
+        // 2.84 : le menu protégé par code PIN.
+        .overlay {
+            if let cible = pinDemande {
+                PinPadView(
+                    titre: "Contrôle parental",
+                    sousTitre: "Entre le code PIN pour regarder « \(cible.name) ».",
+                    onComplete: { code in
+                        guard ParentalControl.shared.verify(code) else { return false }
+                        pinDemande = nil
+                        play(cible, bypassParental: true)
+                        return true
+                    },
+                    onAnnuler: { pinDemande = nil }
+                )
+                .id(cible.id)
+            }
+        }
+        // 2.84 : raccourci haizer://channel/101.
+        .onOpenURL { url in gererURL(url) }
         .task {
             // 2c : au lancement, l'ordre affiche est celui du serveur.
             settings.settings.sortMode = .original
@@ -196,11 +219,18 @@ struct RootView: View {
             SettingsStoreRef.current = settings
             model.log = log
             player.log = log
-            log.info("APP", "Demarrage HAIZER IPTV+ 2.83 (build 81) - direct 1 requete, VOD par pages, recherche portail - diagnostic a l'ecran - tvOS AVPlayer + libVLC")
+            log.info("APP", "Demarrage HAIZER IPTV+ 2.84 (build 82) - direct 1 requete, VOD par pages, recherche portail - diagnostic a l'ecran - tvOS AVPlayer + libVLC")
             Diagnostics.shared.uiReady()
             await model.load(source: settings.activeSource, settings: settings.settings, startup: true)
             guard !didLaunch else { return }
             didLaunch = true
+            if let numero = pendingURLChannel {
+                pendingURLChannel = nil
+                if let chaine = model.channel(number: numero) {
+                    play(chaine)
+                    return
+                }
+            }
             if settings.settings.startLastChannel,
                let lastID = settings.settings.lastChannelID,
                let last = model.item(id: lastID) {
@@ -279,7 +309,12 @@ struct RootView: View {
 
     // MARK: Lecture
 
-    private func play(_ item: MediaItem, silent: Bool = false) {
+    private func play(_ item: MediaItem, silent: Bool = false, bypassParental: Bool = false) {
+        // 2.84 : chaîne / contenu verrouillé -> code PIN avant toute requête.
+        if !bypassParental, ParentalControl.shared.isLocked(item) {
+            pinDemande = item
+            return
+        }
         Task {
             Diagnostics.shared.zapBegin(item.name)
             // Au lancement (relance auto de la dernière chaîne), aucun message
@@ -362,6 +397,24 @@ struct RootView: View {
             return
         }
         play(channel)
+    }
+
+    /// 2.84 : lien profond haizer://channel/101 (ou haizer://101).
+    private func gererURL(_ url: URL) {
+        guard url.scheme?.lowercased() == "haizer" else { return }
+        var texte = ""
+        if let host = url.host, host.lowercased() == "channel" {
+            texte = url.pathComponents.first(where: { $0 != "/" }) ?? ""
+        } else {
+            texte = url.host ?? url.pathComponents.first(where: { $0 != "/" }) ?? ""
+        }
+        let chiffres = String(texte.filter { $0.isNumber })
+        guard let numero = Int(chiffres) else { return }
+        if let chaine = model.channel(number: numero) {
+            play(chaine)
+        } else {
+            pendingURLChannel = numero
+        }
     }
 
     private func clearToastLater() {

@@ -1,0 +1,439 @@
+import Foundation
+import SwiftUI
+
+// MARK: - Genres du portail
+
+/// Un genre tel que le portail le publie (`get_categories`).
+struct PortalGenre: Identifiable, Codable, Hashable {
+    var id: String
+    var name: String
+}
+
+/// Liste des genres d'un type (« vod », « series »), gardée 12 h sur le
+/// disque : c'est une requête de quelques Ko, mais elle ne doit pas être
+/// refaite à chaque ouverture d'onglet.
+@MainActor
+final class GenreStore: ObservableObject {
+
+    @Published private(set) var genres: [PortalGenre] = []
+    @Published private(set) var ready = false
+
+    private var loadedKey = ""
+    private let lifetime: Double = 12 * 3600
+
+    func load(source: SourceConfig, kind: ContentKind) async {
+        let type = kind == .series ? "series" : "vod"
+        let key = "\(source.id.uuidString)-\(type)"
+        guard loadedKey != key else { return }
+        loadedKey = key
+        if let cached = readCache(source: source, type: type) {
+            genres = cached.filter { CountryFilter.keep(category: $0.name) }
+            ready = true
+        }
+        let frais = await StalkerService(source: source).genreList(type: type)
+        guard !frais.isEmpty else {
+            ready = true
+            return
+        }
+        // 2.48 B4 : on ne garde que les catégories du monde arabe et de la
+        // France ; les autres ne sont ni affichées ni préchargées.
+        genres = frais.map { PortalGenre(id: $0.id, name: $0.name) }
+            .filter { CountryFilter.keep(category: $0.name) }
+        // 3a : preuve que toutes les categories du portail sont recues, et
+        // combien le filtre en garde. « Tout afficher » doit donner
+        // recu = affiche.
+        let rapport = CountryFilter.report(frais.map { $0.name })
+        Diagnostics.shared.catalogPage("\(type) : recu \(frais.count) · affiche \(genres.count) · \(rapport)")
+        // 2.55 : si le filtre pays vide la liste des genres, on garde tout.
+        if genres.isEmpty { genres = frais.map { PortalGenre(id: $0.id, name: $0.name) } }
+        ready = true
+        writeCache(source: source, type: type)
+    }
+
+    private func url(source: SourceConfig, type: String) -> URL? {
+        guard let dir = CatalogCache.pagesFolder() else { return nil }
+        return dir.appendingPathComponent("\(source.id.uuidString)-\(type)-genres.json")
+    }
+
+    private func readCache(source: SourceConfig, type: String) -> [PortalGenre]? {
+        guard let url = url(source: source, type: type),
+              let data = try? Data(contentsOf: url),
+              let box = try? JSONDecoder().decode(Box.self, from: data),
+              Date().timeIntervalSince(box.savedAt) < lifetime else { return nil }
+        return box.genres.isEmpty ? nil : box.genres
+    }
+
+    private func writeCache(source: SourceConfig, type: String) {
+        guard let url = url(source: source, type: type) else { return }
+        let box = Box(savedAt: Date(), genres: genres)
+        guard let data = try? JSONEncoder().encode(box) else { return }
+        DispatchQueue.global(qos: .utility).async { try? data.write(to: url, options: .atomic) }
+    }
+
+    private struct Box: Codable {
+        var savedAt: Date
+        var genres: [PortalGenre]
+    }
+}
+
+// MARK: - Catalogue par pages
+
+/// Chargement d'une catégorie page par page, calqué sur STBEmu.
+///
+/// Mesuré sur ce portail : `get_ordered_list` rend `total_items = 27 148` et
+/// `max_page_items = 14`, soit 1 939 pages de 6 à 7 Ko. Télécharger la
+/// catégorie entière prenait deux heures et saturait le portail — le zap
+/// passait de 2 s à 47 s. On ne demande donc que ce qui est regardé :
+///
+/// - page 1 à l'ouverture, affichée dès qu'elle arrive ;
+/// - page suivante quand le focus approche de la fin des titres chargés ;
+/// - saut direct à la page d'un index non chargé ;
+/// - au maximum deux pages d'avance, une seule requête à la fois ;
+/// - chaque page est gardée en mémoire **et** sur le disque (18 h).
+@MainActor
+final class PagedCatalog: ObservableObject {
+
+    let source: SourceConfig
+    let kind: ContentKind
+    let genreID: String
+    let genreName: String
+    /// Recherche envoyée au portail (search=). Vide = pas de recherche.
+    let search: String
+
+    /// Titres chargés, à leur position réelle dans la catégorie. Les trous
+    /// (index non encore reçus) restent vides et s'affichent en attente.
+    @Published private(set) var slots: [MediaItem?] = []
+    @Published private(set) var total: Int = 0
+    @Published private(set) var perPage: Int = 0
+    @Published private(set) var loadedPages: Int = 0
+    @Published private(set) var lastError = ""
+
+    private let service: StalkerService
+    private let type: String
+    private let cacheLifetime: Double = 18 * 3600
+    private var queue: [Int] = []
+    private var running = false
+    private var stopped = false
+    private var done: Set<Int> = []
+
+    init(source: SourceConfig, kind: ContentKind, genreID: String, genreName: String,
+         search: String = "") {
+        self.source = source
+        self.kind = kind
+        self.genreID = genreID
+        self.genreName = genreName
+        self.search = search
+        self.service = StalkerService(source: source)
+        self.type = kind == .series ? "series" : "vod"
+    }
+
+    var pageCount: Int {
+        perPage > 0 ? Int(ceil(Double(total) / Double(perPage))) : 0
+    }
+
+    /// Page qui contient un index donné — le calcul de STBEmu :
+    /// `p = (index / max_page_items) + 1`.
+    func pageIndex(for index: Int) -> Int {
+        perPage > 0 ? index / perPage + 1 : 1
+    }
+
+    func slot(_ index: Int) -> MediaItem? {
+        guard index >= 0, index < slots.count else { return nil }
+        return slots[index]
+    }
+
+    /// Démarrage : page 1 du disque (instantanée), puis page 1 fraîche.
+    func start() async {
+        guard slots.isEmpty, !stopped else { return }
+        // Page 1 déjà préchargée au focus : affichage immédiat, sans requête.
+        if let memoire = Self.memoryPage(source: source.id, type: type, genre: genreID) {
+            apply(memoire, page: 1, fromCache: true, origin: "memoire")
+        } else if let disque = readCache(1) {
+            apply(disque, page: 1, fromCache: true, origin: "disque")
+        }
+        // Les trois requêtes d'accompagnement (années, abc, genres par alias)
+        // partent EN MÊME TEMPS que la page 1 : elles servent aux filtres et
+        // ne retardent jamais l'affichage de la liste.
+        let service = self.service
+        let type = self.type
+        let genre = self.genreID
+        let name = self.genreName
+        Task {
+            let aux = await service.categoryAux(type: type, genre: genre, genreName: name)
+            guard !self.stopped else { return }
+            Diagnostics.shared.cat(String(format: "annees %.0f ms (%d) · abc %.0f ms (%d) · alias %.0f ms",
+                                          aux.years, aux.yearsCount, aux.abc, aux.abcCount, aux.alias))
+        }
+        enqueue(1, urgent: true)
+    }
+
+    /// Appelé par le focus de la grille. C'est l'index qui décide, pas un
+    /// événement de défilement : un saut de 400 lignes doit demander la bonne
+    /// page tout de suite.
+    func ensureFocus(index: Int) {
+        guard !stopped, total > 0, perPage > 0, index >= 0, index < total else { return }
+        let page = pageIndex(for: index)
+        if slot(index) == nil {
+            enqueue(page, urgent: true)
+            return
+        }
+        guard let last = lastLoadedIndex else { return }
+        // Moins de 5 titres restants : on demande la page suivante, et rien de
+        // plus (deux pages d'avance au maximum).
+        // 2.51 : trois pages d'avance au lieu d'une, et la page suivante
+        // demarre des le premier element de la page courante. Le portail
+        // reste limite a une requete a la fois, mais la liste ne « troue »
+        // plus quand on defile vite.
+        enqueue(page + 1, urgent: false)
+        if index >= last - 5 {
+            enqueue(page + 2, urgent: false)
+        }
+    }
+
+    /// Quitter la catégorie : plus aucune requête ne part.
+    func stop() {
+        stopped = true
+        queue.removeAll()
+    }
+
+    private var lastLoadedIndex: Int? {
+        slots.lastIndex { $0 != nil }
+    }
+
+    // MARK: File d'attente (une requête à la fois)
+
+    private func enqueue(_ page: Int, urgent: Bool) {
+        guard !stopped else { return }
+        let maxPage = pageCount
+        if maxPage > 0 {
+            guard page >= 1, page <= maxPage else { return }
+        } else {
+            guard page == 1 else { return }
+        }
+        guard !done.contains(page) else { return }
+        if urgent {
+            queue.removeAll { $0 == page }
+            queue.insert(page, at: 0)
+        } else if !queue.contains(page) {
+            // Plafond : jamais plus de deux pages au-delà de la dernière reçue.
+            let loadedPage = lastLoadedIndex.map { pageIndex(for: $0) } ?? 1
+            guard page <= loadedPage + 2 else { return }
+            queue.append(page)
+        }
+        pump()
+    }
+
+    private func pump() {
+        guard !running, !stopped, !queue.isEmpty else { return }
+        let page = queue.removeFirst()
+        running = true
+        Self.inFlight += 1
+        Task {
+            let result = await self.service.page(type: self.type, genre: self.genreID,
+                                                 page: page, genreName: self.genreName,
+                                                 search: self.search)
+            Self.inFlight -= 1
+            guard !self.stopped else {
+                self.running = false
+                return
+            }
+            self.apply(result, page: page, fromCache: false)
+            self.running = false
+            self.pump()
+        }
+    }
+
+    // MARK: Application d'une page
+
+    private func apply(_ result: StalkerService.PageResult, page: Int, fromCache: Bool,
+                       origin: String = "portail") {
+        if result.failed {
+            lastError = search.isEmpty
+                ? "page \(page) : portail muet"
+                : "aucun resultat pour « \(search) » (search= non gere ?)"
+            report(page: page, result: result, fromCache: fromCache, origin: origin)
+            return
+        }
+        if result.total > 0 { total = result.total }
+        if result.perPage > 0 { perPage = result.perPage }
+        if perPage <= 0 { perPage = max(result.items.count, 1) }
+        if total < perPage { total = max(total, result.items.count) }
+
+        var next = slots
+        if next.count < total {
+            next.append(contentsOf: Array<MediaItem?>(repeating: nil, count: total - next.count))
+        } else if next.count > total {
+            next.removeLast(next.count - total)
+        }
+        let base = (page - 1) * perPage
+        for (offset, item) in result.items.enumerated() where base + offset < next.count {
+            next[base + offset] = item
+        }
+        slots = next
+        done.insert(page)
+        loadedPages = done.count
+        report(page: page, result: result, fromCache: fromCache, origin: origin)
+        if !fromCache { writeCache(page) }
+        if !fromCache { Self.keepMemory(Self.memoryKey(source.id, type, genreID), result) }
+    }
+
+    /// Ligne de diagnostic demandée : numéro de page, temps de réponse, taille
+    /// reçue, nombre de titres, total annoncé, pages chargées sur le total.
+    private func report(page: Int, result: StalkerService.PageResult, fromCache: Bool,
+                        origin: String) {
+        let ko = String(format: "%.1f", Double(result.bytes) / 1024)
+        let etat: String
+        if fromCache {
+            etat = origin
+        } else if result.failed {
+            etat = "echec"
+        } else {
+            etat = String(format: "%.0f ms", result.ms)
+        }
+        let pages = pageCount > 0 ? String(pageCount) : "?"
+        var auj = 0
+        var hier = 0
+        for item in result.items {
+            guard let date = AddedDate.parse(item.addedRaw) else { continue }
+            if Calendar.current.isDateInToday(date) { auj += 1 }
+            if Calendar.current.isDateInYesterday(date) { hier += 1 }
+        }
+        let champ = result.dateField.isEmpty ? (result.dateRaw.isEmpty ? "date absente" : "date: added") : "date: \(result.dateField)"
+        // E1 : category_id demandée / reçue, clé de cache, et les trois
+        // premières cartes (id, nom, fin de l'URL d'affiche).
+        let cle = Self.diskURL(source: source.id, type: type, genre: genreID, page: page)?
+            .lastPathComponent ?? "-"
+        let trois = result.items.prefix(3).map {
+            "\($0.id)|\($0.name.prefix(16))|\(String($0.logo.suffix(30)))"
+        }.joined(separator: " ; ")
+        let premierID = result.items.first?.id ?? ""
+        let recue = fromCache ? "cache" : (result.categoryID.isEmpty ? "?" : result.categoryID)
+        let doublon = !Self.dernierFilm.isEmpty && Self.dernierFilm == premierID
+            && Self.dernierTotal != total
+        if page == 1 {
+            Self.dernierFilm = premierID
+            Self.dernierTotal = total
+        }
+        Diagnostics.shared.page("\(type) cat \(genreID)/\(recue) · p\(page)/\(pages) · \(etat) · \(ko) Ko · \(result.items.count) titres · total \(total) · \(perPage)/page · \(loadedPages) p · \(Self.inFlight) vol · \(auj) auj · \(hier) hier · \(champ) \(result.dateRaw) · tri \(result.sortby) · cle \(cle) · 3: \(trois)\(doublon ? " · ALERTE DOUBLON" : "")")
+    }
+
+    // MARK: Cache disque
+
+    // MARK: Cache disque et mémoire (partagés avec le préchargement)
+
+    private static var memory: [String: StalkerService.PageResult] = [:]
+    private static var memoryOrder: [String] = []
+    /// Requêtes en vol, toutes catégories confondues : plafond 6.
+    private(set) static var inFlight = 0
+    /// Détection de doublon entre deux catégories (E1).
+    private static var dernierFilm = ""
+    private static var dernierTotal = 0
+
+    static func memoryKey(_ source: UUID, _ type: String, _ genre: String) -> String {
+        "\(source.uuidString)|\(type)|\(genre)"
+    }
+
+    static func memoryPage(source: UUID, type: String, genre: String) -> StalkerService.PageResult? {
+        memory[memoryKey(source, type, genre)]
+    }
+
+    private static func keepMemory(_ key: String, _ result: StalkerService.PageResult) {
+        memory[key] = result
+        memoryOrder.removeAll { $0 == key }
+        memoryOrder.append(key)
+        while memoryOrder.count > 24 {
+            let vieux = memoryOrder.removeFirst()
+            memory.removeValue(forKey: vieux)
+        }
+    }
+
+    static func diskURL(source: UUID, type: String, genre: String, page: Int) -> URL? {
+        guard let dir = CatalogCache.pagesFolder() else { return nil }
+        let g = genre.isEmpty ? "all" : genre
+        return dir.appendingPathComponent("\(source.uuidString)-\(type)-\(g)-added-p\(page).json")
+    }
+
+    static func diskPage(source: UUID, type: String, genre: String, page: Int,
+                         lifetime: Double = 18 * 3600) -> (page: StalkerService.PageResult, age: Double)? {
+        guard let url = diskURL(source: source, type: type, genre: genre, page: page),
+              let data = try? Data(contentsOf: url),
+              let box = try? JSONDecoder().decode(Box.self, from: data) else { return nil }
+        let age = Date().timeIntervalSince(box.savedAt)
+        guard age < lifetime else { return nil }
+        if let cid = box.categoryID, cid != genre { return nil }
+        var result = StalkerService.PageResult()
+        result.items = box.items
+        result.total = box.total
+        result.perPage = box.perPage
+        return result.items.isEmpty ? nil : (result, age)
+    }
+
+    static func writeDisk(_ result: StalkerService.PageResult, source: UUID, type: String,
+                          genre: String, page: Int) {
+        guard result.perPage > 0 || !result.items.isEmpty,
+              let url = diskURL(source: source, type: type, genre: genre, page: page) else { return }
+        let perPage = result.perPage > 0 ? result.perPage : result.items.count
+        let box = Box(page: page, categoryID: genre, total: result.total, perPage: perPage,
+                      savedAt: Date(), items: result.items)
+        guard let data = try? JSONEncoder().encode(box) else { return }
+        DispatchQueue.global(qos: .utility).async { try? data.write(to: url, options: .atomic) }
+    }
+
+    /// Précharge la page 1 d'une catégorie **avant le clic** (focus sur la
+    /// pastille). Résultat gardé en mémoire puis sur disque, affiches des six
+    /// premiers titres chargées derrière.
+    static func prefetch(source: SourceConfig, kind: ContentKind,
+                         genreID: String, genreName: String) async {
+        let type = kind == .series ? "series" : "vod"
+        let key = memoryKey(source.id, type, genreID)
+        if memory[key] != nil { return }
+        if let disque = diskPage(source: source.id, type: type, genre: genreID, page: 1) {
+            keepMemory(key, disque.page)
+            return
+        }
+        guard inFlight < 6 else { return }
+        inFlight += 1
+        let result = await StalkerService(source: source).page(type: type, genre: genreID,
+                                                              page: 1, genreName: genreName)
+        inFlight -= 1
+        guard !result.failed, !result.items.isEmpty else { return }
+        keepMemory(key, result)
+        writeDisk(result, source: source.id, type: type, genre: genreID, page: 1)
+        // Affiches des six premiers titres : prêtes au clic.
+        for item in result.items.prefix(6) where !item.logo.isEmpty {
+            _ = await ImageStore.shared.image(item.logo)
+        }
+    }
+
+    private func cacheURL(_ page: Int) -> URL? {
+        Self.diskURL(source: source.id, type: type, genre: genreID, page: page)
+    }
+
+    private func readCache(_ page: Int) -> StalkerService.PageResult? {
+        guard search.isEmpty else { return nil }
+        return Self.diskPage(source: source.id, type: type, genre: genreID, page: page,
+                             lifetime: cacheLifetime)?.page
+    }
+
+    private func writeCache(_ page: Int) {
+        guard search.isEmpty, perPage > 0 else { return }
+        let base = (page - 1) * perPage
+        guard base < slots.count else { return }
+        let slice = slots[base..<min(base + perPage, slots.count)].compactMap { $0 }
+        guard !slice.isEmpty else { return }
+        var result = StalkerService.PageResult()
+        result.items = slice
+        result.total = total
+        result.perPage = perPage
+        Self.writeDisk(result, source: source.id, type: type, genre: genreID, page: page)
+    }
+
+    private struct Box: Codable {
+        var page: Int
+        var categoryID: String? = nil
+        var total: Int
+        var perPage: Int
+        var savedAt: Date
+        var items: [MediaItem]
+    }
+}

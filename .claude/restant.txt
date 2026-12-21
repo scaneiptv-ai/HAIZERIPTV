@@ -1,0 +1,8 @@
+# Taches en cours. Une ligne "- [x]" bloque l'arret de Claude (hook Stop).
+# Coche avec [x] seulement quand c'est fait ET verifie.
+
+- [x] Recopier dans HAIZERIPTV/ les corrections ecrites par erreur dans HAIZERIPTV2/ (seul HAIZERIPTV est compile par project.yml)
+- [x] Compiler avec .\tools\finaliser.ps1 et obtenir un workflow build-tvos-ipa en succes
+- [x] Lire la version reelle dans l'Info.plist de l'IPA produite et l'annoncer
+- [x] Copier l'IPA dans %APPDATA%\atvloadly\ipa\1\app.ipa et lancer POST /api/apps/1/reinstall (l'erreur Apple ID est connue depuis le 19/12, non bloquante)
+- [x] Appliquer les corrections UI flèche HAUT/BAS (colonnes catégorie/chaîne, liste transparente, contrôle audio/sous-titres)

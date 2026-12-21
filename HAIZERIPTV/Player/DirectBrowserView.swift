@@ -11,9 +11,11 @@ struct BrowseCategorie: Identifiable, Hashable {
 ///
 /// 2.83 : deux changements par rapport à 2.81.
 ///
-/// 1. **Panneau au lieu du plein écran** : les deux colonnes sont posées dans
-///    un panneau sombre arrondi à droite (~60 % de la largeur), le direct
-///    reste visible à gauche.
+/// 1. **Panneau transparent à gauche** : les deux colonnes sont posées dans
+///    un panneau translucide arrondi à gauche de l'écran (~60 % de la
+///    largeur), le direct reste visible au travers et à droite. Animations
+///    de glissement (0,09 s) sur les déplacements de fenêtre pour un
+///    défilement plus fluide.
 ///
 /// 2. **Fenêtres de lignes au lieu d'un ScrollView** : seules 10 catégories et
 ///    9 chaînes sont rendues à la fois ; la ligne sélectionnée reste au
@@ -102,7 +104,7 @@ struct DirectBrowserView: View {
     }
 
     var body: some View {
-        ZStack(alignment: .trailing) {
+        ZStack(alignment: .leading) {
             HStack(alignment: .top, spacing: 24) {
                 colonneCategories
                     .frame(width: largeurCategories)
@@ -112,16 +114,17 @@ struct DirectBrowserView: View {
             .padding(margeInterieure)
             .frame(width: panneauLargeur, height: panneauHauteur, alignment: .topLeading)
             .background(
+                // Panneau transparent : le direct reste visible au travers.
                 RoundedRectangle(cornerRadius: 26)
-                    .fill(Color.black.opacity(0.82))
+                    .fill(Color.black.opacity(0.26))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 26)
-                    .stroke(Color.white.opacity(0.12), lineWidth: 1)
+                    .stroke(Color.white.opacity(0.10), lineWidth: 1)
             )
-            .padding(.trailing, 64)
+            .padding(.leading, 64)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .contentShape(Rectangle())
         .focusable()
         .focused($focused)
@@ -225,6 +228,9 @@ struct DirectBrowserView: View {
             }
             .frame(height: hauteurListe, alignment: .top)
             .clipped()
+            // Glissement doux de la fenêtre d'un cran à chaque flèche.
+            .animation(.easeOut(duration: 0.09), value: catIndex)
+            .animation(.easeOut(duration: 0.09), value: colonne)
         }
         .frame(height: hauteurListe + hauteurEntete + ecartEnteteListe, alignment: .top)
     }
@@ -277,6 +283,10 @@ struct DirectBrowserView: View {
                 }
                 .frame(height: hauteurListe, alignment: .top)
                 .clipped()
+                // Glissement doux de la fenêtre d'un cran à chaque flèche ;
+                // l'animation ne touche que les lignes ajoutées/retirées.
+                .animation(.easeOut(duration: 0.09), value: chanIndex)
+                .animation(.easeOut(duration: 0.09), value: colonne)
             }
         }
         .frame(height: hauteurListe + hauteurEntete + ecartEnteteListe, alignment: .top)

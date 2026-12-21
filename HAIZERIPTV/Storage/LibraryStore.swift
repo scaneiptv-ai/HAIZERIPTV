@@ -29,10 +29,13 @@ struct LibraryData: Codable {
     var pinned: [String] = []
     /// Adresse qui a réellement répondu, par contenu : zapping immédiat ensuite.
     var knownStreams: [String: String] = [:]
+    /// 2.84 : logos personnalisés choisis par l'utilisateur (id du contenu -> URL).
+    var logoOverrides: [String: String] = [:]
 
     enum CodingKeys: String, CodingKey {
         case favorites, recents, progress, hiddenCategories, categoryOrder
         case categoryRenames, qualityMemory, hiddenItems, pinned, knownStreams
+        case logoOverrides
     }
 
     init() {}
@@ -51,6 +54,7 @@ struct LibraryData: Codable {
         hiddenItems = (try? box.decode([String].self, forKey: .hiddenItems)) ?? []
         pinned = (try? box.decode([String].self, forKey: .pinned)) ?? []
         knownStreams = (try? box.decode([String: String].self, forKey: .knownStreams)) ?? [:]
+        logoOverrides = (try? box.decode([String: String].self, forKey: .logoOverrides)) ?? [:]
     }
 }
 
@@ -132,6 +136,29 @@ final class LibraryStore: ObservableObject {
         } else {
             data.favorites.append(item.id)
         }
+    }
+
+    // MARK: Logos personnalisés (2.84)
+
+    func logoOverride(for id: String) -> String? {
+        data.logoOverrides[id]
+    }
+
+    /// Enregistre une adresse d'image personnelle pour ce contenu.
+    /// Vide ou nil = retour au logo fourni par le portail.
+    func setLogoOverride(_ url: String?, for id: String) {
+        let propre = (url ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if propre.isEmpty {
+            data.logoOverrides.removeValue(forKey: id)
+        } else {
+            data.logoOverrides[id] = propre
+        }
+    }
+
+    /// Adresse réellement affichée : logo personnalisé sinon logo du portail.
+    func logo(for item: MediaItem) -> String {
+        if let perso = data.logoOverrides[item.id], !perso.isEmpty { return perso }
+        return item.logo
     }
 
     // MARK: Récents

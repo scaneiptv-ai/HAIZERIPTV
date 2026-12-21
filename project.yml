@@ -22,14 +22,18 @@ targets:
       path: HAIZERIPTV/Info.plist
       properties:
         CFBundleDisplayName: HAIZER IPTV+
-        CFBundleShortVersionString: "2.83"
-        CFBundleVersion: "81"
+        CFBundleShortVersionString: "2.84"
+        CFBundleVersion: "82"
         UIRequiredDeviceCapabilities:
           - arm64
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
         NSLocalNetworkUsageDescription: "HAIZER IPTV+ se connecte a votre portail IPTV sur le reseau local."
         UILaunchScreen: {}
+        CFBundleURLTypes:
+          - CFBundleURLName: com.haizer.iptv.plus
+            CFBundleURLSchemes:
+              - haizer
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.haizer.iptv.plus

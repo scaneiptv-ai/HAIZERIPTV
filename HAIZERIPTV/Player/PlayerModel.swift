@@ -57,6 +57,13 @@ final class PlayerModel: ObservableObject {
     @Published var seekHint: String? = nil
     /// Position de reprise réellement appliquée (affichée dans l'OSD).
     @Published var resumePoint: Double = 0
+    /// 2.84 : force du signal (0 à 4 barres) déduite de l'avance du tampon
+    /// et de la capacité du lecteur à tenir la cadence.
+    @Published var signalBars: Int = 4
+    /// 2.84 : retard accumulé sur le direct (time-shift), en secondes.
+    @Published var liveDelay: Double = 0
+    /// 2.84 : le flux direct expose une fenêtre de navigation (> 2 s).
+    @Published var liveSeekable: Bool = false
     /// Vrai quand le contenu est confié à libVLC au lieu d'AVPlayer :
     /// conteneurs Matroska (.mkv), AVI, DIVX, WMV… qu'Apple ne décode pas.
     @Published private(set) var useVLC = false
@@ -79,6 +86,9 @@ final class PlayerModel: ObservableObject {
     private var readyWatchdog: Task<Void, Never>?
     private var osdTask: Task<Void, Never>?
     private var hintTask: Task<Void, Never>?
+    /// 2.84 : bornes de la fenêtre seekable du direct (time-shift).
+    private var liveEdge: Double? = nil
+    private var liveWindowStart: Double? = nil
     var osdDuration: Double = 4
     var onContentEnded: (() -> Void)?
     /// Journal technique : on garde la trace de l'adresse réellement refusée.
@@ -157,6 +167,11 @@ final class PlayerModel: ObservableObject {
         self.duration = 0
         self.bufferAhead = 0
         self.resumePoint = isLive ? 0 : max(0, resumeAt)
+        self.liveDelay = 0
+        self.liveSeekable = false
+        self.liveEdge = nil
+        self.liveWindowStart = nil
+        self.signalBars = 1
 
         // udp/rtsp/rtmp : AVPlayer ne sait pas les ouvrir, libVLC oui.
         let engineVLC = vlc || (candidates.first.map(StreamAddress.requiresVLC) ?? false)
@@ -226,6 +241,7 @@ final class PlayerModel: ObservableObject {
                 if value { VLCEngine.noteBuffering(); Diagnostics.shared.logPlayback("Buffering") }
             if !value { Diagnostics.shared.logPlayback("Playing") }
             self.isBuffering = value && !self.started
+            self.signalBars = value ? 1 : (self.isPlaying ? 4 : 2)
             }
         }.store(in: &vlcBag)
         engine.$started.sink { [weak self] value in
@@ -239,6 +255,7 @@ final class PlayerModel: ObservableObject {
                 self.notice = nil
                 self.lastEvent = "Lecture"
                 self.reprisesVLC = 0
+                self.signalBars = 4
                 self.scheduleOSDHide()
             }
         }.store(in: &vlcBag)
@@ -305,6 +322,7 @@ final class PlayerModel: ObservableObject {
         // Le son reste sur l'ancienne chaîne jusqu'à la bascule.
         target.isMuted = started
         target.play()
+        signalBars = 1
 
         if !started { isBuffering = true } else { isSwitching = true }
 
@@ -377,6 +395,7 @@ final class PlayerModel: ObservableObject {
         isBuffering = false
         isSwitching = false
         isPlaying = true
+        signalBars = 4
         errorText = nil
         notice = nil
         lastEvent = "Lecture"
@@ -471,6 +490,68 @@ final class PlayerModel: ObservableObject {
 
     func togglePlayPause() {
         if isPlaying { pause() } else { play() }
+    }
+
+    // MARK: Time-shift du direct (2.84)
+
+    /// Pause / reprise du direct : le flux reste en mémoire dans la fenêtre
+    /// seekable du manifest. Au-delà, le lecteur repart du bord disponible.
+    func toggleLivePlayPause() {
+        if isLive {
+            if isPlaying { pauseLive() } else { reprendreLive() }
+        } else {
+            togglePlayPause()
+        }
+    }
+
+    func pauseLive() {
+        guard isLive else { pause(); return }
+        pause(raison: "utilisateur")
+        lastEvent = "Direct en pause"
+        showOSD = true
+        scheduleOSDHide()
+    }
+
+    func reprendreLive() {
+        guard isLive else { play(); return }
+        let retard = liveDelay
+        play()
+        lastEvent = "Reprise du direct"
+        showOSD = true
+        scheduleOSDHide()
+        guard !useVLC, retard > 1.5 else { return }
+        let bord = liveEdge ?? (position + retard)
+        seekLive(to: bord - retard)
+    }
+
+    /// Retour immédiat au bord du direct (ou rechargement si le flux n'est
+    /// pas navigable).
+    func retourAuDirect() {
+        guard isLive else { return }
+        errorText = nil
+        liveDelay = 0
+        if useVLC {
+            reload()
+        } else if let fin = liveEdge, liveSeekable {
+            seekLive(to: max(0, fin - 1.2))
+            if !isPlaying { play() }
+        } else {
+            reload()
+        }
+        showOSD = true
+        scheduleOSDHide()
+    }
+
+    private func seekLive(to seconds: Double) {
+        guard !useVLC else { return }
+        var cible = max(0, seconds)
+        if let fin = liveEdge, fin > 0 { cible = min(cible, max(0, fin - 0.5)) }
+        if let debut = liveWindowStart { cible = max(cible, debut) }
+        position = cible
+        let player = activePlayer
+        Task { await player.seek(to: CMTime(seconds: cible, preferredTimescale: 600),
+                                 toleranceBefore: .zero,
+                                 toleranceAfter: CMTime(seconds: 1, preferredTimescale: 600)) }
     }
 
     // MARK: Sauts de 30 secondes
@@ -773,6 +854,35 @@ final class PlayerModel: ObservableObject {
             // D1 : pourcentage de tampon, cible 10 s d'avance.
             bufferPct = min(100, Int((max(0, ahead) / 10.0) * 100))
             if item.isPlaybackLikelyToKeepUp { isBuffering = false }
+            // 2.84 : time-shift du direct — fenêtre seekable du manifest HLS.
+            if isLive {
+                if let last = item.seekableTimeRanges.last?.timeRangeValue {
+                    let debut = last.start.seconds
+                    let fin = debut + last.duration.seconds
+                    if debut.isFinite, fin.isFinite, fin > debut {
+                        liveWindowStart = debut
+                        liveEdge = fin
+                        liveSeekable = (fin - debut) > 2
+                        liveDelay = max(0, fin - seconds)
+                    }
+                } else {
+                    liveSeekable = false
+                }
+            } else {
+                liveDelay = 0
+            }
+            // 2.84 : barres de force du signal en temps réel.
+            if isSwitching || isBuffering {
+                signalBars = 1
+            } else if ahead >= 6 {
+                signalBars = 4
+            } else if ahead >= 2.5 {
+                signalBars = 3
+            } else if ahead >= 0.8 {
+                signalBars = 2
+            } else {
+                signalBars = (item.isPlaybackLikelyToKeepUp && isPlaying) ? 3 : 1
+            }
         }
         isPlaying = activePlayer.rate > 0
     }
@@ -913,5 +1023,10 @@ final class PlayerModel: ObservableObject {
         isBuffering = false
         isSwitching = false
         seekHint = nil
+        liveDelay = 0
+        liveSeekable = false
+        liveEdge = nil
+        liveWindowStart = nil
+        signalBars = 4
     }
 }
