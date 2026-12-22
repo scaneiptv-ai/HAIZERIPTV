@@ -1347,6 +1347,7 @@ struct StalkerService {
                 var total = 0
                 var perPage = 0
                 var vide = false
+                var vus = Set<String>()
                 while page <= 12 {
                     let (rows, annonce, taille) = await orderedPage(
                         type: "series", genre: "", page: page, token: token, endpoint: endpoint,
@@ -1356,10 +1357,18 @@ struct StalkerService {
                         perPage = taille
                     }
                     if rows.isEmpty { vide = true; break }
-                    for entry in rows { brut.append((entry: entry, saison: numero)) }
+                    var ajoutes = 0
+                    for entry in rows {
+                        guard vus.insert(Self.signatureEpisode(entry)).inserted else { continue }
+                        brut.append((entry: entry, saison: numero))
+                        ajoutes += 1
+                    }
                     lus += rows.count
                     if total > 0, lus >= total { break }
                     if perPage > 0, rows.count < perPage { break }
+                    // Page sans rien de neuf : le portail ignore `p`, on
+                    // s'arrête au lieu d'afficher les mêmes épisodes en double.
+                    if ajoutes == 0 { break }
                     page += 1
                 }
                 if vide, lus == 0 {
@@ -1418,6 +1427,15 @@ struct StalkerService {
         details.plot = saisons.first?.string("description") ?? ""
         details.backdrop = saisons.first.map { artwork($0) } ?? ""
         return details
+    }
+
+    /// Signature d'un épisode : sa commande si elle existe, sinon son nom et
+    /// sa saison. Sert à ne jamais afficher deux fois le même épisode quand un
+    /// portail ignore la pagination.
+    private static func signatureEpisode(_ entry: [String: Any]) -> String {
+        let cmd = entry.string("cmd").trimmingCharacters(in: .whitespaces)
+        if !cmd.isEmpty { return cmd }
+        return "\(entry.string("season_id"))|\(entry.string("name"))"
     }
 
     /// Numéro de saison d'une ligne « saison » du portail.
