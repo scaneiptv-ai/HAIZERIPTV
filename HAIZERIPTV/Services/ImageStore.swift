@@ -72,7 +72,13 @@ final class ImageStore {
         // l'utilisateur sans image pendant le chargement.
         if Task.isCancelled { return nil }
         do {
-            let (data, _) = try await session.data(from: link)
+            let (data, reponse) = try await session.data(from: link)
+            // Une page d'erreur HTTP (404, 403…) n'est pas une image : on
+            // renvoie nil pour que le parent affiche son propre repli.
+            if let http = reponse as? HTTPURLResponse,
+               !(200...299).contains(http.statusCode) {
+                return nil
+            }
             guard let image = UIImage(data: data) else { return nil }
             // 2.51 : les affiches du portail sont petites (≈ 200 px). Sur un
             // écran 4K elles etaient floues : on les redessine en haute
@@ -82,20 +88,9 @@ final class ImageStore {
             if let fichier = Self.diskURL(url) { try? data.write(to: fichier, options: .atomic) }
             return haute
         } catch {
-            // Image "en attente" : un petit carré gris pendant le chargement,
-            // au lieu de Color.clear qui laissait l'utilisateur sans aucune
-            // indication visuelle.
-            let taille = CGSize(width: 120, height: 180)
-            let format = UIGraphicsImageRendererFormat.default()
-            format.scale = 1
-            format.opaque = false
-            let renderer = UIGraphicsImageRenderer(size: taille, format: format)
-            return renderer.image { contexte in
-                contexte.cgContext.setFillColor(UIColor.gray.cgColor)
-                // CGContext n'a pas de fillRect : la methode est fill(_:).
-                contexte.cgContext.setFillColor(UIColor.gray.cgColor)
-                contexte.cgContext.fill(CGRect(origin: .zero, size: taille))
-            }
+            // Echec reseau ou image illisible : nil, jamais un carre gris
+            // factice qui masquerait le repli (initiales / nom du contenu).
+            return nil
         }
     }
 }

@@ -221,7 +221,9 @@ struct RootView: View {
             SettingsStoreRef.current = settings
             model.log = log
             player.log = log
-            log.info("APP", "Demarrage HAIZER IPTV+ 2.84 (build 82) - direct 1 requete, VOD par pages, recherche portail - diagnostic a l'ecran - tvOS AVPlayer + libVLC")
+            let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+            let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
+            log.info("APP", "Demarrage HAIZER IPTV+ \(version) (build \(build)) - direct 1 requete, VOD par pages, recherche portail - diagnostic a l'ecran - tvOS AVPlayer + libVLC")
             Diagnostics.shared.uiReady()
             await model.load(source: settings.activeSource, settings: settings.settings, startup: true)
             guard !didLaunch else { return }

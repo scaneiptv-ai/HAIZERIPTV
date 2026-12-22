@@ -34,6 +34,8 @@ struct HomeHubView: View {
         let id: String
         let title: String
         let art: String
+        /// Image embarquée dans Assets.xcassets (prioritaire sur l'URL).
+        var asset: String? = nil
         let route: Route
     }
 
@@ -49,11 +51,13 @@ struct HomeHubView: View {
                  art: "https://sc02.alicdn.com/kf/A49d27b7743a54fa791e7c910f5d990ees.png",
                  route: .series),
             Tile(id: "favorites", title: "FAVORIS",
-            Tile(id: "search", title: "RECHERCHE",
-                 art: "https://sc02.alicdn.com/kf/A352cb8a0f9bd4b89a1ae212d9552bcf5z.png",
-                 route: .search),
-                 art: "https://sc02.alicdn.com/kf/Af9e92f87af5446b8bb7e36545d23d057o.png",
+                 art: "",
+                 asset: "FavoritesArt",
                  route: .favorites),
+            Tile(id: "search", title: "RECHERCHE",
+                 art: "",
+                 asset: "SearchArt",
+                 route: .search),
             Tile(id: "sources", title: "SOURCE",
                  art: "https://sc02.alicdn.com/kf/A541338d2c4104a168d4ccee57424f594t.png",
                  route: .sources),
@@ -196,7 +200,14 @@ struct HomeHubView: View {
             LinearGradient(colors: [Color(hex: 0x1B63D6), Color(hex: 0x061530)],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
 
-            RemoteImage(url: tile.art, contentMode: .fill)
+            if let asset = tile.asset {
+                // Image locale embarquée : toujours disponible, même sans réseau.
+                Image(asset)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+            } else {
+                RemoteImage(url: tile.art, contentMode: .fill)
+            }
         }
     }
 

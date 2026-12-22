@@ -1,6 +1,6 @@
 import SwiftUI
 
-// MARK: - Recherche
+// MARK: - Recherche (2.85 : différée, bornée, filtres par type)
 
 struct SearchView: View {
 
@@ -12,53 +12,84 @@ struct SearchView: View {
 
     @State private var query: String = ""
     @State private var favoritesOnly = false
+    @State private var typeFilter: ContentKind? = nil
+    /// Résultats calculés dans une tâche différée : le corps de la vue ne
+    /// filtre jamais les ~16 000 contenus à chaque frappe.
+    @State private var results: [MediaItem] = []
+    @State private var searching = true
     @FocusState private var isSearchFieldFocused: Bool
 
-    private var results: [MediaItem] {
-        model.search(query, favoritesOnly: favoritesOnly, library: library)
+    private let maxResults = 160
+
+    private var searchKey: String {
+        "\(query)|\(typeFilter?.rawValue ?? "all")|\(favoritesOnly ? 1 : 0)|\(model.dataVersion)|\(library.data.favorites.count)"
     }
 
     var body: some View {
         ZStack {
             Palette.background.ignoresSafeArea()
-            VStack(alignment: .leading, spacing: 22) {
+            VStack(alignment: .leading, spacing: 18) {
                 Text("Recherche").font(.system(size: 40, weight: .bold))
 
-                HStack(spacing: 18) {
+                HStack(spacing: 14) {
                     HStack(spacing: 12) {
                         Image(systemName: "magnifyingglass").foregroundStyle(.white.opacity(0.5))
-                        TextField("Nom d'une chaîne, d'un film, d'une série ou d'une catégorie", text: $query)
+                        TextField("Chaîne, film, série ou catégorie", text: $query)
                             .font(.system(size: 26))
                             .textFieldStyle(.plain)
                             .focused($isSearchFieldFocused)
                     }
-                    .padding(.horizontal, 22).padding(.vertical, 16)
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 14)
                     .background(Palette.card, in: RoundedRectangle(cornerRadius: 14))
-
-                    Button {
-                        favoritesOnly.toggle()
-                    } label: {
-                        Label("Favoris seulement", systemImage: favoritesOnly ? "star.fill" : "star")
-                            .padding(.horizontal, 18).padding(.vertical, 14)
-                            .background(favoritesOnly ? Palette.green.opacity(0.9) : Palette.card, in: Capsule())
-                            .foregroundStyle(favoritesOnly ? .black : .white)
-                    }
-                    .buttonStyle(.plain)
+                    .frame(maxWidth: 720)
                 }
 
-                Text("\(results.count) résultat(s)")
-                    .font(.system(size: 22)).foregroundStyle(.white.opacity(0.5))
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 12) {
+                        typeFilterButton("Tous", kind: nil, icon: "square.grid.2x2")
+                        typeFilterButton("LIVE", kind: .live, icon: "tv")
+                        typeFilterButton("FILMS", kind: .vod, icon: "film")
+                        typeFilterButton("SÉRIES", kind: .series, icon: "play.rectangle")
+                        Button {
+                            favoritesOnly.toggle()
+                        } label: {
+                            Label("Favoris seulement", systemImage: favoritesOnly ? "star.fill" : "star")
+                                .font(.system(size: 19, weight: .semibold))
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 12)
+                                .background(favoritesOnly ? Palette.amber.opacity(0.92) : Palette.card, in: Capsule())
+                                .foregroundStyle(favoritesOnly ? .black : .white)
+                        }
+                        .buttonStyle(.card)
+                    }
+                    .padding(.vertical, 4)
+                }
 
-                if results.isEmpty {
+                HStack(spacing: 10) {
+                    Text(searching ? "Recherche…" : "\(results.count) résultat(s)")
+                        .font(.system(size: 22))
+                        .foregroundStyle(.white.opacity(0.55))
+                    if results.count >= maxResults, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Text("· affine avec un filtre ou un mot plus précis")
+                            .font(.system(size: 18))
+                            .foregroundStyle(Palette.amberBright.opacity(0.9))
+                    }
+                }
+
+                if results.isEmpty && !searching {
                     MessageState(symbol: "magnifyingglass", title: "Aucun résultat",
                                  message: "Essaie un autre mot-clé ou vérifie que la source est chargée.")
+                } else if results.isEmpty {
+                    LoadingState(text: "Recherche…")
                 } else {
                     ScrollView {
                         LazyVGrid(columns: [GridItem(.flexible(), spacing: 18), GridItem(.flexible(), spacing: 18)],
                                   spacing: 12) {
                             ForEach(results) { item in
-                                ChannelCard(item: item, isFavorite: library.isFavorite(item.id),
-                                            showLogo: settings.settings.showLogos) {
+                                SearchResultCard(item: item,
+                                                 isFavorite: library.isFavorite(item.id),
+                                                 showLogo: settings.settings.showLogos) {
                                     onPlay(item)
                                 }
                             }
@@ -68,9 +99,178 @@ struct SearchView: View {
                 }
             }
             .padding(.horizontal, 60)
-            .padding(.vertical, 40)
+            .padding(.vertical, 36)
         }
         .navigationTitle("Recherche")
+        .onAppear {
+            // Laisse la vue entrer dans la hiérarchie avant de donner le focus
+            // au champ : le clavier tvOS s'ouvre directement, on peut taper.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                isSearchFieldFocused = true
+            }
+        }
+        .task(id: searchKey) {
+            await lancerRecherche()
+        }
+    }
+
+    @MainActor
+    private func lancerRecherche() async {
+        let propre = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !propre.isEmpty {
+            // Anti-rebond : on attend une courte pause avant de filtrer tout
+            // le catalogue, sinon chaque lettre relance un parcours complet.
+            try? await Task.sleep(nanoseconds: 220_000_000)
+            if Task.isCancelled { return }
+            searching = true
+        } else {
+            searching = false
+        }
+
+        let kind = typeFilter
+        let favOnly = favoritesOnly
+
+        if propre.isEmpty {
+            var pool = model.items
+            if favOnly { pool = pool.filter { library.isFavorite($0.id) } }
+            if let kind { pool = pool.filter { $0.kind == kind } }
+            results = Array(pool.prefix(maxResults))
+            searching = false
+            return
+        }
+
+        var base = model.search(propre, favoritesOnly: favOnly, library: library)
+        if let kind {
+            base = base.filter { $0.kind == kind }
+        }
+        if Task.isCancelled { return }
+
+        // Priorité : nom qui COMMENCE par la recherche, puis nom qui la
+        // contient, puis catégorie / reste. Parcours linéaire, plafonné.
+        let needle = propre.lowercased()
+        let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
+        let anchored: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive, .anchored]
+        var debut: [MediaItem] = []
+        var nom: [MediaItem] = []
+        var reste: [MediaItem] = []
+        for item in base {
+            if item.name.range(of: needle, options: anchored) != nil {
+                debut.append(item)
+            } else if item.name.range(of: needle, options: options) != nil {
+                nom.append(item)
+            } else {
+                reste.append(item)
+            }
+        }
+        var sortie: [MediaItem] = []
+        sortie.reserveCapacity(min(maxResults, base.count))
+        for groupe in [debut, nom, reste] {
+            for item in groupe where sortie.count < maxResults {
+                sortie.append(item)
+            }
+            if sortie.count >= maxResults { break }
+        }
+        results = sortie
+        searching = false
+    }
+
+    private func typeFilterButton(_ title: String, kind: ContentKind?, icon: String) -> some View {
+        let isSelected = (kind == nil ? typeFilter == nil : typeFilter == kind)
+        return Button {
+            typeFilter = kind
+        } label: {
+            Label(title, systemImage: icon)
+                .font(.system(size: 19, weight: .semibold))
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .background(isSelected ? Palette.focusCyan.opacity(0.9) : Palette.card, in: Capsule())
+                .foregroundStyle(isSelected ? .black : .white)
+        }
+        .buttonStyle(.card)
+    }
+}
+
+/// Carte de résultat avec badge de type (LIVE / FILM / SÉRIE).
+struct SearchResultCard: View {
+    let item: MediaItem
+    let isFavorite: Bool
+    let showLogo: Bool
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 14) {
+                if showLogo {
+                    MediaLogo(url: item.logo, name: item.name, size: CGSize(width: 96, height: 56))
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) {
+                        typeBadge
+                        Text(item.name)
+                            .font(.system(size: 20, weight: .semibold))
+                            .lineLimit(1)
+                    }
+                    HStack(spacing: 6) {
+                        if !item.displayNumber.isEmpty {
+                            Text("#\(item.displayNumber)")
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundStyle(Palette.green)
+                        }
+                        Text(subtitleText)
+                            .font(.system(size: 15))
+                            .foregroundStyle(Palette.textSecondary)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 0)
+                if isFavorite {
+                    Image(systemName: "star.fill")
+                        .foregroundStyle(Palette.amber)
+                        .font(.system(size: 16))
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(.card)
+    }
+
+    private var badgeText: String {
+        switch item.kind {
+        case .live: return "LIVE"
+        case .vod: return "FILM"
+        case .series: return "SÉRIE"
+        }
+    }
+
+    private var badgeColor: Color {
+        switch item.kind {
+        case .live: return Palette.liveRed
+        case .vod: return Palette.focusCyan
+        case .series: return Palette.amber
+        }
+    }
+
+    private var typeBadge: some View {
+        Text(badgeText)
+            .font(.system(size: 12, weight: .bold))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(badgeColor.opacity(0.25), in: Capsule())
+            .foregroundStyle(badgeColor)
+    }
+
+    private var subtitleText: String {
+        switch item.kind {
+        case .live:
+            return item.currentProgram.isEmpty ? item.category : item.currentProgram
+        case .vod:
+            let year = item.year.isEmpty ? "" : " · \(item.year)"
+            return item.category + year
+        case .series:
+            return item.category.isEmpty ? "S\(item.season) E\(item.episode)" : item.category
+        }
     }
 }
 
@@ -124,7 +324,7 @@ struct FavoritesView: View {
                             .foregroundStyle(Palette.textMuted)
                     }
                     Spacer()
-                    TVHintBar(text: "Sélectionne une chaîne pour l'aperçu · Appui long pour retirer")
+                    TVHintBar(text: "Appuie sur une chaîne pour le plein écran · Appui long pour retirer")
                 }
 
                 HStack(alignment: .top, spacing: 20) {
@@ -179,6 +379,14 @@ struct FavoritesView: View {
                                 logo: library.logo(for: item),
                                 isFocused: focusedItem?.id == item.id,
                                 onFocus: { startPreview(item) },
+                                onSelect: {
+                                    // 2.85 : OK sur une chaîne ouvre DIRECTEMENT
+                                    // le plein écran (avant, il fallait viser un
+                                    // second bouton « Plein écran »).
+                                    previewJob?.cancel()
+                                    preview.mute()
+                                    onPlay(item)
+                                },
                                 onRemove: {
                                     library.toggleFavorite(item)
                                     refreshFavorites()
@@ -219,8 +427,11 @@ struct FavoritesView: View {
                     // Pas de chaîne en focus : placeholder
                     VStack(spacing: 10) {
                         Image(systemName: "tv").font(.system(size: 48)).foregroundStyle(Palette.textMuted.opacity(0.5))
-                        Text("Sélectionne une chaîne")
-                            .font(.system(size: 18)).foregroundStyle(Palette.textMuted)
+                        Text("Survole une chaîne pour l'aperçu, appuie pour le plein écran")
+                            .font(.system(size: 18))
+                            .foregroundStyle(Palette.textMuted)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 16)
                     }
                 }
 
@@ -251,6 +462,7 @@ struct FavoritesView: View {
             // Bouton lire en plein écran
             if let focused = focusedItem {
                 TVPillButton(icon: "play.fill", title: "Plein écran", filled: true) {
+                    previewJob?.cancel()
                     preview.mute()
                     onPlay(focused)
                 }
@@ -298,13 +510,13 @@ struct LiveFavoriteRow: View {
     let logo: String
     let isFocused: Bool
     var onFocus: () -> Void
+    /// 2.85 : appui OK = plein écran direct.
+    var onSelect: () -> Void
     var onRemove: () -> Void
 
     var body: some View {
-        // Tap = petit écran d'aperçu (pas plein écran direct)
-        // Plein écran = bouton "Plein écran" dans le panneau d'aperçu
         Button {
-            onFocus()
+            onSelect()
         } label: {
             HStack(spacing: 12) {
                 MediaLogo(url: logo, name: item.name, size: CGSize(width: 64, height: 40))
@@ -330,6 +542,9 @@ struct LiveFavoriteRow: View {
                             .foregroundStyle(Palette.liveRed)
                     }
                 }
+                Image(systemName: "play.circle.fill")
+                    .font(.system(size: 22))
+                    .foregroundStyle(isFocused ? Palette.focusCyan : Palette.textMuted.opacity(0.7))
             }
             .padding(.horizontal, 14).padding(.vertical, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -349,7 +564,14 @@ struct LiveFavoriteRow: View {
         .onFocusChange { focused in
             if focused { onFocus() }
         }
-        // Appui long = retirer du favoris
-        .onLongPressGesture(minimumDuration: 0.7) { onRemove() }
+        // Appui long = retirer des favoris (menu contextuel natif tvOS,
+        // plus fiable qu'un geste posé sur un Button).
+        .contextMenu {
+            Button(role: .destructive) {
+                onRemove()
+            } label: {
+                Label("Retirer des favoris", systemImage: "star.slash")
+            }
+        }
     }
 }

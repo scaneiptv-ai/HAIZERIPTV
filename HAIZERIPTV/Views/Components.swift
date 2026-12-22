@@ -144,16 +144,23 @@ struct MediaLogo: View {
     let name: String
     var size: CGSize = CGSize(width: 120, height: 68)
 
+    @State private var manquee = false
+
+    private var montreImage: Bool { !url.isEmpty && !manquee }
+
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 10).fill(Palette.glass)
-            if !url.isEmpty {
-                RemoteImage(url: url, contentMode: .fit, padding: 4)
+            if montreImage {
+                RemoteImage(url: url, contentMode: .fit, padding: 4) { manquee = true }
             } else {
+                // URL vide, logo mort (404) ou illisible : initiales de la
+                // chaîne au lieu d'une case vide ou d'un carré gris.
                 placeholder
             }
         }
         .frame(width: size.width, height: size.height)
+        .onChange(of: url) { _ in manquee = false }
     }
 
     private var placeholder: some View {
