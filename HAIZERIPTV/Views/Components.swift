@@ -189,14 +189,14 @@ struct Poster: View {
         ZStack {
             RoundedRectangle(cornerRadius: 14).fill(Palette.glass)
             if montreImage {
-                // 2.52 : une seule image, en .fill, dans un cadre au ratio des
-                // affiches (2:3). L'ancienne version superposait deux fois la
-                // meme image (.fill a 22 % + .fit) : deux rendus et deux
-                // lectures par vignette, pour un cadrage incoherent.
-                // Pas de `.interpolation` ici : ce modificateur n'existe que sur
-                // `Image`, pas sur une vue generique. Le lissage est deja fait
-                // une fois pour toutes par `ImageStore.agrandir`.
-                RemoteImage(url: url, contentMode: .fill) { manquee = true }
+                // 2.87 : l'affiche entiere, jamais rognee. Le portail melange
+                // des jaquettes 2:3 et des captures 16:9 : un `.fill` coupait
+                // les bords des secondes (visages et titres hors cadre). Un
+                // `.fit` dans le meme cadre montre toute l'image ; le fond
+                // vitre comble les marges. Pas de `.interpolation` ici : ce
+                // modificateur n'existe que sur `Image`, pas sur une vue
+                // generique. Le lissage est deja fait par `ImageStore`.
+                RemoteImage(url: url, contentMode: .fit) { manquee = true }
                     .clipShape(RoundedRectangle(cornerRadius: 12))
             } else {
                 // Image absente, ou chargement echoue : on affiche le nom

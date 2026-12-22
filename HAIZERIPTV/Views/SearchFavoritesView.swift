@@ -29,6 +29,13 @@ struct SearchView: View {
 
     private let maxResults = 160
 
+    /// Réponse du portail pour un type : distingue « zéro résultat » d'un
+    /// échec de session, pour ne pas mettre en cache une réponse invalide.
+    private struct ResultatPortail {
+        var items: [MediaItem] = []
+        var failed = false
+    }
+
     private var searchKey: String {
         "\(query)|\(typeFilter?.rawValue ?? "all")|\(favoritesOnly ? 1 : 0)|\(model.dataVersion)|\(library.data.favorites.count)"
     }
@@ -205,25 +212,37 @@ struct SearchView: View {
         // deux handshakes simultanés peuvent invalider le jeton de l'autre.
         _ = await service.session()
         if Task.isCancelled { return }
-        var portail: [MediaItem] = []
+        var resultat = ResultatPortail()
         if veutFilms && veutSeries {
             async let films = Self.chercherPortail(service: service, type: "vod", query: propre)
             async let series = Self.chercherPortail(service: service, type: "series", query: propre)
             let (f, s) = await (films, series)
-            portail = f + s
+            resultat.items = f.items + s.items
+            resultat.failed = f.failed && s.failed
         } else if veutFilms {
-            portail = await Self.chercherPortail(service: service, type: "vod", query: propre)
+            resultat = await Self.chercherPortail(service: service, type: "vod", query: propre)
         } else if veutSeries {
-            portail = await Self.chercherPortail(service: service, type: "series", query: propre)
+            resultat = await Self.chercherPortail(service: service, type: "series", query: propre)
         }
         if Task.isCancelled { return }
+        // Le cache garde la réponse brute du portail (sans le filtre favoris) :
+        // sinon une recherche « favoris seulement » empoisonnait la suivante.
+        if !resultat.failed {
+            if portalCache.count > 40 { portalCache.removeAll() }
+            portalCache[cacheKey] = resultat.items
+        }
+        var portail = resultat.items
         if favOnly { portail = portail.filter { library.isFavorite($0.id) } }
-        if portalCache.count > 40 { portalCache.removeAll() }
-        portalCache[cacheKey] = portail
         portalSearching = false
-        portalNote = portail.isEmpty
-            ? "aucun film ni série sur le portail"
-            : "\(portail.count) film(s)/série(s) sur le portail"
+        let nbFilms = portail.filter { $0.kind == .vod }.count
+        let nbSeries = portail.filter { $0.kind == .series }.count
+        if resultat.failed {
+            portalNote = "portail : session expirée, relance la recherche"
+        } else if portail.isEmpty {
+            portalNote = "aucun film ni série sur le portail"
+        } else {
+            portalNote = "\(nbFilms) film(s) · \(nbSeries) série(s) sur le portail"
+        }
         results = Self.fusionner(locaux: results, portail: portail,
                                  needle: propre, limite: maxResults)
     }
@@ -231,10 +250,18 @@ struct SearchView: View {
     /// Interroge le portail sur un type (`vod` ou `series`) : deux pages au
     /// maximum (14 titres par page), jamais tout le catalogue.
     nonisolated private static func chercherPortail(service: StalkerService, type: String,
-                                                   query: String) async -> [MediaItem] {
-        let premier = await service.page(type: type, genre: "", page: 1, genreName: "",
+                                                   query: String) async -> ResultatPortail {
+        var premier = await service.page(type: type, genre: "", page: 1, genreName: "",
                                          search: query, forceNumber: false)
-        guard !premier.failed else { return [] }
+        // Certains panneaux répondent une liste vide (au lieu de
+        // « UDONTHAVEACCESS ») quand le jeton a expiré : une seule relance
+        // avec un handshake neuf évite de conclure « aucun film » à tort.
+        if premier.items.isEmpty, !premier.failed {
+            premier = await service.page(type: type, genre: "", page: 1, genreName: "",
+                                         search: query, forceNumber: false,
+                                         sessionFraiche: true)
+        }
+        if premier.failed { return ResultatPortail(items: [], failed: true) }
         var items = premier.items
         let perPage = premier.perPage > 0 ? premier.perPage : items.count
         if perPage > 0, premier.total > items.count, items.count >= perPage {
@@ -245,7 +272,7 @@ struct SearchView: View {
                 items.append(item)
             }
         }
-        return Array(items.prefix(40))
+        return ResultatPortail(items: Array(items.prefix(40)), failed: false)
     }
 
     /// Priorité : nom qui COMMENCE par la recherche, puis nom qui la

@@ -47,7 +47,32 @@ struct StalkerService {
         endpointCache[id] ?? storedString("endpoint", for: id)
     }
 
+    /// Un jeton utilisable. Certains portails répondent `UDONTHAVEACCESS`
+    /// avec un HTTP 200 : ce n'est pas un jeton, et le réenregistrer bloquait
+    /// la session pour de bon (chaque handshake le renvoyait tel quel).
+    static func tokenValide(_ token: String) -> Bool {
+        let propre = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !propre.isEmpty else { return false }
+        let majuscules = propre.uppercased()
+        return !majuscules.contains("DONTHAVE")
+            && !majuscules.contains("ACCESSDENIED")
+            && !majuscules.contains("NOTAUTHORIZED")
+            && majuscules != "NULL"
+    }
+
+    /// Oublie la session courante (mémoire + disque). Le prochain `session()`
+    /// refait un handshake propre, sans renvoyer le jeton mort au portail.
+    static func invaliderSession(pour id: UUID) {
+        tokenCache[id] = nil
+        UserDefaults.standard.removeObject(forKey: "haizer.stalker.token.\(id.uuidString)")
+        UserDefaults.standard.removeObject(forKey: "haizer.stalker.tokenAt.\(id.uuidString)")
+    }
+
     private static func remember(token: String, endpoint: String, for id: UUID) {
+        guard tokenValide(token) else {
+            invaliderSession(pour: id)
+            return
+        }
         tokenCache[id] = token
         endpointCache[id] = endpoint
         store(token, as: "token", for: id)
@@ -177,39 +202,58 @@ struct StalkerService {
             throw LoadError("Adresse MAC Stalker requise (ex: 00:1A:79:XX:XX:XX)")
         }
         let target = endpoint ?? Self.endpointCache[source.id] ?? endpoints[0]
-        var url = "\(target)?type=stb&action=handshake&JsHttpRequest=1-xml"
-        if let cached = Self.tokenCache[source.id], !cached.isEmpty {
-            url += "&token=\(enc(cached))"
+        // 2.87 : ne jamais réutiliser un jeton mort. Un portail peut répondre
+        // « UDONTHAVEACCESS » à un handshake fait avec un ancien jeton ; en le
+        // réenregistrant, l'application restait bloquée sur cette session.
+        // On essaie donc le jeton en cache s'il est valide, puis SANS jeton.
+        var jetons: [String?] = []
+        if let cached = Self.tokenCache[source.id], Self.tokenValide(cached) {
+            jetons.append(cached)
         }
-        // Certains portails n'acceptent le handshake qu'avec le paramètre
-        // « prehash ». On essaie sans, puis avec, plutôt que d'échouer.
-        var body = ""
-        for suffixe in ["", "&prehash=0"] {
-            // 2.56 : 20 s maximum par tentative de handshake. Au-dela, on
-            // passe a la suivante puis au cache, au lieu de bloquer a 45 %.
-            if let reponse = try? await Http.text(fresh(url + suffixe), headers: baseHeaders, timeout: 20) {
-                body = reponse
-                if reponse.contains("token") { break }
+        jetons.append(nil)
+        for jeton in jetons {
+            var url = "\(target)?type=stb&action=handshake&JsHttpRequest=1-xml"
+            if let valeur = jeton, !valeur.isEmpty { url += "&token=\(enc(valeur))" }
+            // Certains portails n'acceptent le handshake qu'avec le paramètre
+            // « prehash ». On essaie sans, puis avec, plutôt que d'échouer.
+            var body = ""
+            for suffixe in ["", "&prehash=0"] {
+                // 2.56 : 20 s maximum par tentative de handshake. Au-dela, on
+                // passe a la suivante puis au cache, au lieu de bloquer a 45 %.
+                if let reponse = try? await Http.text(fresh(url + suffixe), headers: baseHeaders, timeout: 20) {
+                    body = reponse
+                    if reponse.contains("token") { break }
+                }
             }
-        }
-        guard let json = parse(body), let js = json["js"] as? [String: Any] else {
-            // Certains portails renvoient le jeton à la racine.
-            if let json = parse(body), let root = json["token"] as? String, !root.isEmpty {
-                Self.remember(token: root, endpoint: target, for: source.id)
-                return root
+            if let json = parse(body) {
+                // Certains portails renvoient le jeton à la racine.
+                if let js = json["js"] as? [String: Any],
+                   let token = js["token"] as? String, Self.tokenValide(token) {
+                    Self.remember(token: token, endpoint: target, for: source.id)
+                    await activerProfil(token: token, endpoint: target)
+                    return token
+                }
+                if let token = json["token"] as? String, Self.tokenValide(token) {
+                    Self.remember(token: token, endpoint: target, for: source.id)
+                    await activerProfil(token: token, endpoint: target)
+                    return token
+                }
             }
-            throw LoadError("réponse de handshake illisible (portail ou MAC refusé)")
+            // Réponse inutilisable (jeton mort, portail en cache, MAC refusée) :
+            // on efface le jeton et on retente sans lui.
+            Self.invaliderSession(pour: source.id)
         }
-        let token = (js["token"] as? String) ?? Self.tokenCache[source.id] ?? ""
-        guard !token.isEmpty else {
-            throw LoadError("jeton refusé par le portail (MAC non autorisée ?)")
-        }
-        Self.remember(token: token, endpoint: target, for: source.id)
-        // Le profil active la session : sans lui, la liste peut rester vide.
+        throw LoadError("jeton refusé par le portail (MAC non autorisée ?)")
+    }
+
+    /// Active la session côté portail. Sans ce `get_profile`, plusieurs
+    /// panneaux renvoient des listes vides. Un refus ici n'est pas fatal : le
+    /// jeton du handshake reste utilisable (certains portails répondent
+    /// « UDONTHAVEACCESS » à cette seule route).
+    private func activerProfil(token: String, endpoint: String) async {
         _ = try? await Http.text(
-            fresh("\(target)?type=stb&action=get_profile&hd=1&ver=ImageDescription%3A%200.2.18-r23-250&num_banks=2&sn=\(serialNumber)&stb_type=MAG270&client_type=STB&image_version=218&video_out=hdmi&device_id=\(serialNumber)&device_id2=\(serialNumber)&signature=\(signature)&auth_second_step=1&hw_version=1.7-BD-00&hw_version_2=1.7-BD-00&api_signature=262&timestamp=\(Int(Date().timeIntervalSince1970))&not_valid_before=2014-11-11%2000%3A00%3A00&not_valid_after=2029-12-31%2000%3A00%3A00&metrics=%7B%22mac%22%3A%22\(macAddress)%22%2C%22sn%22%3A%22\(serialNumber)%22%2C%22model%22%3A%22MAG270%22%2C%22type%22%3A%22STB%22%2C%22uid%22%3A%22%22%2C%22random%22%3A%22%22%7D&prehash=0&JsHttpRequest=1-xml"),
-            headers: authHeaders(token, endpoint: target))
-        return token
+            fresh("\(endpoint)?type=stb&action=get_profile&hd=1&ver=ImageDescription%3A%200.2.18-r23-250&num_banks=2&sn=\(serialNumber)&stb_type=MAG270&client_type=STB&image_version=218&video_out=hdmi&device_id=\(serialNumber)&device_id2=\(serialNumber)&signature=\(signature)&auth_second_step=1&hw_version=1.7-BD-00&hw_version_2=1.7-BD-00&api_signature=262&timestamp=\(Int(Date().timeIntervalSince1970))&not_valid_before=2014-11-11%2000%3A00%3A00&not_valid_after=2029-12-31%2000%3A00%3A00&metrics=%7B%22mac%22%3A%22\(macAddress)%22%2C%22sn%22%3A%22\(serialNumber)%22%2C%22model%22%3A%22MAG270%22%2C%22type%22%3A%22STB%22%2C%22uid%22%3A%22%22%2C%22random%22%3A%22%22%7D&prehash=0&JsHttpRequest=1-xml"),
+            headers: authHeaders(token, endpoint: endpoint))
     }
 
     func authHeaders(_ token: String, endpoint: String) -> [String: String] {
@@ -237,10 +281,17 @@ struct StalkerService {
     /// Le jeton en mémoire est prioritaire ; à défaut on relit celui du dernier
     /// lancement, s'il a moins de dix minutes (au-delà, le portail l'a oublié).
     static func cachedToken(for sourceID: UUID, within seconds: Double = 600) -> String {
-        if let live = tokenCache[sourceID], !live.isEmpty { return live }
-        guard let stored = storedString("token", for: sourceID), !stored.isEmpty else { return "" }
+        if let live = tokenCache[sourceID], tokenValide(live) { return live }
+        tokenCache[sourceID] = nil
+        guard let stored = storedString("token", for: sourceID), tokenValide(stored) else {
+            invaliderSession(pour: sourceID)
+            return ""
+        }
         let at = UserDefaults.standard.double(forKey: "haizer.stalker.tokenAt.\(sourceID.uuidString)")
-        guard at > 0, Date().timeIntervalSince1970 - at < seconds else { return "" }
+        guard at > 0, Date().timeIntervalSince1970 - at < seconds else {
+            invaliderSession(pour: sourceID)
+            return ""
+        }
         tokenCache[sourceID] = stored
         return stored
     }
@@ -269,10 +320,14 @@ struct StalkerService {
     func watchdog(init starting: Bool) async {
         let endpoint = Self.endpointCache[source.id] ?? endpoints[0]
         var token = Self.tokenCache[source.id] ?? ""
+        if !Self.tokenValide(token) {
+            Self.invaliderSession(pour: source.id)
+            token = ""
+        }
         if token.isEmpty {
             token = (try? await handshake(endpoint: endpoint)) ?? ""
         }
-        guard !token.isEmpty else { return }
+        guard Self.tokenValide(token) else { return }
         let url = "\(endpoint)?type=watchdog&action=get_events"
             + "&event_active_id=0&cur_play_type=0&init=\(starting ? 1 : 0)"
             + "&JsHttpRequest=1-xml&token=\(enc(token))"
@@ -1254,59 +1309,101 @@ struct StalkerService {
     /// réponse telle quelle comme liste d'épisodes.
     func seasonsAndEpisodes(movieID: String) async -> MediaDetails {
         var details = MediaDetails()
-        let endpoint = Self.endpointCache[source.id] ?? endpoints[0]
-        var token = Self.tokenCache[source.id] ?? ""
-        if token.isEmpty {
-            token = (try? await handshake(endpoint: endpoint)) ?? ""
-        }
-        guard !token.isEmpty, !movieID.isEmpty else { return details }
+        guard !movieID.isEmpty else { return details }
+        guard let sessionCourante = await session() else { return details }
+        var token = sessionCourante.token
+        var endpoint = sessionCourante.endpoint
 
-        let saisons = await orderedList(type: "series", genre: "", page: 1, token: token, endpoint: endpoint,
-                                        extra: "&movie_id=\(enc(movieID))&season_id=0&episode_id=0")
+        func charger(_ extra: String, _ jeton: String, _ adresse: String) async -> [[String: Any]] {
+            await orderedList(type: "series", genre: "", page: 1, token: jeton,
+                              endpoint: adresse, extra: extra)
+        }
+
+        let demandeSaisons = "&movie_id=\(enc(movieID))&season_id=0&episode_id=0"
+        var saisons = await charger(demandeSaisons, token, endpoint)
+        if saisons.isEmpty {
+            // Jeton mort : un handshake propre puis une seule nouvelle tentative.
+            Self.invaliderSession(pour: source.id)
+            guard let frais = await session() else { return details }
+            token = frais.token
+            endpoint = frais.endpoint
+            saisons = await charger(demandeSaisons, token, endpoint)
+        }
         var brut: [(entry: [String: Any], saison: Int)] = []
 
         if saisons.isEmpty || saisons.count > 60 {
             // Portail plat : la première réponse contient déjà les épisodes.
-            let plats = await orderedList(type: "series", genre: "", page: 1, token: token, endpoint: endpoint,
-                                          extra: "&movie_id=\(enc(movieID))&season_id=&episode_id=0")
-            for entry in plats { brut.append((entry: entry, saison: entry.int("season_number"))) }
+            let plats = await charger("&movie_id=\(enc(movieID))&season_id=&episode_id=0", token, endpoint)
+            for entry in plats { brut.append((entry: entry, saison: 0)) }
         } else {
             for saison in saisons {
                 let sid = saison.string("id")
                 guard !sid.isEmpty else { continue }
-                let numero = saison.int("season_number") > 0 ? saison.int("season_number") : (Int(sid) ?? 1)
-                var episodes = await orderedList(type: "series", genre: "", page: 1, token: token, endpoint: endpoint,
-                                                 extra: "&movie_id=\(enc(movieID))&season_id=\(enc(sid))&episode_id=0")
-                if episodes.isEmpty {
-                    episodes = await orderedList(type: "series", genre: "", page: 1, token: token, endpoint: endpoint,
-                                                 extra: "&movie_id=\(enc(movieID))&season_id=\(enc(sid))")
+                let numero = Self.numeroSaison(saison, sid: sid)
+                // Un portail renvoie 14 épisodes par page : sans pagination,
+                // une saison de 24 épisodes n'en montrait que 14.
+                var page = 1
+                var lus = 0
+                var total = 0
+                var perPage = 0
+                var vide = false
+                while page <= 12 {
+                    let (rows, annonce, taille) = await orderedPage(
+                        type: "series", genre: "", page: page, token: token, endpoint: endpoint,
+                        extra: "&movie_id=\(enc(movieID))&season_id=\(enc(sid))&episode_id=0")
+                    if page == 1 {
+                        total = annonce
+                        perPage = taille
+                    }
+                    if rows.isEmpty { vide = true; break }
+                    for entry in rows { brut.append((entry: entry, saison: numero)) }
+                    lus += rows.count
+                    if total > 0, lus >= total { break }
+                    if perPage > 0, rows.count < perPage { break }
+                    page += 1
                 }
-                for entry in episodes { brut.append((entry: entry, saison: numero)) }
+                if vide, lus == 0 {
+                    // Variante sans `episode_id` : quelques panneaux l'exigent.
+                    let (rows, _, _) = await orderedPage(
+                        type: "series", genre: "", page: 1, token: token, endpoint: endpoint,
+                        extra: "&movie_id=\(enc(movieID))&season_id=\(enc(sid))")
+                    for entry in rows { brut.append((entry: entry, saison: numero)) }
+                }
             }
             // Portail qui renvoie directement des épisodes alors qu'on lui
             // demandait des saisons : on les prend tels quels plutôt que
             // d'afficher une série vide.
             if brut.isEmpty {
-                for entry in saisons { brut.append((entry: entry, saison: entry.int("season_number"))) }
+                for entry in saisons {
+                    brut.append((entry: entry, saison: Self.numeroSaison(entry, sid: entry.string("id"))))
+                }
             }
         }
 
         var episodes: [SeriesEpisode] = []
         for (index, paire) in brut.enumerated() {
             let entry = paire.entry
-            let rowID = entry.string("id")
             let cmd = entry.string("cmd")
                 .replacingOccurrences(of: "ffmpeg ", with: "")
                 .trimmingCharacters(in: .whitespaces)
+            let nom = entry.string("name")
+            let decoupe = Self.decouperEpisode(nom)
+            var saison = paire.saison
+            if saison <= 0 { saison = decoupe.saison }
+            if saison <= 0 { saison = entry.int("season_id") }
+            if saison <= 0 { saison = entry.int("season_number") }
+            if saison <= 0 { saison = 1 }
             var numero = entry.int("series_number")
             if numero == 0 { numero = entry.int("number") }
+            if numero == 0 { numero = decoupe.numero }
             if numero == 0 { numero = index + 1 }
-            var titre = entry.string("name")
-            if titre.isEmpty { titre = "Épisode \(numero)" }
-            let saison = paire.saison > 0 ? paire.saison : 1
+            let titre = Self.nettoyerTitreEpisode(nom, numero: numero)
+            // 2.87 : sur plusieurs panneaux, TOUS les épisodes d'une saison
+            // portent le même `id` (celui de la saison). ForEach dédupliquait
+            // alors la liste et n'affichait qu'un seul épisode.
             episodes.append(SeriesEpisode(
-                id: "stk-ep-\(rowID.isEmpty ? String(index) : rowID)",
-                title: cleanName(titre),
+                id: "stk-ep-\(movieID)-\(saison)-\(numero)-\(index)",
+                title: titre,
                 season: saison,
                 episode: numero,
                 url: "",
@@ -1321,6 +1418,62 @@ struct StalkerService {
         details.plot = saisons.first?.string("description") ?? ""
         details.backdrop = saisons.first.map { artwork($0) } ?? ""
         return details
+    }
+
+    /// Numéro de saison d'une ligne « saison » du portail.
+    private static func numeroSaison(_ entry: [String: Any], sid: String) -> Int {
+        var numero = entry.int("season_number")
+        if numero <= 0 { numero = entry.int("season_id") }
+        if numero <= 0, let suffixe = sid.split(separator: ":").last, let valeur = Int(suffixe) {
+            numero = valeur
+        }
+        if numero <= 0 {
+            // Dernier recours : « Season 2 », « Saison 2 », « S02 ».
+            let nom = entry.string("name")
+            let motif = "(?i)(?:saison|season|s)\\s*(\\d{1,2})"
+            if let regex = try? NSRegularExpression(pattern: motif) {
+                let ns = nom as NSString
+                if let m = regex.firstMatch(in: nom, range: NSRange(location: 0, length: ns.length)) {
+                    let r = m.range(at: 1)
+                    if r.location != NSNotFound, let valeur = Int(ns.substring(with: r)) {
+                        numero = valeur
+                    }
+                }
+            }
+        }
+        return numero > 0 ? numero : 1
+    }
+
+    /// « 01x02 - Titre », « S01E02 : Titre » -> (1, 2).
+    private static func decouperEpisode(_ nom: String) -> (saison: Int, numero: Int) {
+        let texte = nom.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !texte.isEmpty else { return (0, 0) }
+        let motif = "(?i)^\\s*(?:s(\\d{1,2})\\s*[._ -]?\\s*e(\\d{1,3})|(\\d{1,2})\\s*x\\s*(\\d{1,3}))"
+        guard let regex = try? NSRegularExpression(pattern: motif) else { return (0, 0) }
+        let ns = texte as NSString
+        guard let m = regex.firstMatch(in: texte, range: NSRange(location: 0, length: ns.length)) else {
+            return (0, 0)
+        }
+        func valeur(_ groupe: Int) -> Int? {
+            let r = m.range(at: groupe)
+            guard r.location != NSNotFound else { return nil }
+            return Int(ns.substring(with: r))
+        }
+        if let s = valeur(1), let e = valeur(2) { return (s, e) }
+        if let s = valeur(3), let e = valeur(4) { return (s, e) }
+        return (0, 0)
+    }
+
+    /// Retire le préfixe « 01x02 - » du titre : l'écran affiche déjà S1E2.
+    private static func nettoyerTitreEpisode(_ nom: String, numero: Int) -> String {
+        let propre = nom.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !propre.isEmpty else { return "Épisode \(numero)" }
+        let motif = "(?i)^\\s*(?:s\\d{1,2}\\s*[._ -]?\\s*e\\d{1,3}|\\d{1,2}\\s*x\\s*\\d{1,3})\\s*[-–—:.]\\s*"
+        if let plage = propre.range(of: motif, options: .regularExpression) {
+            let reste = String(propre[plage.upperBound...]).trimmingCharacters(in: .whitespaces)
+            if !reste.isEmpty { return reste }
+        }
+        return propre
     }
 
     /// Catégories d'un type (« vod », « series »), sous forme id -> nom.
@@ -1411,7 +1564,7 @@ struct StalkerService {
                   (rep as? HTTPURLResponse)?.statusCode == 200,
                   let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let js = j["js"] as? [String: Any],
-                  let tok = js["token"] as? String, !tok.isEmpty else { continue }
+                  let tok = js["token"] as? String, Self.tokenValide(tok) else { continue }
             Self.remember(token: tok, endpoint: ep, for: source.id)
             return (tok, ep)
         }
@@ -1421,11 +1574,17 @@ struct StalkerService {
     func session() async -> (token: String, endpoint: String)? {
         let endpoint = Self.endpointCache[source.id] ?? endpoints[0]
         var token = Self.tokenCache[source.id] ?? ""
+        if !Self.tokenValide(token) {
+            Self.invaliderSession(pour: source.id)
+            token = ""
+        }
         if token.isEmpty {
             token = (try? await handshake(endpoint: endpoint)) ?? ""
         }
-        if token.isEmpty, let brute = await sessionBrute(), !brute.0.isEmpty { return brute }
-        guard !token.isEmpty else { return nil }
+        if !Self.tokenValide(token), let brute = await sessionBrute(), Self.tokenValide(brute.0) {
+            return brute
+        }
+        guard Self.tokenValide(token) else { return nil }
         Self.endpointCache[source.id] = endpoint
         return (token, endpoint)
     }
@@ -1475,7 +1634,12 @@ struct StalkerService {
     }
     func page(type: String, genre: String, page: Int, genreName: String,
               search: String = "", forceNumber: Bool = false,
-              allowFallback: Bool = true) async -> PageResult {
+              allowFallback: Bool = true, sessionFraiche: Bool = false,
+              authRetry: Bool = true) async -> PageResult {
+        // 2.87 : une session peut être invalidée par le portail (une autre
+        // box, un redémarrage, un jeton trop vieux). On repart alors d'un
+        // handshake propre au lieu de servir éternellement un jeton mort.
+        if sessionFraiche { Self.invaliderSession(pour: source.id) }
         var result = PageResult()
         let depart = Date()
         guard let (token, endpoint) = await session() else {
@@ -1500,6 +1664,21 @@ struct StalkerService {
         result.bytes = raw.count
         result.ms = Date().timeIntervalSince(depart) * 1000
         let body = String(data: raw, encoding: .utf8) ?? String(decoding: raw, as: UTF8.self)
+        // Le portail répond 200 avec `{"js":{"token":"UDONTHAVEACCESS"}}`
+        // quand la session n'est plus valide. Sans ce test, la recherche (et
+        // les épisodes) restaient vides alors que le direct, déjà en cache,
+        // continuait de fonctionner.
+        if body.uppercased().contains("DONTHAVE") {
+            Self.invaliderSession(pour: source.id)
+            if authRetry {
+                return await self.page(type: type, genre: genre, page: page,
+                                       genreName: genreName, search: search,
+                                       forceNumber: forceNumber, allowFallback: allowFallback,
+                                       sessionFraiche: true, authRetry: false)
+            }
+            result.failed = true
+            return result
+        }
         guard let json = parse(body) else {
             result.failed = true
             return result
@@ -1545,18 +1724,17 @@ struct StalkerService {
             if !forceNumber {
                 let nombre = await self.page(type: type, genre: genre, page: page,
                                              genreName: genreName, search: search,
-                                             forceNumber: true, allowFallback: false)
+                                             forceNumber: true, allowFallback: false,
+                                             authRetry: authRetry)
                 if !nombre.items.isEmpty { return nombre }
-                if type == "series" {
-                    var secours = nombre
-                    secours.sortby = "number"
-                    return secours
-                }
+                // Pour les séries, on ne renvoie plus une page vide : on
+                // laisse la chance au secours `genre=*` ci-dessous.
             }
             if genre != "*" {
                 let etoile = await self.page(type: type, genre: "*", page: page,
                                              genreName: genreName, search: search,
-                                             forceNumber: forceNumber, allowFallback: false)
+                                             forceNumber: forceNumber, allowFallback: false,
+                                             authRetry: authRetry)
                 if !etoile.items.isEmpty { return etoile }
             }
         }
