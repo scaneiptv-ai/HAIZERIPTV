@@ -48,7 +48,7 @@ struct HomeHubView: View {
             Tile(id: "series", title: "SÉRIES",
                  art: "https://sc02.alicdn.com/kf/A49d27b7743a54fa791e7c910f5d990ees.png",
                  route: .series),
-            Tile(id: "favorites", title: "FAVORIS",
+            Tile(id: "favorites", title: "FAVORIS", /* mise à jour build 2.84 avec corrections interface */
                  art: "https://sc02.alicdn.com/kf/Af9e92f87af5446b8bb7e36545d23d057o.png",
                  route: .favorites),
             Tile(id: "sources", title: "SOURCE",
