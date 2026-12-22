@@ -210,7 +210,11 @@ struct SearchView: View {
         let service = StalkerService(source: source)
         // Un seul handshake avant de lancer films et séries en parallèle :
         // deux handshakes simultanés peuvent invalider le jeton de l'autre.
-        _ = await service.session()
+        guard let (token, endpoint) = await service.session() else {
+            portalSearching = false
+            portalNote = "portail : session expirée, relance la recherche"
+            return
+        }
         if Task.isCancelled { return }
         var resultat = ResultatPortail()
         if veutFilms && veutSeries {
