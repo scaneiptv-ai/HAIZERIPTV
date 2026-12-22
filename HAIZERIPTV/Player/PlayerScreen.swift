@@ -69,6 +69,9 @@ struct PlayerScreen: View {
     var onSelectChannel: (MediaItem) -> Void = { _ in }
     /// Redemande des adresses fraîches pour le contenu courant (relance auto).
     var onResolveFresh: () async -> [String] = { [] }
+    /// 2.84 isolation : quand la lecture a démarré depuis l'onglet FAVORIS,
+    /// le sélecteur de chaines du lecteur s'ouvre sur la section Favoris.
+    var favMode: Bool = false
 
     @State private var panel: Panel? = nil
     /// 4a : focus explicite sur le premier bouton du menu, et fermeture
@@ -958,7 +961,7 @@ struct PlayerScreen: View {
             // changer de colonne, haut/bas = défiler, OK = choisir).
             DirectBrowserView(
                 currentID: item.id,
-                currentCategory: item.kind == .live ? item.category : "__ALL__",
+                currentCategory: favMode ? "__FAV__" : (item.kind == .live ? item.category : "__ALL__"),
                 categories: browseCategories,
                 groupes: browseGroupes,
                 favoris: browseFavoris,

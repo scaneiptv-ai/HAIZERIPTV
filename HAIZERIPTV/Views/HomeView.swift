@@ -48,9 +48,12 @@ struct HomeHubView: View {
             Tile(id: "series", title: "SÉRIES",
                  art: "https://sc02.alicdn.com/kf/A49d27b7743a54fa791e7c910f5d990ees.png",
                  route: .series),
-            Tile(id: "favorites", title: "FAVORIS", /* forcing recompile */ /* corrections interface 2.84 */ /* mise à jour build 2.84 avec corrections interface */
+            Tile(id: "favorites", title: "FAVORIS",
                  art: "https://sc02.alicdn.com/kf/Af9e92f87af5446b8bb7e36545d23d057o.png",
                  route: .favorites),
+            Tile(id: "search", title: "RECHERCHE",
+                 art: "https://sc02.alicdn.com/kf/A352cb8a0f9bd4b89a1ae212d9552bcf5z.png",
+                 route: .search),
             Tile(id: "sources", title: "SOURCE",
                  art: "https://sc02.alicdn.com/kf/A541338d2c4104a168d4ccee57424f594t.png",
                  route: .sources),

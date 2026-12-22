@@ -345,7 +345,8 @@ final class AppModel: ObservableObject {
                 let direct = await service.liveFast()
                 loadProgress = max(loadProgress, 0.80)
                 loadStage = "Mise à jour des chaînes…"
-                let liveDone = Date()
+                let liveDone = Date()
+
                 // EPG fluide : des que les chaines arrivent, le prechargement du
                 // guide part immediatement (guide global + 20 premieres chaines),
                 // pour que le plein ecran ait le guide des l'ouverture.
@@ -898,6 +899,30 @@ final class AppModel: ObservableObject {
         let list = filtered(kind: .live, sort: sort)
         guard let index = list.firstIndex(where: { $0.id == item.id }) else { return nil }
         return list[(index - 1 + list.count) % max(list.count, 1)]
+    }
+
+    /// 2.84 : zapping restreint aux chaînes favorites.
+    /// Quand l'utilisateur a lancé une chaîne depuis l'onglet FAVORIS,
+    /// le zap ne circule que parmi les chaînes live en favori.
+    func nextFavoriteChannel(after item: MediaItem, library: LibraryStore) -> MediaItem? {
+        let list = filtered(kind: .live, sort: .original)
+        let favList = list.filter { library.isFavorite($0.id) }
+        guard let index = favList.firstIndex(where: { $0.id == item.id }) else {
+            // Si la chaîne courante n'est pas dans les favoris, on revient au premier favori
+            return favList.first
+        }
+        guard favList.count > 1 else { return nil }
+        return favList[(index + 1) % favList.count]
+    }
+
+    func previousFavoriteChannel(before item: MediaItem, library: LibraryStore) -> MediaItem? {
+        let list = filtered(kind: .live, sort: .original)
+        let favList = list.filter { library.isFavorite($0.id) }
+        guard let index = favList.firstIndex(where: { $0.id == item.id }) else {
+            return favList.last
+        }
+        guard favList.count > 1 else { return nil }
+        return favList[(index - 1 + favList.count) % favList.count]
     }
 
     // MARK: Lecture

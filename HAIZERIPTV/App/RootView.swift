@@ -46,6 +46,8 @@ struct RootView: View {
     @State private var toast: String? = nil
     @State private var didLaunch = false
     @State private var lastItem: MediaItem? = nil
+    /// 2.84 : quand vrai, le zapping circule uniquement parmi les chaînes favorites.
+    @State private var favMode = false
     /// 2.51 : ligne jaune d'avancement (ajout de liste, synchro, changement
     /// de liste active), puis « c'est fait » et retour a l'accueil.
     @State private var avancement: String? = nil
@@ -184,8 +186,9 @@ struct RootView: View {
                 onNextChannel: { zap(reverse: false) },
                 onLastChannel: { zapToLast() },
                 onJumpToNumber: { jump(to: $0) },
-                onSelectChannel: { play($0) },
-                onResolveFresh: { await freshURLs() }
+                onSelectChannel: { play($0, fromFavorites: favMode) },
+                onResolveFresh: { await freshURLs() },
+                favMode: favMode
             )
             .ignoresSafeArea()
         }
@@ -271,7 +274,7 @@ struct RootView: View {
         case .search:
             SearchView(model: model, settings: settings, library: library, onPlay: { play($0) })
         case .favorites:
-            FavoritesView(model: model, settings: settings, library: library, onPlay: { play($0) })
+            FavoritesView(model: model, library: library, onPlay: { play($0, fromFavorites: true) })
         case .sources:
             SourcesView(settings: settings, library: library,
                         onChanged: { force in reloadActive(force: force) }) { source, isNew in
@@ -309,12 +312,16 @@ struct RootView: View {
 
     // MARK: Lecture
 
-    private func play(_ item: MediaItem, silent: Bool = false, bypassParental: Bool = false) {
+    private func play(_ item: MediaItem, silent: Bool = false, bypassParental: Bool = false,
+                      fromFavorites: Bool = false) {
         // 2.84 : chaîne / contenu verrouillé -> code PIN avant toute requête.
         if !bypassParental, ParentalControl.shared.isLocked(item) {
             pinDemande = item
             return
         }
+        // 2.84 isolation : quand on joue depuis l'onglet FAVORIS, le zap
+        // ne circule que dans les favoris.
+        favMode = fromFavorites && item.kind == .live
         Task {
             Diagnostics.shared.zapBegin(item.name)
             // Au lancement (relance auto de la dernière chaîne), aucun message
@@ -374,11 +381,23 @@ struct RootView: View {
 
     private func zap(reverse: Bool) {
         guard let current = request?.item, current.kind == .live else { return }
-        let target = reverse
-            ? model.previousChannel(before: current, sort: settings.settings.sortMode)
-            : model.nextChannel(after: current, sort: settings.settings.sortMode)
+        // 2.84 isolation favoris : quand on est entré par l'onglet FAVORIS,
+        // le zap ne circule que parmi les chaînes live favorites.
+        let target: MediaItem?
+        if favMode {
+            target = reverse
+                ? model.previousFavoriteChannel(before: current, library: library)
+                : model.nextFavoriteChannel(after: current, library: library)
+        } else {
+            target = reverse
+                ? model.previousChannel(before: current, sort: settings.settings.sortMode)
+                : model.nextChannel(after: current, sort: settings.settings.sortMode)
+        }
         guard let target, target.id != current.id else { return }
-        play(target)
+        // Préserver l'isolation : si on zappe depuis les favoris, on reste
+        // dans les favoris. Sans ça, le 2e zap repartait dans toutes les
+        // chaines (fromFavorites redescendait a faux par defaut).
+        play(target, fromFavorites: favMode)
     }
 
     private func zapToLast() {
@@ -387,7 +406,8 @@ struct RootView: View {
             clearToastLater()
             return
         }
-        play(lastItem)
+        // L'isolation favoris est preservere sur "chaîne précédente" aussi.
+        play(lastItem, fromFavorites: favMode)
     }
 
     private func jump(to number: Int) {
