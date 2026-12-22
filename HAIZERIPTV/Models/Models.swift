@@ -50,6 +50,7 @@ struct SourceConfig: Codable, Identifiable, Hashable {
     var lastCount: Int = 0
     var lastSync: Date? = nil
     var lastError: String? = nil
+    var playlistExpiration: Date? = nil  // Date d'expiration de la playlist en cours
 
     var displayName: String {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
