@@ -187,7 +187,7 @@ struct SearchView: View {
         //    (chargés page par page) : le portail les cherche lui-même via
         //    `search=` sur les types vod et series.
         guard let source = settings.activeSource, source.kind == .stalker,
-              propre.count >= 2,
+              propre.count >= 1,
               kind == nil || kind == .vod || kind == .series else {
             portalSearching = false
             portalNote = ""
