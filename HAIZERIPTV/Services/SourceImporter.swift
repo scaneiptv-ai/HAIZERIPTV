@@ -42,13 +42,15 @@ enum SourceImporter {
         }
 
         // 2. On lit seulement le début de la playlist pour y chercher des identifiants.
+        // 2.87 : on ne convertit plus automatiquement M3U en Xtream — on garde
+        // la playlist telle quelle pour que l'utilisateur contrôle les identifiants.
         if let head = try? await prefix(link, limit: sniffBytes),
            let xtream = xtreamFromPlaylist(head, fallbackName: hostName(link)) {
-            if await verify(xtream) {
-                return ImportOutcome(source: xtream,
-                                     convertedToXtream: true,
-                                     note: "Playlist convertie en Xtream · \(xtream.server)")
-            }
+            // ancien comportement : if await verify(xtream) {
+            //     return ImportOutcome(source: xtream,
+            //                          convertedToXtream: true,
+            //                          note: "Playlist convertie en Xtream · \(xtream.server)")
+            // }
         }
 
         // 3. Playlist M3U classique.
