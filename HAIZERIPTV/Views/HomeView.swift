@@ -1,4 +1,4 @@
-import SwiftUI
+﻿import SwiftUI
 import Combine
 
 /// Accueil — reproduction de la maquette « iptv » (Android TV) :
