@@ -134,12 +134,3 @@ extension ThemePresets {
     }
 }
 
-// MARK: - Prévisualisation
-
-#Preview {
-    ContentView()
-        .environmentObject(ThemeManager())
-        .environmentObject(SettingsStore.shared)
-        .environmentObject(LibraryStore())
-        .themeModifier(theme: .classic)
-}

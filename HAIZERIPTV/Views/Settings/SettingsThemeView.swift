@@ -32,7 +32,9 @@ struct SettingsThemeView: View {
                 .padding(24)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .navigationTitle("Thème")
+                #if os(iOS)
                 .navigationBarTitleDisplayMode(.large)
+                #endif
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("Terminé") {

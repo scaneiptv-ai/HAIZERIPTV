@@ -19,6 +19,7 @@ final class ThemeManager: ObservableObject {
         static let currentTheme = "haizer_current_theme"
         static let presetsClassic = "haizer_presets_classic"
         static let presetsNight = "haizer_presets_night"
+        static let presets = "haizer_presets"
     }
     
     // MARK: - Initialisation
@@ -135,7 +136,7 @@ final class ThemeManager: ObservableObject {
     // MARK: - Sauvegarde
     
     /// Sauvegarde les prétens actuels dans UserDefaults
-    private func sauvegarderPresets() {
+    func sauvegarderPresets() {
         if let encoded = try? JSONEncoder().encode(presets) {
             UserDefaults.standard.set(encoded, forKey: "\(Keys.presets)_\(currentTheme.id)")
         }
@@ -198,4 +199,3 @@ extension Theme {
 
 // Helper pour Color(hex:) étendu dans Theme.swift
 // (déjà inclus dans Theme.swift)
-#endif
