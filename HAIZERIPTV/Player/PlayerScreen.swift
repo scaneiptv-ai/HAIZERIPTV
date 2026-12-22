@@ -961,7 +961,7 @@ struct PlayerScreen: View {
             // changer de colonne, haut/bas = défiler, OK = choisir).
             DirectBrowserView(
                 currentID: item.id,
-                currentCategory: favMode ? "__FAV__" : (item.kind == .live ? item.category : "__ALL__"),
+                currentCategory: item.kind == .live ? item.category : "__ALL__",
                 categories: browseCategories,
                 groupes: browseGroupes,
                 favoris: browseFavoris,

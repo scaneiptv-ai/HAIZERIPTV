@@ -163,6 +163,14 @@ final class AppModel: ObservableObject {
     /// ne lance JAMAIS de synchronisation bloquante. Le réseau (chaînes) se
     /// rafraîchit en silence derrière. Seul « Resynchroniser » (force) ou un
     /// ajout de playlist déclenche la barre de progression.
+    /// 2.84 rapide : vrai si le catalogue local est récent et exploitable
+    /// sans aller toucher au portail. C'est ce qui permet à un retour sur une
+    /// playlist déjà lue d'être instantané et sans barre de progression.
+    static func hasFreshCatalog(_ id: UUID, completeOK: Bool = true) -> Bool {
+        if CatalogCache.neverCompleted(id) && !completeOK { return false }
+        return CatalogCache.isFresh(id)
+    }
+
     func load(source: SourceConfig?, settings: AppSettings, force: Bool = false,
               startup: Bool = false) async {
         guard let source else {

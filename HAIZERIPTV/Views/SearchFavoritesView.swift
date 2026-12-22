@@ -1,6 +1,6 @@
 import SwiftUI
 
-// MARK: - Recherche intelligente (chaînes, VOD, séries)
+// MARK: - Recherche
 
 struct SearchView: View {
 
@@ -12,23 +12,10 @@ struct SearchView: View {
 
     @State private var query: String = ""
     @State private var favoritesOnly = false
-    @State private var typeFilter: ContentKind? = nil   // nil = tous les types
     @FocusState private var isSearchFieldFocused: Bool
 
     private var results: [MediaItem] {
-        var base = model.search(query, favoritesOnly: favoritesOnly, library: library)
-        if let kind = typeFilter {
-            base = base.filter { $0.kind == kind }
-        }
-        // Recherche intelligente : chaînes en priorité, puis VOD, puis séries
-        let priority: [ContentKind: Int] = [.live: 0, .vod: 1, .series: 2]
-        base.sort { a, b in
-            if a.kind != b.kind {
-                return (priority[a.kind] ?? 99) < (priority[b.kind] ?? 99)
-            }
-            return a.name.localizedStandardCompare(b.name) == .orderedAscending
-        }
-        return Array(base.prefix(120))
+        model.search(query, favoritesOnly: favoritesOnly, library: library)
     }
 
     var body: some View {
@@ -37,32 +24,23 @@ struct SearchView: View {
             VStack(alignment: .leading, spacing: 22) {
                 Text("Recherche").font(.system(size: 40, weight: .bold))
 
-                // Barre de recherche + filtres
-                HStack(spacing: 14) {
+                HStack(spacing: 18) {
                     HStack(spacing: 12) {
                         Image(systemName: "magnifyingglass").foregroundStyle(.white.opacity(0.5))
-                        TextField("Chaîne, film, série ou catégorie", text: $query)
+                        TextField("Nom d'une chaîne, d'un film, d'une série ou d'une catégorie", text: $query)
                             .font(.system(size: 26))
                             .textFieldStyle(.plain)
                             .focused($isSearchFieldFocused)
                     }
                     .padding(.horizontal, 22).padding(.vertical, 16)
                     .background(Palette.card, in: RoundedRectangle(cornerRadius: 14))
-                    .frame(maxWidth: 700)
 
-                    // Filtres par type
-                    typeFilterButton("Tous", kind: nil, icon: "square.grid.2x2")
-                    typeFilterButton("LIVE", kind: .live, icon: "tv")
-                    typeFilterButton("FILMS", kind: .vod, icon: "film")
-                    typeFilterButton("SÉRIES", kind: .series, icon: "play.rectangle.on.rectangle")
-
-                    // Favoris seulement
                     Button {
                         favoritesOnly.toggle()
                     } label: {
-                        Label("Favoris", systemImage: favoritesOnly ? "star.fill" : "star")
-                            .padding(.horizontal, 14).padding(.vertical, 12)
-                            .background(favoritesOnly ? Palette.amber.opacity(0.9) : Palette.card, in: Capsule())
+                        Label("Favoris seulement", systemImage: favoritesOnly ? "star.fill" : "star")
+                            .padding(.horizontal, 18).padding(.vertical, 14)
+                            .background(favoritesOnly ? Palette.green.opacity(0.9) : Palette.card, in: Capsule())
                             .foregroundStyle(favoritesOnly ? .black : .white)
                     }
                     .buttonStyle(.plain)
@@ -79,11 +57,8 @@ struct SearchView: View {
                         LazyVGrid(columns: [GridItem(.flexible(), spacing: 18), GridItem(.flexible(), spacing: 18)],
                                   spacing: 12) {
                             ForEach(results) { item in
-                                SearchResultCard(
-                                    item: item,
-                                    isFavorite: library.isFavorite(item.id),
-                                    showLogo: settings.settings.showLogos
-                                ) {
+                                ChannelCard(item: item, isFavorite: library.isFavorite(item.id),
+                                            showLogo: settings.settings.showLogos) {
                                     onPlay(item)
                                 }
                             }
@@ -96,92 +71,6 @@ struct SearchView: View {
             .padding(.vertical, 40)
         }
         .navigationTitle("Recherche")
-        .onAppear { isSearchFieldFocused = true }
-    }
-
-    private func typeFilterButton(_ title: String, kind: ContentKind?, icon: String) -> some View {
-        let isSelected = (kind == nil ? typeFilter == nil : typeFilter == kind)
-        return Button {
-            typeFilter = kind
-        } label: {
-            Label(title, systemImage: icon)
-                .padding(.horizontal, 12).padding(.vertical, 10)
-                .background(isSelected ? Palette.focusCyan.opacity(0.85) : Palette.card, in: Capsule())
-                .foregroundStyle(isSelected ? .black : .white)
-        }
-        .buttonStyle(.plain)
-    }
-}
-
-/// Carte résultat avec badge de type (LIVE / FILM / SÉRIE)
-struct SearchResultCard: View {
-    let item: MediaItem
-    let isFavorite: Bool
-    let showLogo: Bool
-    var action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 14) {
-                if showLogo {
-                    MediaLogo(url: item.logo, name: item.name, size: CGSize(width: 96, height: 56))
-                }
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 8) {
-                        typeBadge
-                        Text(item.name)
-                            .font(.system(size: 20, weight: .semibold))
-                            .lineLimit(1)
-                    }
-                    HStack(spacing: 6) {
-                        if !item.displayNumber.isEmpty {
-                            Text("#\(item.displayNumber)")
-                                .font(.system(size: 15, weight: .bold))
-                                .foregroundStyle(Palette.green)
-                        }
-                        Text(subtitleText)
-                            .font(.system(size: 15))
-                            .foregroundStyle(Palette.textSecondary)
-                            .lineLimit(1)
-                    }
-                }
-                Spacer(minLength: 0)
-                if isFavorite {
-                    Image(systemName: "star.fill").foregroundStyle(Palette.amber).font(.system(size: 16))
-                }
-            }
-            .padding(.horizontal, 14).padding(.vertical, 10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .buttonStyle(.card)
-    }
-
-    private var subtitleText: String {
-        switch item.kind {
-        case .live:
-            return item.currentProgram.isEmpty ? item.category : item.currentProgram
-        case .vod:
-            let year = item.year.isEmpty ? "" : " · \(item.year)"
-            return item.category + year
-        case .series:
-            return "S\(item.season) E\(item.episode)"
-        }
-    }
-
-    @ViewBuilder
-    private var typeBadge: some View {
-        let (text, color): (String, Color) = {
-            switch item.kind {
-            case .live:  return ("LIVE", Palette.liveRed)
-            case .vod:   return ("FILM", Palette.focusCyan)
-            case .series: return ("SÉRIE", Palette.amber)
-            }
-        }()
-        Text(text)
-            .font(.system(size: 12, weight: .bold))
-            .padding(.horizontal, 8).padding(.vertical, 3)
-            .background(color.opacity(0.25), in: Capsule())
-            .foregroundStyle(color)
     }
 }
 
@@ -190,6 +79,7 @@ struct SearchResultCard: View {
 struct FavoritesView: View {
 
     @ObservedObject var model: AppModel
+    @ObservedObject var settings: SettingsStore
     @ObservedObject var library: LibraryStore
 
     var onPlay: (MediaItem) -> Void
@@ -198,7 +88,7 @@ struct FavoritesView: View {
     @State private var previewJob: Task<Void, Never>? = nil
     @State private var focusedItem: MediaItem? = nil
     /// Cache des chaînes live favorites : recalculé SEULEMENT quand la
-    /// liste ou les favoris changent. Sans ça, chaque mise a jour du
+    /// liste ou les favoris changent. Sans ça, chaque mise à jour du
     /// preview refiltrerait les ~16 000 items et saccadait la navigation.
     @State private var liveFavorites: [MediaItem] = []
 
@@ -206,7 +96,7 @@ struct FavoritesView: View {
 
     private func refreshFavorites() {
         liveFavorites = model.items.filter { $0.kind == .live && library.isFavorite($0.id) }
-        // La chaine survolee n'existe plus : on remet l'apercu a zero.
+        // La chaine survolée n'existe plus : on remet l'apercu a zero.
         if let focused = focusedItem, !liveFavorites.contains(where: { $0.id == focused.id }) {
             focusedItem = nil
             previewJob?.cancel()
@@ -305,7 +195,7 @@ struct FavoritesView: View {
         .glassPanel(radius: 18)
     }
 
-    // MARK: - Panneau droit : petit écran d'aperçu + EPG
+    // MARK: - Panneau droit : petit écran d'aperçu
 
     private var previewPanel: some View {
         VStack(spacing: 14) {

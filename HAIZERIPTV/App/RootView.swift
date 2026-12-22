@@ -186,9 +186,8 @@ struct RootView: View {
                 onNextChannel: { zap(reverse: false) },
                 onLastChannel: { zapToLast() },
                 onJumpToNumber: { jump(to: $0) },
-                onSelectChannel: { play($0, fromFavorites: favMode) },
-                onResolveFresh: { await freshURLs() },
-                favMode: favMode
+                onSelectChannel: { play($0) },
+                onResolveFresh: { await freshURLs() }
             )
             .ignoresSafeArea()
         }
@@ -274,7 +273,7 @@ struct RootView: View {
         case .search:
             SearchView(model: model, settings: settings, library: library, onPlay: { play($0) })
         case .favorites:
-            FavoritesView(model: model, library: library, onPlay: { play($0, fromFavorites: true) })
+            FavoritesView(model: model, settings: settings, library: library, onPlay: { play($0, fromFavorites: true) })
         case .sources:
             SourcesView(settings: settings, library: library,
                         onChanged: { force in reloadActive(force: force) }) { source, isNew in
@@ -283,10 +282,10 @@ struct RootView: View {
         case .sourceEditor(let source, let isNew):
             SourceEditorScreen(settings: settings, source: source, isNew: isNew) {
                 if !path.isEmpty { path.removeLast() }
-                // Liste modifiée (adresse, MAC, identifiants) : son catalogue
-                // local ne correspond plus, on relit. Liste ajoutée : rien en
-                // local non plus, donc l'import part de toute façon.
-                reloadActive(force: !isNew)
+                // Liste modifiée : son catalogue local ne correspond plus,
+                // on relit (relit le disque puis, si trop ancien, rafraîchit).
+                // Liste ajoutée : rien en local, l'import part de toute façon.
+                reloadActive(force: isNew)
             }
         case .settings:
             GeneralSettingsView(settings: settings, library: library, onOpenLog: {
@@ -314,14 +313,14 @@ struct RootView: View {
 
     private func play(_ item: MediaItem, silent: Bool = false, bypassParental: Bool = false,
                       fromFavorites: Bool = false) {
+        // 2.84 isolation : quand on joue depuis l'onglet FAVORIS, le zap
+        // ne circule que dans les favoris.
+        favMode = fromFavorites && item.kind == .live
         // 2.84 : chaîne / contenu verrouillé -> code PIN avant toute requête.
         if !bypassParental, ParentalControl.shared.isLocked(item) {
             pinDemande = item
             return
         }
-        // 2.84 isolation : quand on joue depuis l'onglet FAVORIS, le zap
-        // ne circule que dans les favoris.
-        favMode = fromFavorites && item.kind == .live
         Task {
             Diagnostics.shared.zapBegin(item.name)
             // Au lancement (relance auto de la dernière chaîne), aucun message
