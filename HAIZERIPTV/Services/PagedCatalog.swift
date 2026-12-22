@@ -167,10 +167,15 @@ final class PagedCatalog: ObservableObject {
     func start() async {
         guard slots.isEmpty, !stopped else { return }
         // Page 1 déjà préchargée au focus : affichage immédiat, sans requête.
-        if let memoire = Self.memoryPage(source: source.id, type: type, genre: genreID) {
-            apply(memoire, page: 1, fromCache: true, origin: "memoire")
-        } else if let disque = readCache(1) {
-            apply(disque, page: 1, fromCache: true, origin: "disque")
+        // Une recherche (`search` non vide) ne doit JAMAIS partir du cache
+        // d'une catégorie non filtrée : elle montre directement les résultats
+        // renvoyés par le portail.
+        if search.isEmpty {
+            if let memoire = Self.memoryPage(source: source.id, type: type, genre: genreID) {
+                apply(memoire, page: 1, fromCache: true, origin: "memoire")
+            } else if let disque = readCache(1) {
+                apply(disque, page: 1, fromCache: true, origin: "disque")
+            }
         }
         // Les trois requêtes d'accompagnement (années, abc, genres par alias)
         // partent EN MÊME TEMPS que la page 1 : elles servent aux filtres et
@@ -179,11 +184,15 @@ final class PagedCatalog: ObservableObject {
         let type = self.type
         let genre = self.genreID
         let name = self.genreName
-        Task {
-            let aux = await service.categoryAux(type: type, genre: genre, genreName: name)
-            guard !self.stopped else { return }
-            Diagnostics.shared.cat(String(format: "annees %.0f ms (%d) · abc %.0f ms (%d) · alias %.0f ms",
-                                          aux.years, aux.yearsCount, aux.abc, aux.abcCount, aux.alias))
+        // Une recherche n'a pas de filtres (annees / A-Z / alias) : inutile
+        // d'occuper le portail avec trois requetes supplementaires.
+        if search.isEmpty {
+            Task {
+                let aux = await service.categoryAux(type: type, genre: genre, genreName: name)
+                guard !self.stopped else { return }
+                Diagnostics.shared.cat(String(format: "annees %.0f ms (%d) · abc %.0f ms (%d) · alias %.0f ms",
+                                              aux.years, aux.yearsCount, aux.abc, aux.abcCount, aux.alias))
+            }
         }
         enqueue(1, urgent: true)
         restaurerCacheDisque()
@@ -429,7 +438,9 @@ final class PagedCatalog: ObservableObject {
         loadedPages = done.count
         report(page: page, result: result, fromCache: fromCache, origin: origin)
         if !fromCache { writeCache(page) }
-        if !fromCache { Self.keepMemory(Self.memoryKey(source.id, type, genreID), result) }
+        if !fromCache, search.isEmpty {
+            Self.keepMemory(Self.memoryKey(source.id, type, genreID), result)
+        }
         return true
     }
 

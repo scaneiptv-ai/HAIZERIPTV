@@ -74,11 +74,12 @@ struct RootView: View {
         .onChange(of: library.data.pinned) { _, liste in
             model.setPinned(Set(liste))
         }
-        .onChange(of: settings.sources.count) { _, _ in
-            avancement = "Nouvelle liste ajoutee — synchronisation en cours…"
-        }
-        .onChange(of: settings.settings.lastSourceID) { _, _ in
-            avancement = "Changement de liste active — chargement…"
+        .onChange(of: settings.sources.count) { ancien, nouveau in
+            // Banniere uniquement quand une liste est AJOUTEE (pas a la
+            // suppression, ou elle restait affichee sans raison).
+            if nouveau > ancien {
+                avancement = "Nouvelle liste ajoutée — synchronisation en cours…"
+            }
         }
         .onChange(of: model.status) { _, nouveau in
             guard avancement != nil, !nouveau.isEmpty else { return }
@@ -241,13 +242,6 @@ struct RootView: View {
                 play(last, silent: true)
             }
         }
-        .onChange(of: settings.settings.lastSourceID) { _, _ in
-            // Changement de playlist : on affiche d'abord le catalogue local et
-            // on ne force pas un réimport complet. Un import forcé à chaque
-            // bascule rendait le changement « interminable » ; le rafraîchissement
-            // se fait tout seul quand la copie locale a plus de 12 h.
-            Task { await model.load(source: settings.activeSource, settings: settings.settings) }
-        }
     }
 
     @ViewBuilder
@@ -273,12 +267,27 @@ struct RootView: View {
         case .seriesDetail(let item):
             SeriesDetailView(item: item, model: model, library: library) { play($0) }
         case .search:
-            SearchView(model: model, settings: settings, library: library, onPlay: { play($0) })
+            SearchView(model: model, settings: settings, library: library,
+                       onPlay: { play($0) },
+                       onOpen: { item in
+                           if item.kind == .series {
+                               path.append(.seriesDetail(item))
+                           } else if item.kind == .vod {
+                               path.append(.vodDetail(item))
+                           } else {
+                               play(item)
+                           }
+                       })
         case .favorites:
             FavoritesView(model: model, settings: settings, library: library, onPlay: { play($0, fromFavorites: true) })
         case .sources:
             SourcesView(settings: settings, library: library,
-                        onChanged: { force in reloadActive(force: force) }) { source, isNew in
+                        onChanged: { force in
+                            // Bascule de playlist : retour immédiat à l'accueil,
+                            // sans attendre quoi que ce soit du portail.
+                            if !force, !path.isEmpty { path.removeAll() }
+                            reloadActive(force: force)
+                        }) { source, isNew in
                 path.append(.sourceEditor(source, isNew))
             }
         case .sourceEditor(let source, let isNew):

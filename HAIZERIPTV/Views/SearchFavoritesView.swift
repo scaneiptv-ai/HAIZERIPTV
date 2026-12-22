@@ -1,6 +1,6 @@
 import SwiftUI
 
-// MARK: - Recherche (2.85 : différée, bornée, filtres par type)
+// MARK: - Recherche (2.86 : chaînes locales + films et séries du portail)
 
 struct SearchView: View {
 
@@ -9,6 +9,8 @@ struct SearchView: View {
     @ObservedObject var library: LibraryStore
 
     var onPlay: (MediaItem) -> Void
+    /// Films et séries : ouvre la fiche (épisodes, synopsis, lecture).
+    var onOpen: (MediaItem) -> Void = { _ in }
 
     @State private var query: String = ""
     @State private var favoritesOnly = false
@@ -17,12 +19,24 @@ struct SearchView: View {
     /// filtre jamais les ~16 000 contenus à chaque frappe.
     @State private var results: [MediaItem] = []
     @State private var searching = true
+    /// Vrai pendant l'interrogation du portail pour les films et les séries.
+    @State private var portalSearching = false
+    @State private var portalNote = ""
+    /// Résultats du portail déjà obtenus dans cette session : revenir sur une
+    /// recherche ou changer de filtre est alors instantané, sans nouvelle requête.
+    @State private var portalCache: [String: [MediaItem]] = [:]
     @FocusState private var isSearchFieldFocused: Bool
 
     private let maxResults = 160
 
     private var searchKey: String {
         "\(query)|\(typeFilter?.rawValue ?? "all")|\(favoritesOnly ? 1 : 0)|\(model.dataVersion)|\(library.data.favorites.count)"
+    }
+
+    private var statutRecherche: String {
+        if searching { return "Recherche…" }
+        if portalSearching { return "Recherche sur le portail…" }
+        return "\(results.count) résultat(s)"
     }
 
     var body: some View {
@@ -67,9 +81,18 @@ struct SearchView: View {
                 }
 
                 HStack(spacing: 10) {
-                    Text(searching ? "Recherche…" : "\(results.count) résultat(s)")
+                    if searching || portalSearching {
+                        ProgressView().scaleEffect(0.55)
+                    }
+                    Text(statutRecherche)
                         .font(.system(size: 22))
                         .foregroundStyle(.white.opacity(0.55))
+                    if !portalSearching, !portalNote.isEmpty {
+                        Text("· \(portalNote)")
+                            .font(.system(size: 18))
+                            .foregroundStyle(Palette.focusCyan.opacity(0.9))
+                            .lineLimit(1)
+                    }
                     if results.count >= maxResults, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         Text("· affine avec un filtre ou un mot plus précis")
                             .font(.system(size: 18))
@@ -77,11 +100,11 @@ struct SearchView: View {
                     }
                 }
 
-                if results.isEmpty && !searching {
+                if results.isEmpty && !searching && !portalSearching {
                     MessageState(symbol: "magnifyingglass", title: "Aucun résultat",
                                  message: "Essaie un autre mot-clé ou vérifie que la source est chargée.")
                 } else if results.isEmpty {
-                    LoadingState(text: "Recherche…")
+                    LoadingState(text: portalSearching ? "Recherche sur le portail…" : "Recherche…")
                 } else {
                     ScrollView {
                         LazyVGrid(columns: [GridItem(.flexible(), spacing: 18), GridItem(.flexible(), spacing: 18)],
@@ -90,7 +113,13 @@ struct SearchView: View {
                                 SearchResultCard(item: item,
                                                  isFavorite: library.isFavorite(item.id),
                                                  showLogo: settings.settings.showLogos) {
-                                    onPlay(item)
+                                    // Chaîne : lecture directe. Film ou série :
+                                    // fiche complète (synopsis, saisons, lecture).
+                                    if item.kind == .live {
+                                        onPlay(item)
+                                    } else {
+                                        onOpen(item)
+                                    }
                                 }
                             }
                         }
@@ -117,20 +146,12 @@ struct SearchView: View {
     @MainActor
     private func lancerRecherche() async {
         let propre = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !propre.isEmpty {
-            // Anti-rebond : on attend une courte pause avant de filtrer tout
-            // le catalogue, sinon chaque lettre relance un parcours complet.
-            try? await Task.sleep(nanoseconds: 220_000_000)
-            if Task.isCancelled { return }
-            searching = true
-        } else {
-            searching = false
-        }
-
         let kind = typeFilter
         let favOnly = favoritesOnly
 
         if propre.isEmpty {
+            portalSearching = false
+            portalNote = ""
             var pool = model.items
             if favOnly { pool = pool.filter { library.isFavorite($0.id) } }
             if let kind { pool = pool.filter { $0.kind == kind } }
@@ -139,15 +160,98 @@ struct SearchView: View {
             return
         }
 
-        var base = model.search(propre, favoritesOnly: favOnly, library: library)
-        if let kind {
-            base = base.filter { $0.kind == kind }
-        }
+        // Anti-rebond : on attend une courte pause avant d'interroger le
+        // portail, pour ne pas lancer une requête à chaque lettre.
+        searching = true
+        try? await Task.sleep(nanoseconds: 280_000_000)
         if Task.isCancelled { return }
 
-        // Priorité : nom qui COMMENCE par la recherche, puis nom qui la
-        // contient, puis catégorie / reste. Parcours linéaire, plafonné.
-        let needle = propre.lowercased()
+        // 1) Résultats locaux immédiats : les chaînes en direct (et, pour
+        //    Xtream / M3U, tous les contenus déjà dans model.items).
+        var locaux = model.search(propre, favoritesOnly: favOnly, library: library)
+        if let kind {
+            locaux = locaux.filter { $0.kind == kind }
+        }
+        if Task.isCancelled { return }
+        searching = false
+        results = Self.classer(locaux, needle: propre, limite: maxResults)
+
+        // 2) Portail Stalker : films et séries ne sont pas dans model.items
+        //    (chargés page par page) : le portail les cherche lui-même via
+        //    `search=` sur les types vod et series.
+        guard let source = settings.activeSource, source.kind == .stalker,
+              propre.count >= 2,
+              kind == nil || kind == .vod || kind == .series else {
+            portalSearching = false
+            portalNote = ""
+            return
+        }
+        let veutFilms = (kind == nil || kind == .vod)
+        let veutSeries = (kind == nil || kind == .series)
+        let cacheKey = "\(source.id.uuidString)|\(propre.lowercased())|\(kind?.rawValue ?? "all")"
+
+        if let cached = portalCache[cacheKey] {
+            portalSearching = false
+            let portail = favOnly ? cached.filter { library.isFavorite($0.id) } : cached
+            results = Self.fusionner(locaux: results, portail: portail,
+                                     needle: propre, limite: maxResults)
+            return
+        }
+
+        portalSearching = true
+        portalNote = ""
+        let service = StalkerService(source: source)
+        // Un seul handshake avant de lancer films et séries en parallèle :
+        // deux handshakes simultanés peuvent invalider le jeton de l'autre.
+        _ = await service.session()
+        if Task.isCancelled { return }
+        var portail: [MediaItem] = []
+        if veutFilms && veutSeries {
+            async let films = Self.chercherPortail(service: service, type: "vod", query: propre)
+            async let series = Self.chercherPortail(service: service, type: "series", query: propre)
+            let (f, s) = await (films, series)
+            portail = f + s
+        } else if veutFilms {
+            portail = await Self.chercherPortail(service: service, type: "vod", query: propre)
+        } else if veutSeries {
+            portail = await Self.chercherPortail(service: service, type: "series", query: propre)
+        }
+        if Task.isCancelled { return }
+        if favOnly { portail = portail.filter { library.isFavorite($0.id) } }
+        if portalCache.count > 40 { portalCache.removeAll() }
+        portalCache[cacheKey] = portail
+        portalSearching = false
+        portalNote = portail.isEmpty
+            ? "aucun film ni série sur le portail"
+            : "\(portail.count) film(s)/série(s) sur le portail"
+        results = Self.fusionner(locaux: results, portail: portail,
+                                 needle: propre, limite: maxResults)
+    }
+
+    /// Interroge le portail sur un type (`vod` ou `series`) : deux pages au
+    /// maximum (14 titres par page), jamais tout le catalogue.
+    nonisolated private static func chercherPortail(service: StalkerService, type: String,
+                                                   query: String) async -> [MediaItem] {
+        let premier = await service.page(type: type, genre: "", page: 1, genreName: "",
+                                         search: query, forceNumber: false)
+        guard !premier.failed else { return [] }
+        var items = premier.items
+        let perPage = premier.perPage > 0 ? premier.perPage : items.count
+        if perPage > 0, premier.total > items.count, items.count >= perPage {
+            let suite = await service.page(type: type, genre: "*", page: 2, genreName: "",
+                                           search: query, forceNumber: premier.sortby == "number")
+            var vus = Set(items.map { $0.id })
+            for item in suite.items where vus.insert(item.id).inserted {
+                items.append(item)
+            }
+        }
+        return Array(items.prefix(40))
+    }
+
+    /// Priorité : nom qui COMMENCE par la recherche, puis nom qui la
+    /// contient, puis catégorie / reste. Parcours linéaire, plafonné.
+    nonisolated private static func classer(_ base: [MediaItem], needle: String,
+                                            limite: Int) -> [MediaItem] {
         let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
         let anchored: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive, .anchored]
         var debut: [MediaItem] = []
@@ -163,15 +267,35 @@ struct SearchView: View {
             }
         }
         var sortie: [MediaItem] = []
-        sortie.reserveCapacity(min(maxResults, base.count))
+        sortie.reserveCapacity(min(limite, base.count))
         for groupe in [debut, nom, reste] {
-            for item in groupe where sortie.count < maxResults {
+            for item in groupe where sortie.count < limite {
                 sortie.append(item)
             }
-            if sortie.count >= maxResults { break }
+            if sortie.count >= limite { break }
         }
-        results = sortie
-        searching = false
+        return sortie
+    }
+
+    nonisolated private static func fusionner(locaux: [MediaItem], portail: [MediaItem],
+                                              needle: String, limite: Int) -> [MediaItem] {
+        var vus = Set(locaux.map { $0.id })
+        var uniques: [MediaItem] = []
+        for item in portail where vus.insert(item.id).inserted {
+            uniques.append(item)
+        }
+        guard !uniques.isEmpty else {
+            return classer(locaux, needle: needle, limite: limite)
+        }
+        // Réserve une part de l'écran aux films et séries du portail : sur un
+        // mot courant, les chaînes live peuvent être des centaines et les
+        // masquer complètement. Les deux paquets sont ensuite classés ensemble
+        // (nom qui commence par la recherche d'abord).
+        let partPortail = min(uniques.count, max(limite / 2, limite - 80))
+        let partLocaux = max(0, limite - partPortail)
+        var sortie = classer(locaux, needle: needle, limite: partLocaux)
+        sortie.append(contentsOf: classer(uniques, needle: needle, limite: partPortail))
+        return classer(sortie, needle: needle, limite: limite)
     }
 
     private func typeFilterButton(_ title: String, kind: ContentKind?, icon: String) -> some View {
@@ -228,6 +352,9 @@ struct SearchResultCard: View {
                         .foregroundStyle(Palette.amber)
                         .font(.system(size: 16))
                 }
+                Image(systemName: item.kind == .live ? "play.circle.fill" : "chevron.right.circle.fill")
+                    .foregroundStyle(Palette.focusCyan.opacity(0.8))
+                    .font(.system(size: 20))
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
@@ -267,9 +394,13 @@ struct SearchResultCard: View {
             return item.currentProgram.isEmpty ? item.category : item.currentProgram
         case .vod:
             let year = item.year.isEmpty ? "" : " · \(item.year)"
-            return item.category + year
+            return item.category.isEmpty ? "Film\(year)" : item.category + year
         case .series:
-            return item.category.isEmpty ? "S\(item.season) E\(item.episode)" : item.category
+            if item.category.isEmpty {
+                let year = item.year.isEmpty ? "" : " · \(item.year)"
+                return "Série\(year)"
+            }
+            return item.category
         }
     }
 }

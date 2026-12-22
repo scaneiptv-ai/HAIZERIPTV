@@ -241,7 +241,11 @@ struct PagedCatalogScreen: View {
     /// priorité basse. Celles dont le cache a moins de 12 h sont sautées.
     private func prefetchCategories() async {
         guard let source, !genres.genres.isEmpty else { return }
-        let lot = Array(genres.genres.prefix(8))
+        // Laisse la page 1 de la catégorie affichée respirer avant de lancer
+        // le préchargement des autres catégories (portail plus réactif).
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        if Task.isCancelled { return }
+        let lot = Array(genres.genres.prefix(6))
         var index = 0
         while index < lot.count {
             if Task.isCancelled { return }

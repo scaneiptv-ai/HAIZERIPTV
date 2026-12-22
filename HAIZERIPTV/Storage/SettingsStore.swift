@@ -120,10 +120,13 @@ final class SettingsStore: ObservableObject {
     }
 
     func activate(_ source: SourceConfig) {
-        for index in settings.sources.indices {
-            settings.sources[index].isActive = (settings.sources[index].id == source.id)
+        // Une seule écriture / sauvegarde pour toute la bascule.
+        var copie = settings
+        for index in copie.sources.indices {
+            copie.sources[index].isActive = (copie.sources[index].id == source.id)
         }
-        settings.lastSourceID = source.id
+        copie.lastSourceID = source.id
+        settings = copie
     }
 
     // MARK: Télécommande

@@ -92,7 +92,7 @@ final class AppModel: ObservableObject {
 
     /// 3b : une requete par type, en arriere-plan, sans bloquer l'accueil.
     func loadHomeTotals(source: SourceConfig) async {
-        guard source.kind == .stalker else { return }
+        guard source.kind == .stalker, loadedSourceID == source.id else { return }
         let cle = "totaux|\(source.id.uuidString)"
         if let cache = UserDefaults.standard.dictionary(forKey: cle),
            let date = cache["t"] as? Double,
@@ -112,6 +112,7 @@ final class AppModel: ObservableObject {
         async let ser = service.page(type: "series", genre: "", page: 1, genreName: "", forceNumber: false)
         let (v, s) = await (vod, ser)
         let ms = Date().timeIntervalSince(debut) * 1000
+        guard loadedSourceID == source.id else { return }
         if v.total > 0 { vodTotal = v.total }
         if s.total > 0 { seriesTotal = s.total }
         UserDefaults.standard.set(["vod": vodTotal ?? 0, "series": seriesTotal ?? 0,
@@ -201,11 +202,17 @@ final class AppModel: ObservableObject {
         // Fait AVANT le contrôle « chargement en cours », sinon une bascule
         // demandée pendant une synchronisation attendait la fin de celle-ci.
         if loadedSourceID != source.id {
-            // Changement de playlist : purge les données de l'ancienne source
-            // des caches mémoire, pour ne jamais afficher les données d'un
-            // serveur alors qu'un autre est actif.
-            if let ancienne = loadedSourceID {
-                sourceCache.removeValue(forKey: ancienne)
+            // Bascule de playlist : une synchronisation encore en vol sur
+            // l'ancienne source ne doit plus publier ses données ni laisser
+            // son écran de progression. On garde les caches mémoire des
+            // playlists précédentes (3 max) pour un retour instantané.
+            generation += 1
+            isLoading = false
+            loadProgress = 0
+            loadStage = ""
+            errorMessage = nil
+            if let ancienne = loadedSourceID, !items.isEmpty {
+                sourceCache[ancienne] = items
             }
             // 1) mémoire vive, 2) catalogue écrit sur le disque lors de l'ajout.
             // Le disque est ce qui rend le changement de playlist instantané
@@ -217,9 +224,17 @@ final class AppModel: ObservableObject {
             if let warm = sourceCache[source.id], !warm.isEmpty {
                 publish(warm, source: source)
             } else {
+                // On retire tout de suite les chaînes de l'ancienne liste :
+                // si la nouvelle n'a encore rien en local, l'écran de
+                // synchronisation doit s'afficher au lieu de montrer les
+                // chaînes de l'ancienne playlist sous le nom de la nouvelle.
+                items = []
+                version += 1
+                filterCache.removeAll()
+                categoryCache.removeAll()
                 await loadSectionsFromDisk(source: source, adult: adult, keywords: keywords)
             }
-            loadedSourceID = nil
+            loadedSourceID = items.isEmpty ? nil : source.id
         }
 
         // Catalogue local assez récent : on garde ce qui est affiché et on ne
@@ -232,7 +247,7 @@ final class AppModel: ObservableObject {
         // essai de synchronisation. On la complète donc tout de suite.
         let incomplet = source.kind == .stalker && CatalogCache.neverCompleted(source.id)
         let frais = CatalogCache.isFresh(source.id) && !incomplet
-        if !force, !items.isEmpty, startup || frais {
+        if !force, !items.isEmpty {
             loadedSourceID = source.id
             log?.info("SOURCE", "Catalogue local affiché immédiatement : portail non interrogé")
             Diagnostics.shared.sync("cache local affiche · rafraichissement en arriere-plan")
@@ -240,16 +255,19 @@ final class AppModel: ObservableObject {
             // rafraîchie derrière, sans jamais bloquer l'écran.
             if source.kind == .stalker {
                 Task { await self.refreshLiveInBackground(source: source, settings: settings) }
-                // 3b : compteurs d'accueil en arriere-plan, jamais bloquants.
-                // 3b : compteurs d'accueil, mais APRES le demarrage. Sur ce
-                // portail une requete bloque les autres : lancee tout de suite,
-                // elle retardait l'ouverture de la premiere chaine.
+                // 3b : compteurs d'accueil en arrière-plan, jamais bloquants.
+                // Lancés avec un délai réduit pour ne pas retarder la
+                // première chaîne : sur ce portail une requête bloque les autres.
                 Task {
-                    try? await Task.sleep(nanoseconds: 30_000_000_000)
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    guard self.loadedSourceID == source.id else { return }
                     await self.loadHomeTotals(source: source)
                 }
+                return
             }
-            return
+            // Xtream / M3U : copie locale récente ou démarrage → rien à faire.
+            // Copie plus ancienne → mise à jour silencieuse (sans overlay).
+            if startup || frais { return }
         }
         if incomplet, !items.isEmpty {
             Diagnostics.shared.sync("direct deja en cache · films et series a completer")
@@ -269,11 +287,14 @@ final class AppModel: ObservableObject {
         // numéro de synchronisation. Toute synchronisation plus ancienne
         // s'arrête à son prochain point d'attente au lieu de bloquer l'écran
         // (« Mise à jour en attente… » restait affiché pendant tout l'import).
+        let silencieux = !force && !items.isEmpty
         generation += 1
         let myGeneration = generation
-        isLoading = true
-        loadProgress = 0.05
-        loadStage = "Connexion à \(source.displayName)…"
+        if !silencieux {
+            isLoading = true
+            loadProgress = 0.05
+            loadStage = "Connexion à \(source.displayName)…"
+        }
         errorMessage = nil
         // Liste déjà affichée depuis le disque : on ne recouvre pas l'écran
         // par « Connexion… », la mise à jour se fait discrètement derrière.
@@ -449,9 +470,11 @@ final class AppModel: ObservableObject {
         // une synchronisation abandonnée ne doit pas éteindre l'indicateur de
         // celle qui la remplace.
         if myGeneration == generation {
-            loadProgress = 1
-            loadStage = "Terminé"
-            isLoading = false
+            if !silencieux {
+                loadProgress = 1
+                loadStage = "Terminé"
+                isLoading = false
+            }
         }
     }
     /// Relit le catalogue local **section par section**.
@@ -570,7 +593,7 @@ final class AppModel: ObservableObject {
     /// liste des chaînes arrive quand elle arrive.
     private func refreshLiveInBackground(source: SourceConfig, settings: AppSettings) async {
         let direct = await StalkerService(source: source).liveFast()
-        guard !direct.items.isEmpty else { return }
+        guard !direct.items.isEmpty, loadedSourceID == source.id else { return }
         Diagnostics.shared.live(String(format: "rafraichi · net %.2fs · dec %.0f ms · groupes %.0f ms · %d Ko · gzip %@ · %d ch.",
                                        direct.networkMs / 1000, direct.decodeMs, direct.groupMs,
                                        direct.bytes / 1024, direct.gzip ? "oui" : "non",
