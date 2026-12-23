@@ -45,10 +45,10 @@ struct Theme: Identifiable {
         id: "classic",
         name: "Classique",
         iconName: "theme_classic",
-        accentColor: Color(hex: 0x007AFF), // Bleu Apple par défaut
+        accentColor: Color(hex: 0x38BDF8), // Cyan de l'interface actuelle
         backgroundGradient: [
-            Color(hex: 0xFFFFFF),
-            Color(hex: 0xF5F5F7)
+            Color(hex: 0x041744), // abyss
+            Color(hex: 0x0F4EC2)  // sapphire
         ],
         fontFamily: "SF Pro Text",
         presets: ThemePresets(
@@ -84,12 +84,12 @@ struct Theme: Identifiable {
         id: "night",
         name: "Noir",
         iconName: "theme_night",
-        accentColor: Color(hex: 0xFFFFFF), // Blanc pour thème nuit
+        accentColor: Color(hex: 0xFBBF24), // Ambre pour le thème nuit
         backgroundGradient: [
-            Color(hex: 0x1A1A1A),
+            Color(hex: 0x111111),
             Color(hex: 0x252526)
         ],
-        fontFamily: "SF Pro Text",
+        fontFamily: "SF Pro Rounded",
         presets: ThemePresets(
             showLogos: true,
             showLogosDefault: true,
@@ -131,4 +131,79 @@ extension Color {
             opacity: alpha
         )
     }
+}
+
+// MARK: - Palette de couleurs du thème
+
+struct ThemePalette {
+    let backgroundGradient: [Color]
+    let midnight: Color
+    let abyss: Color
+    let royalBlue: Color
+    let sapphire: Color
+    let azure: Color
+    let glass: Color
+    let glassElevated: Color
+    let border: Color
+    let borderBright: Color
+    let focusCyan: Color
+    let focusPill: Color
+    let focusPillText: Color
+    let textPrimary: Color
+    let textSecondary: Color
+    let textMuted: Color
+
+    /// Bleu royal actuel de l'application (photos de référence)
+    static let classic = ThemePalette(
+        backgroundGradient: [Color(hex: 0x041744), Color(hex: 0x0F4EC2)],
+        midnight: Color(hex: 0x020B24), abyss: Color(hex: 0x041744), royalBlue: Color(hex: 0x082D7B),
+        sapphire: Color(hex: 0x0F4EC2), azure: Color(hex: 0x1E6BF1),
+        glass: Color(hex: 0x072461).opacity(0.80), glassElevated: Color(hex: 0x0B3280).opacity(0.90),
+        border: Color(hex: 0x7DD3FC).opacity(0.30), borderBright: Color(hex: 0x60A5FA),
+        focusCyan: Color(hex: 0x38BDF8), focusPill: Color(hex: 0xF1F6FF), focusPillText: Color(hex: 0x061E54),
+        textPrimary: Color(hex: 0xF8FAFC), textSecondary: Color(hex: 0xBFD4F5), textMuted: Color(hex: 0x7FA3D9)
+    )
+
+    /// Noir / ambre : fond sombre, accents ambre
+    static let night = ThemePalette(
+        backgroundGradient: [Color(hex: 0x0A0A0C), Color(hex: 0x1C1C20)],
+        midnight: Color(hex: 0x000000), abyss: Color(hex: 0x0A0A0C), royalBlue: Color(hex: 0x141416),
+        sapphire: Color(hex: 0x1E1E22), azure: Color(hex: 0x2A2A30),
+        glass: Color(hex: 0x1A1A1E).opacity(0.85), glassElevated: Color(hex: 0x24242A).opacity(0.95),
+        border: Color(hex: 0xFFFFFF).opacity(0.18), borderBright: Color(hex: 0xFBBF24),
+        focusCyan: Color(hex: 0xFBBF24), focusPill: Color(hex: 0xF5F5F7), focusPillText: Color(hex: 0x111111),
+        textPrimary: Color(hex: 0xF5F5F7), textSecondary: Color(hex: 0xC9C9CF), textMuted: Color(hex: 0x8E8E93)
+    )
+}
+
+/// Palette active lue par `Palette` (mise à jour par ThemeManager)
+enum ThemeRuntime {
+    static var palette: ThemePalette = .classic
+}
+
+extension Theme {
+    var palette: ThemePalette { id == "night" ? .night : (id == "stbemu" ? .stbemu : .classic) }
+
+    static let stbemu = Theme(
+        id: "stbemu",
+        name: "STBEmu",
+        iconName: "theme_stbemu",
+        accentColor: Color(hex: 0x67E8F9),
+        backgroundGradient: [Color(hex: 0x12306E), Color(hex: 0x0B1C46)],
+        fontFamily: "SF Pro Text",
+        presets: ThemePresets()
+    )
+}
+
+extension ThemePalette {
+    /// Bleu vitré du design STBEmu / MAG
+    static let stbemu = ThemePalette(
+        backgroundGradient: [Color(hex: 0x12306E), Color(hex: 0x0B1C46)],
+        midnight: Color(hex: 0x041744), abyss: Color(hex: 0x0B1C46), royalBlue: Color(hex: 0x12306E),
+        sapphire: Color(hex: 0x1E3A8A), azure: Color(hex: 0x2563EB),
+        glass: Color(hex: 0x12306E).opacity(0.88), glassElevated: Color(hex: 0x123060).opacity(0.95),
+        border: Color(hex: 0x82B9FF).opacity(0.45), borderBright: Color(hex: 0x67E8F9),
+        focusCyan: Color(hex: 0x67E8F9), focusPill: Color(hex: 0xF1F6FF), focusPillText: Color(hex: 0x061E54),
+        textPrimary: Color(hex: 0xFFFFFF), textSecondary: Color(hex: 0xCBDCF8), textMuted: Color(hex: 0x8FB0E0)
+    )
 }

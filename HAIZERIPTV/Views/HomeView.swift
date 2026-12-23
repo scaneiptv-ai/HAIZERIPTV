@@ -276,10 +276,12 @@ struct HomeHubView: View {
 
     /// Version + numero de build lus dans l'Info.plist : affiches sur
     /// l'accueil pour reconnaitre d'un coup d'oeil l'IPA installee.
-    private var versionTexte: String {
+    @MainActor private var versionTexte: String {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
-        return "v\(version) · build \(build)"
+        let themeName = ThemeManager.shared.currentTheme.name
+        let switches = UserDefaults.standard.integer(forKey: "haizer_theme_switch_count")
+        return "v\(version) · build \(build) — Thème: \(themeName) · T\(switches)"
     }
 
     private static let formatterHeure: DateFormatter = {

@@ -6,7 +6,9 @@ enum Route: Hashable {
     case live
     case liveAt(String)
     case vod
+    case vodAt(String)
     case series
+    case seriesAt(String)
     case search
     case favorites
     case sources
@@ -16,6 +18,7 @@ enum Route: Hashable {
     case seriesDetail(MediaItem)
     case sourceEditor(SourceConfig, Bool)
     case logs
+    case theme
 }
 
 struct PlaybackRequest: Identifiable {
@@ -39,6 +42,7 @@ struct RootView: View {
     @StateObject private var model = AppModel()
     @StateObject private var player = PlayerModel()
     @StateObject private var log = LogStore()
+    @StateObject private var themeManager = ThemeManager.shared
 
     @State private var path: [Route] = []
     @State private var request: PlaybackRequest? = nil
@@ -58,19 +62,40 @@ struct RootView: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            HomeHubView(
-                model: model,
-                settings: settings,
-                library: library,
-                onNavigate: { path.append($0) },
-                onPlay: { play($0) }
-            )
+            Group {
+                if themeManager.currentTheme.id == "stbemu" {
+                    StbEmuHomeView(
+                        model: model,
+                        settings: settings,
+                        library: library,
+                        onNavigate: { path.append($0) },
+                        onPlay: { play($0) }
+                    )
+                } else {
+                    HomeHubView(
+                        model: model,
+                        settings: settings,
+                        library: library,
+                        onNavigate: { path.append($0) },
+                        onPlay: { play($0) }
+                    )
+                }
+            }
             .navigationDestination(for: Route.self) { route in
                 destination(for: route)
             }
         }
         .preferredColorScheme(.dark)
-        .tint(Palette.green)
+        .tint(themeManager.currentTheme.accentColor)
+        .themeModifier(theme: themeManager.currentTheme)
+        .environmentObject(themeManager)
+        .environmentObject(settings)
+        .environmentObject(library)
+        .background(
+            LinearGradient(colors: themeManager.currentTheme.backgroundGradient,
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+                .ignoresSafeArea()
+        )
         .onChange(of: library.data.pinned) { _, liste in
             model.setPinned(Set(liste))
         }
@@ -257,11 +282,23 @@ struct RootView: View {
                     onPlay: { play($0) },
                     onOpen: { path.append(.vodDetail($0)) },
                     onSearch: { path.append(.search) })
+        case .vodAt(let category):
+            VodView(model: model, settings: settings, library: library,
+                    onPlay: { play($0) },
+                    onOpen: { path.append(.vodDetail($0)) },
+                    onSearch: { path.append(.search) },
+                    initialCategory: category)
         case .series:
             SeriesView(model: model, settings: settings, library: library,
                        onPlay: { play($0) },
                        onOpen: { path.append(.seriesDetail($0)) },
                        onSearch: { path.append(.search) })
+        case .seriesAt(let category):
+            SeriesView(model: model, settings: settings, library: library,
+                       onPlay: { play($0) },
+                       onOpen: { path.append(.seriesDetail($0)) },
+                       onSearch: { path.append(.search) },
+                       initialCategory: category)
         case .vodDetail(let item):
             VodDetailView(item: item, model: model, library: library) { play($0) }
         case .seriesDetail(let item):
@@ -308,6 +345,8 @@ struct RootView: View {
             })
         case .logs:
             LogView(log: log)
+        case .theme:
+            SettingsThemeView()
         case .remote:
             RemoteSettingsView(settings: settings)
         }

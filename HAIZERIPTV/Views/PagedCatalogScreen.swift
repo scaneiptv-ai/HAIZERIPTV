@@ -18,6 +18,8 @@ struct PagedCatalogScreen: View {
     var onPlay: (MediaItem) -> Void
     var onOpen: (MediaItem) -> Void
     var onSearch: () -> Void = {}
+    /// Catégorie à ouvrir directement (thème STBEmu). Vide = toutes.
+    var initialCategory: String = ""
 
     @StateObject private var genres = GenreStore()
     @State private var selection: PortalGenre? = nil
@@ -70,6 +72,14 @@ struct PagedCatalogScreen: View {
         .navigationTitle("")
         .task {
             if let source { await genres.load(source: source, kind: kind) }
+            // Thème STBEmu : ouvre directement la catégorie choisie dans la
+            // colonne de l'onglet. Sans catégorie demandée, rien ne change.
+            if selection == nil, !initialCategory.isEmpty,
+               let genre = genres.genres.first(where: {
+                   $0.name.caseInsensitiveCompare(initialCategory) == .orderedSame
+               }) {
+                selection = genre
+            }
         }
         .task(id: key) { await openCategory() }
         .task(id: genres.genres.count) { await prefetchCategories() }

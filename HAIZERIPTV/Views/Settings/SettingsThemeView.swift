@@ -1,264 +1,98 @@
 import SwiftUI
 
 /// Vue de sélection de thème dans les Réglages.
-/// Affiche la liste des thèmes disponibles avec leur icône,
-/// permet de basculer entre le thème Classique et Noir,
-/// et assure la migration complète de tous les paramètres.
+/// Bascule entre Classique (bleu royal) et Noir (fond sombre, accents ambre)
+/// en conservant TOUS les paramètres fonctionnels.
 struct SettingsThemeView: View {
-    // MARK: - Environment
-    
     @EnvironmentObject var themeManager: ThemeManager
-    @EnvironmentObject var settings: SettingsStore
-    @EnvironmentObject var library: LibraryStore
-    
-    // MARK: - Body
-    
+
     var body: some View {
-        NavigationView {
-            ScrollView {
-                VStack(spacing: 28) {
-                    // En-tête
-                    themeHeaderSection
-                    
-                    // Liste des thèmes
-                    themeSelectionSection
-                    
-                    // Informations de migration
-                    migrationInfoSection
-                    
-                    // Bouton de restauration
-                    restoreButtonSection
-                }
-                .padding(24)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .navigationTitle("Thème")
-                #if os(iOS)
-                .navigationBarTitleDisplayMode(.large)
-                #endif
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Terminé") {
-                            // Retour sans changement
+        ScrollView {
+            VStack(alignment: .leading, spacing: 26) {
+                Text("Choisissez l'apparence de l'application. Toutes vos options (lecture, playlist, télécommande, filtres) sont conservées.")
+                    .font(.system(size: 18))
+                    .foregroundColor(Palette.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                VStack(spacing: 16) {
+                    ForEach(Theme.themes) { theme in
+                        ThemeRowView(theme: theme, isSelected: themeManager.currentTheme.id == theme.id) {
+                            themeManager.setTheme(theme)
                         }
                     }
                 }
-            }
-            .background(
-                LinearGradient(
-                    colors: themeManager.currentTheme.backgroundGradient,
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-            )
-            .foregroundColor(themeManager.currentTheme.accentColor)
-        }
-    }
-    
-    // MARK: - En-tête
-    
-    private var themeHeaderSection: some View {
-        VStack(spacing: 16) {
-            // Aperçu du thème actuel
-            HStack(alignment: .center, spacing: 16) {
-                // Icône du thème
-                ZStack {
-                    Circle()
-                        .fill(themeManager.currentTheme.accentColor.opacity(0.2))
-                        .frame(width: 60, height: 60)
-                    
-                    Image(themeManager.currentTheme.iconName)
-                        .renderingMode(.template)
-                        .foregroundColor(themeManager.currentTheme.accentColor)
-                        .frame(width: 30, height: 30)
+
+                Button(action: { themeManager.resetPresets() }) {
+                    HStack(spacing: 12) {
+                        Image(systemName: "arrow.counterclockwise")
+                        Text("Rétablir les paramètres par défaut")
+                            .font(.system(size: 19, weight: .medium))
+                        Spacer()
+                    }
+                    .padding(16)
+                    .foregroundColor(Palette.textPrimary)
+                    .background(RoundedRectangle(cornerRadius: 12).fill(Palette.glass))
                 }
-                
-                // Nom du thème
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(themeManager.currentTheme.name)
-                        .font(.system(size: 30, weight: .bold))
-                        .foregroundColor(themeManager.currentTheme.accentColor)
-                    
-                    Text("ID: \(themeManager.currentTheme.id)")
-                        .font(.system(size: 14))
-                        .foregroundColor(.secondary)
-                }
-                
-                // Indicateur "actif"
-                Image(systemName: "checkmark.circle.fill")
-                    .foregroundColor(themeManager.currentTheme.accentColor)
+                .buttonStyle(.plain)
             }
-            
-            // Description visuelle
-            HStack(spacing: 12) {
-                // Aperçu couleur d'accent
-                Rectangle()
-                    .fill(themeManager.currentTheme.accentColor)
-                    .frame(width: 40, height: 20)
-                    .cornerRadius(4)
-                    .overlay(
-                        Text("Aperçu")
-                            .font(.system(size: 10))
-                            .foregroundColor(.primary)
-                    )
-                
-                // Aperçu fond
-                Rectangle()
-                    .fill(themeManager.currentTheme.backgroundGradient[0])
-                    .frame(width: 40, height: 20)
-                    .cornerRadius(4)
-                    .overlay(
-                        Text("Fond")
-                            .font(.system(size: 10))
-                            .foregroundColor(.primary)
-                    )
-            }
+            .padding(36)
         }
-    }
-    
-    // MARK: - Sélection de thème
-    
-    private var themeSelectionSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Sélectionner un thème")
-                .font(.system(size: 20, weight: .semibold))
-                .foregroundColor(.primary)
-            
-            VStack(spacing: 12) {
-                ForEach(Theme.themes) { theme in
-                    ThemeRowView(
-                        theme: theme,
-                        isSelected: themeManager.currentTheme.id == theme.id,
-                        action: { switchTheme(theme) }
-                    )
-                }
-            }
-        }
-    }
-    
-    // MARK: - Section migration
-    
-    private var migrationInfoSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Migration des paramètres")
-                .font(.system(size: 20, weight: .semibold))
-                .foregroundColor(.primary)
-            
-            Text("""
-                Tous vos paramètres de lecture, playlist, télécommande et filtres seront préservés lors du changement de thème.
-                Seules l'apparence (couleurs, fond) changera.
-                """)
-                .font(.system(size: 14))
-                .foregroundColor(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-    
-    // MARK: - Bouton restauration
-    
-    private var restoreButtonSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Button(action: resetToDefaults) {
-                HStack {
-                    Image(systemName: "arrow.counterclockwise")
-                    Text("Rétablir les paramètres par défaut")
-                        .font(.system(size: 17, weight: .medium))
-                    Spacer()
-                }
-                .padding(12)
-                .foregroundColor(.red)
-                .background(Color.red.opacity(0.1))
-                .cornerRadius(10)
-            }
-            
-            Button(action: exportPresets) {
-                HStack {
-                    Image(systemName: "square.and.arrow.up")
-                    Text("Exporter les paramètres")
-                        .font(.system(size: 17, weight: .medium))
-                    Spacer()
-                }
-                .padding(12)
-                .foregroundColor(.blue)
-                .background(Color.blue.opacity(0.1))
-                .cornerRadius(10)
-            }
-        }
-    }
-    
-    // MARK: - Actions
-    
-    private func switchTheme(_ newTheme: Theme) {
-        // 1. Sauvegarder les présets actuels avant de changer
-        themeManager.sauvegarderPresets()
-        
-        // 2. Changer le thème
-        themeManager.setTheme(newTheme)
-        
-        // 3. Les présets migrés sont maintenant actifs
-        // Afficher un message de confirmation (optionnel)
-    }
-    
-    private func resetToDefaults() {
-        // Réinitialiser aux présets par défaut du thème actuel
-        themeManager.presets = ThemeManager.presetsParDefaut(pour: themeManager.currentTheme)
-        // Sauvegarder immédiatement
-        themeManager.sauvegarderPresets()
-    }
-    
-    private func exportPresets() {
-        // Exporter les présets actuels vers UserDefaults pour sauvegarde
-        if let encoded = try? JSONEncoder().encode(themeManager.presets) {
-            UserDefaults.standard.set(encoded, forKey: "haizer_exported_presets")
-            // Message de confirmation (simulé)
-        }
+        .background(Palette.background.ignoresSafeArea())
+        .navigationTitle("Thème")
     }
 }
 
-// MARK: - Theme Row View
+// MARK: - Ligne de thème
 
 struct ThemeRowView: View {
     let theme: Theme
     let isSelected: Bool
     let action: () -> Void
-    
+
+    private var subtitle: String {
+        theme.id == "night" ? "Fond noir, accents ambre" : "Bleu royal, accents cyan"
+    }
+
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 16) {
-                // Icône du thème
+            HStack(spacing: 18) {
+                // Aperçu miniature : fond dégradé + couleur d'accent
                 ZStack {
-                    Circle()
-                        .fill(isSelected ? theme.accentColor.opacity(0.2) : Color.clear)
-                        .frame(width: 44, height: 44)
-                    
-                    Image(theme.iconName)
-                        .renderingMode(.template)
-                        .foregroundColor(isSelected ? theme.accentColor : .primary)
-                        .frame(width: 24, height: 24)
+                    RoundedRectangle(cornerRadius: 10)
+                        .fill(LinearGradient(colors: theme.backgroundGradient,
+                                             startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .frame(width: 78, height: 50)
+                    RoundedRectangle(cornerRadius: 4)
+                        .fill(theme.accentColor)
+                        .frame(width: 36, height: 8)
+                        .offset(y: 12)
                 }
-                
-                // Nom du thème
+
                 VStack(alignment: .leading, spacing: 4) {
                     Text(theme.name)
-                        .font(.system(size: 18, weight: .medium))
-                        .foregroundColor(isSelected ? theme.accentColor : .primary)
-                    
-                    Text("ID: \(theme.id)")
-                        .font(.system(size: 12))
-                        .foregroundColor(.secondary)
+                        .font(.system(size: 22, weight: .semibold))
+                        .foregroundColor(Palette.textPrimary)
+                    Text(subtitle)
+                        .font(.system(size: 15))
+                        .foregroundColor(Palette.textMuted)
                 }
-                
-                // Indicateur "sélectionné"
+
+                Spacer()
+
                 if isSelected {
                     Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 26))
                         .foregroundColor(theme.accentColor)
-                        .font(.system(size: 22))
                 }
             }
-            .padding(12)
-            .background(
-                RoundedRectangle(cornerRadius: 12)
-                    .fill(isSelected ? theme.accentColor.opacity(0.1) : Color.clear)
+            .padding(18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 16).fill(isSelected ? Palette.glassElevated : Palette.glass))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16)
+                    .stroke(isSelected ? theme.accentColor : Palette.border, lineWidth: isSelected ? 2 : 1)
             )
         }
+        .buttonStyle(.plain)
     }
 }

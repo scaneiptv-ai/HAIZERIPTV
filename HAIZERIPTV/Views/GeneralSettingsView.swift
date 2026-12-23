@@ -227,6 +227,13 @@ struct GeneralSettingsView: View {
                         }
                     }
 
+                    section("THÈME") {
+                        NavigationLink(value: Route.theme) {
+                            rowLabel("Thème", subtitle: "Thème actif : \(ThemeManager.shared.currentTheme.name)", symbol: "paintpalette")
+                        }
+                        .buttonStyle(.card)
+                    }
+
                     section("TÉLÉCOMMANDE") {
                         NavigationLink(value: Route.remote) {
                             rowLabel("Touches de la télécommande", subtitle: "11 boutons × 20 actions", symbol: "appletvremote.gen4")

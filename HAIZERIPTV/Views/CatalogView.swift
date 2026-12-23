@@ -14,6 +14,10 @@ struct CatalogScreen: View {
     var onPlay: (MediaItem) -> Void
     var onOpen: (MediaItem) -> Void
     var onSearch: () -> Void = {}
+    /// Catégorie à ouvrir directement (thème STBEmu : colonne de l'onglet VOD
+    /// ou SÉRIES). Vide = « Tous les films / Toutes les séries », comportement
+    /// inchangé pour le thème de base.
+    var initialCategory: String = ""
 
     @State private var category: String = ""
     @State private var focusedID: String? = nil
@@ -97,7 +101,13 @@ struct CatalogScreen: View {
             contextMenuOverlay
         }
         .navigationTitle("")
-        .onAppear { cache = computeItems() }
+        .onAppear {
+            if category.isEmpty, !initialCategory.isEmpty,
+               categories.contains(where: { $0.name == initialCategory }) {
+                category = initialCategory
+            }
+            cache = computeItems()
+        }
         .onChange(of: cacheKey) { _, _ in cache = computeItems() }
     }
 

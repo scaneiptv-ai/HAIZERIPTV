@@ -267,6 +267,24 @@ struct SearchView: View {
         }
         if premier.failed { return ResultatPortail(items: [], failed: true) }
         var items = premier.items
+        // Repli Stalker : certains portails ignorent `search=` et renvoient une liste vide.
+        // On parcourt alors les 3 premieres pages du catalogue et on filtre localement sur le nom.
+        if items.isEmpty {
+            let aiguille = query.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+            var trouve: [MediaItem] = []
+            var vus = Set<String>()
+            for numero in 1...3 {
+                let p = await service.page(type: type, genre: "*", page: numero, genreName: "",
+                                           search: "", forceNumber: false)
+                if p.failed || p.items.isEmpty { break }
+                for it in p.items {
+                    let nom = it.name.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+                    if nom.contains(aiguille), vus.insert(it.id).inserted { trouve.append(it) }
+                }
+                if trouve.count >= 20 { break }
+            }
+            items = trouve
+        }
         let perPage = premier.perPage > 0 ? premier.perPage : items.count
         if perPage > 0, premier.total > items.count, items.count >= perPage {
             let suite = await service.page(type: type, genre: "*", page: 2, genreName: "",

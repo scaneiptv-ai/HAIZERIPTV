@@ -11,16 +11,20 @@ struct VodView: View {
     var onPlay: (MediaItem) -> Void
     var onOpen: (MediaItem) -> Void
     var onSearch: () -> Void = {}
+    /// Catégorie à ouvrir directement (thème STBEmu). Vide = toutes.
+    var initialCategory: String = ""
 
     var body: some View {
         // Portail Stalker : chargement par pages (le portail ne rend que
         // 14 titres par requête). Les autres sources gardent la liste locale.
         if settings.activeSource?.kind == .stalker {
             PagedCatalogScreen(kind: .vod, model: model, settings: settings, library: library,
-                               onPlay: onPlay, onOpen: onOpen, onSearch: onSearch)
+                               onPlay: onPlay, onOpen: onOpen, onSearch: onSearch,
+                               initialCategory: initialCategory)
         } else {
             CatalogScreen(kind: .vod, model: model, settings: settings, library: library,
-                          onPlay: onPlay, onOpen: onOpen, onSearch: onSearch)
+                          onPlay: onPlay, onOpen: onOpen, onSearch: onSearch,
+                          initialCategory: initialCategory)
         }
     }
 }
@@ -142,14 +146,18 @@ struct SeriesView: View {
     var onPlay: (MediaItem) -> Void
     var onOpen: (MediaItem) -> Void
     var onSearch: () -> Void = {}
+    /// Catégorie à ouvrir directement (thème STBEmu). Vide = toutes.
+    var initialCategory: String = ""
 
     var body: some View {
         if settings.activeSource?.kind == .stalker {
             PagedCatalogScreen(kind: .series, model: model, settings: settings, library: library,
-                               onPlay: onPlay, onOpen: onOpen, onSearch: onSearch)
+                               onPlay: onPlay, onOpen: onOpen, onSearch: onSearch,
+                               initialCategory: initialCategory)
         } else {
             CatalogScreen(kind: .series, model: model, settings: settings, library: library,
-                          onPlay: onPlay, onOpen: onOpen, onSearch: onSearch)
+                          onPlay: onPlay, onOpen: onOpen, onSearch: onSearch,
+                          initialCategory: initialCategory)
         }
     }
 }

@@ -2,25 +2,25 @@ import SwiftUI
 
 /// Palette reprise à l'identique de l'app Android (com.example.ui.theme.Color.kt).
 enum Palette {
-    // Surfaces bleu royal
-    static let midnight = Color(hex: 0x020B24)
-    static let abyss = Color(hex: 0x041744)
-    static let royalBlue = Color(hex: 0x082D7B)
-    static let sapphire = Color(hex: 0x0F4EC2)
-    static let azure = Color(hex: 0x1E6BF1)
+    // Surfaces (synchronisées avec le thème actif)
+    static var midnight: Color { ThemeRuntime.palette.midnight }
+    static var abyss: Color { ThemeRuntime.palette.abyss }
+    static var royalBlue: Color { ThemeRuntime.palette.royalBlue }
+    static var sapphire: Color { ThemeRuntime.palette.sapphire }
+    static var azure: Color { ThemeRuntime.palette.azure }
 
     // Panneaux vitrés
-    static let glass = Color(hex: 0x072461).opacity(0.80)
-    static let glassElevated = Color(hex: 0x0B3280).opacity(0.90)
-    static let border = Color(hex: 0x7DD3FC).opacity(0.30)
-    static let borderBright = Color(hex: 0x60A5FA)
+    static var glass: Color { ThemeRuntime.palette.glass }
+    static var glassElevated: Color { ThemeRuntime.palette.glassElevated }
+    static var border: Color { ThemeRuntime.palette.border }
+    static var borderBright: Color { ThemeRuntime.palette.borderBright }
 
     // Focus
-    static let focusCyan = Color(hex: 0x38BDF8)
-    static let focusPill = Color(hex: 0xF1F6FF)
-    static let focusPillText = Color(hex: 0x061E54)
+    static var focusCyan: Color { ThemeRuntime.palette.focusCyan }
+    static var focusPill: Color { ThemeRuntime.palette.focusPill }
+    static var focusPillText: Color { ThemeRuntime.palette.focusPillText }
 
-    // Accents
+    // Accents fixes
     static let amber = Color(hex: 0xF59E0B)
     static let amberBright = Color(hex: 0xFBBF24)
     static let liveRed = Color(hex: 0xEF4444)
@@ -28,28 +28,28 @@ enum Palette {
     static let rose = Color(hex: 0xFB7185)
 
     // Texte
-    static let textPrimary = Color(hex: 0xF8FAFC)
-    static let textSecondary = Color(hex: 0xBFD4F5)
-    static let textMuted = Color(hex: 0x7FA3D9)
+    static var textPrimary: Color { ThemeRuntime.palette.textPrimary }
+    static var textSecondary: Color { ThemeRuntime.palette.textSecondary }
+    static var textMuted: Color { ThemeRuntime.palette.textMuted }
 
     // Alias historiques (compatibilité des écrans existants)
-    static let green = focusCyan
-    static let deep = midnight
-    static let card = Color(hex: 0x072461).opacity(0.80)
-    static let cardStrong = Color(hex: 0x0B3280).opacity(0.90)
+    static var green: Color { focusCyan }
+    static var deep: Color { midnight }
+    static var card: Color { glass }
+    static var cardStrong: Color { glassElevated }
 
-    /// Fond dégradé commun à tous les écrans (bleu royal 10-foot).
+    /// Fond commun à tous les écrans : couleurs du thème actif.
     static var background: some View {
         ZStack {
-            Color(hex: 0x050A16)
+            LinearGradient(colors: ThemeRuntime.palette.backgroundGradient, startPoint: .topLeading, endPoint: .bottomTrailing)
             RadialGradient(
-                colors: [Color(hex: 0x123A73).opacity(0.75), Color(hex: 0x050A16).opacity(0.0)],
+                colors: [ThemeRuntime.palette.royalBlue.opacity(0.60), Color.clear],
                 center: .init(x: 0.5, y: -0.1),
                 startRadius: 40,
                 endRadius: 1150
             )
             RadialGradient(
-                colors: [Color(hex: 0x0B2450).opacity(0.55), Color(hex: 0x050A16).opacity(0.0)],
+                colors: [ThemeRuntime.palette.sapphire.opacity(0.35), Color.clear],
                 center: .init(x: 0.08, y: 1.05),
                 startRadius: 30,
                 endRadius: 900
